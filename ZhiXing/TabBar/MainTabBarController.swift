@@ -38,6 +38,9 @@ final class MainTabBarController: UITabBarController {
     /// 当前悬浮小窗
     private var floatingWindowView: FloatingWebWindowView?
 
+    /// 记录创建悬浮小窗时所在的 Tab
+    private weak var floatingWindowOriginalTabController: UIViewController?
+
     /// 恢复网页阅读回调
     private var onFloatingWindowRestore: (() -> Void)?
 
@@ -84,6 +87,9 @@ final class MainTabBarController: UITabBarController {
         setupFloatingWindowContainer()
         setupFloatingWebWindowPanel()
         setupFloatingWindowNavigationButton()
+
+        // 恢复本地保存的阅读窗口
+        restoreSavedReadingWindows()
     }
 
     // MARK: - 首页阅读窗口入口
@@ -376,6 +382,71 @@ final class MainTabBarController: UITabBarController {
         }
     }
 
+    /// 将当前阅读窗口列表保存到本地
+    private func saveReadingWindows() {
+        let records = readingWindowItems.map { item in
+            ReadingWindowRecord(
+                id: item.id,
+                websiteURL: item.websiteURL,
+                title: item.title,
+                previewImageData: item.previewImage?.jpegData(
+                    compressionQuality: 0.7
+                )
+            )
+        }
+
+        ReadingWindowStore.shared.save(records)
+    }
+
+    /// 从本地恢复阅读窗口
+    private func restoreSavedReadingWindows() {
+        let records = ReadingWindowStore.shared.load()
+
+        guard !records.isEmpty else {
+            return
+        }
+
+        // 获取当前默认导航控制器，作为恢复前的临时归属
+        let defaultNavigationController =
+            selectedViewController as? UINavigationController
+
+        for record in records {
+            // 重建网址模型
+            let website = Website(
+                name: record.title,
+                url: record.websiteURL
+            )
+
+            // 重建网页控制器
+            let webViewController = WebViewController()
+            webViewController.website = website
+
+            // 恢复预览截图
+            let previewImage = record.previewImageData.flatMap {
+                UIImage(data: $0)
+            }
+
+            // 重建阅读窗口项目，保留原来的 ID
+            let item = FloatingWebWindowItem(
+                id: record.id,
+                websiteURL: record.websiteURL,
+                title: record.title,
+                previewImage: previewImage,
+                viewController: webViewController
+            )
+
+            readingWindowItems.append(item)
+
+            if let navigationController = defaultNavigationController {
+                readingWindowNavigationControllers[item.id] =
+                    navigationController
+            }
+        }
+
+        // 更新阅读窗口面板
+        floatingPanelController.setItems(readingWindowItems)
+    }
+
     /// 添加网页到阅读窗口
     @discardableResult
     func addReadingWindow(
@@ -407,6 +478,8 @@ final class MainTabBarController: UITabBarController {
 
         readingWindowItems.append(item)
         readingWindowNavigationControllers[item.id] = navigationController
+
+        saveReadingWindows()
 
         floatingPanelController.setItems(readingWindowItems)
 
@@ -467,9 +540,6 @@ final class MainTabBarController: UITabBarController {
             controllers,
             animated: true
         )
-
-        // 从阅读窗口列表移除
-        removeReadingWindowItem(item)
     }
 
     /// 关闭阅读窗口
@@ -488,6 +558,8 @@ final class MainTabBarController: UITabBarController {
         readingWindowNavigationControllers.removeValue(
             forKey: item.id
         )
+
+        saveReadingWindows()
 
         floatingPanelController.setItems(readingWindowItems)
     }
@@ -634,6 +706,9 @@ final class MainTabBarController: UITabBarController {
         // 如果已经存在小窗，先移除旧小窗
         removeFloatingWindow()
 
+        // 记录创建小窗时所在的 Tab
+        floatingWindowOriginalTabController = selectedViewController
+
         view.layoutIfNeeded()
 
         let windowView = FloatingWebWindowView()
@@ -644,24 +719,42 @@ final class MainTabBarController: UITabBarController {
             previewImage: previewImage
         )
 
-        // 设置小窗恢复回调
+        // 点击浮窗：切回网页原来所属的 Tab，再恢复网页
         windowView.onRestoreTapped = { [weak self] in
             guard let self = self else {
                 return
             }
 
+            // 先保存原来的 Tab 控制器
+            let originalTabController = self.floatingWindowOriginalTabController
+
+            // 移除浮窗
             self.hideFloatingWindow()
+
+            // 切回创建浮窗时所在的 Tab
+            if let originalTabController = originalTabController {
+                self.selectedViewController = originalTabController
+            }
+
+            // 恢复原网页
             onRestore()
         }
 
         // 设置小窗关闭回调
         windowView.onCloseTapped = { [weak self] in
-            guard let self = self else {
-                return
-            }
+            guard let self = self else { return }
 
+            // 记录关闭前用户当前所在的 Tab
+            let currentIndex = self.selectedIndex
+
+            // 移除浮窗
             self.hideFloatingWindow()
+
+            // 执行网页关闭清理
             onClose()
+
+            // 恢复关闭前的 Tab，避免关闭操作影响当前页面
+            self.selectedIndex = currentIndex
         }
 
         // 添加到全局容器

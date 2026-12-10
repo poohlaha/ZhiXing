@@ -6,6 +6,7 @@
 //
 
 import UIKit
+import UniformTypeIdentifiers
 
 /// 网址管理页面
 /// 统一管理网址、收藏、分组和标签
@@ -92,8 +93,173 @@ final class WebsiteManagementViewController: UIViewController {
         navigationItem.largeTitleDisplayMode = .never
 
         setupCustomNavigationBar(
-            title: "网址管理"
+            title: "网址管理",
+            rightActions: [
+                NavigationAction(
+                    imageName: "ellipsis",
+                    accessibilityLabel: "更多操作",
+                    action: { [weak self] in
+                        self?.showImportExportMenu()
+                    }
+                )
+            ]
         )
+    }
+
+    /// 显示导入和导出菜单
+    private func showImportExportMenu() {
+        let alert = UIAlertController(
+            title: nil,
+            message: nil,
+            preferredStyle: .actionSheet
+        )
+
+        // 导入
+        alert.addAction(
+            UIAlertAction(
+                title: "导入",
+                style: .default
+            ) { [weak self] _ in
+                self?.importWebsites()
+            }
+        )
+
+        // 导出
+        alert.addAction(
+            UIAlertAction(
+                title: "导出",
+                style: .default
+            ) { [weak self] _ in
+                self?.exportWebsites()
+            }
+        )
+
+        // 取消
+        alert.addAction(
+            UIAlertAction(
+                title: "取消",
+                style: .cancel
+            )
+        )
+
+        // 兼容 iPad
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(
+                x: view.bounds.midX,
+                y: 0,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = [.up]
+        }
+
+        present(alert, animated: true)
+    }
+
+    /// 导入网址
+    private func importWebsites() {
+        let documentPicker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.json],
+            asCopy: true
+        )
+
+        documentPicker.delegate = self
+        documentPicker.allowsMultipleSelection = false
+
+        present(documentPicker, animated: true)
+    }
+
+    // 导出网址
+
+    /// 导出网址管理数据
+    private func exportWebsites() {
+        let store = WebsiteDataStore.shared
+
+        // 检查是否存在可导出的数据
+        guard !store.groupNames.isEmpty
+            || !store.tagNames.isEmpty
+            || !store.websiteItems.isEmpty
+        else {
+            let alert = UIAlertController(
+                title: "无法导出",
+                message: "当前没有可导出的数据",
+                preferredStyle: .alert
+            )
+
+            alert.addAction(
+                UIAlertAction(title: "确定", style: .default)
+            )
+
+            present(alert, animated: true)
+            return
+        }
+
+        do {
+            // 整理完整备份数据
+            let backup = WebsiteBackup(
+                version: 1,
+                exportDate: Date(),
+                groupNames: store.groupNames,
+                tagNames: store.tagNames,
+                websiteItems: store.websiteItems
+            )
+
+            // 编码为 JSON
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+
+            let data = try encoder.encode(backup)
+
+            // 生成文件名称
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyyMMdd_HHmmss"
+
+            let fileName = "知行完整备份_\(dateFormatter.string(from: Date())).json"
+
+            // 写入临时文件
+            let fileURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent(fileName)
+
+            try data.write(to: fileURL, options: .atomic)
+
+            // 弹出系统分享面板
+            let activityController = UIActivityViewController(
+                activityItems: [fileURL],
+                applicationActivities: nil
+            )
+
+            // iPad 兼容
+            if let popover = activityController.popoverPresentationController {
+                popover.barButtonItem = navigationItem.rightBarButtonItem
+
+                if popover.barButtonItem == nil {
+                    popover.sourceView = view
+                    popover.sourceRect = CGRect(
+                        x: view.bounds.midX,
+                        y: 0,
+                        width: 0,
+                        height: 0
+                    )
+                }
+            }
+
+            present(activityController, animated: true)
+
+        } catch {
+            let alert = UIAlertController(
+                title: "导出失败",
+                message: error.localizedDescription,
+                preferredStyle: .alert
+            )
+
+            alert.addAction(
+                UIAlertAction(title: "确定", style: .default)
+            )
+
+            present(alert, animated: true)
+        }
     }
 
     // MARK: - 页面布局
@@ -1133,5 +1299,334 @@ private final class ManagementFilterFlowView: UIView {
             : currentY + buttonHeight
 
         return (frames, totalHeight)
+    }
+}
+
+// MARK: - 网址备份导入
+
+extension WebsiteManagementViewController: UIDocumentPickerDelegate {
+    /// 用户选择备份文件
+    func documentPicker(
+        _ controller: UIDocumentPickerViewController,
+        didPickDocumentsAt urls: [URL]
+    ) {
+        guard let fileURL = urls.first else {
+            return
+        }
+
+        do {
+            // 读取 JSON 文件
+            let data = try Data(contentsOf: fileURL)
+
+            // 解码备份数据
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+
+            let backup = try decoder.decode(
+                WebsiteBackup.self,
+                from: data
+            )
+
+            // 检查备份版本
+            guard backup.version == 1 else {
+                showImportError(message: "不支持此备份文件版本")
+                return
+            }
+
+            // 当前没有任何数据时，直接导入
+            let store = WebsiteDataStore.shared
+
+            // 判断当前是否有网址
+            let hasExistingWebsites = !WebsiteDataStore.shared.websiteItems.isEmpty
+
+            if hasExistingWebsites {
+                // 已有数据，询问导入方式
+                showImportModeAlert(backup: backup)
+            } else {
+                // 空列表，直接导入，不需要选择方式
+                replaceWithImportedBackup(backup)
+            }
+
+        } catch {
+            showImportError(
+                message: "文件读取失败或备份格式不正确：\n\(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// 用户取消选择文件
+    func documentPickerWasCancelled(
+        _ controller: UIDocumentPickerViewController
+    ) {
+        // 用户取消，不做处理
+    }
+
+    /// 选择导入方式
+    private func showImportModeAlert(backup: WebsiteBackup) {
+        let alert = UIAlertController(
+            title: "选择导入方式",
+            message: """
+            备份包含：
+            \(backup.groupNames.count) 个分组
+            \(backup.tagNames.count) 个标签
+            \(backup.websiteItems.count) 个网址
+
+            请选择如何处理当前数据。
+            """,
+            preferredStyle: .actionSheet
+        )
+
+        // 合并导入
+        alert.addAction(
+            UIAlertAction(
+                title: "合并导入",
+                style: .default
+            ) { [weak self] _ in
+                self?.mergeImportedBackup(backup)
+            }
+        )
+
+        // 覆盖导入
+        alert.addAction(
+            UIAlertAction(
+                title: "覆盖当前数据",
+                style: .destructive
+            ) { [weak self] _ in
+                self?.confirmReplaceBackup(backup)
+            }
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "取消", style: .cancel)
+        )
+
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(
+                x: view.bounds.midX,
+                y: view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+        }
+
+        present(alert, animated: true)
+    }
+
+    /// 确认覆盖当前数据
+    private func confirmReplaceBackup(_ backup: WebsiteBackup) {
+        let alert = UIAlertController(
+            title: "确认覆盖？",
+            message: "当前所有网址、分组和标签都将被备份数据替换，此操作无法自动撤销。",
+            preferredStyle: .alert
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "取消", style: .cancel)
+        )
+
+        alert.addAction(
+            UIAlertAction(
+                title: "确认覆盖",
+                style: .destructive
+            ) { [weak self] _ in
+                self?.replaceWithImportedBackup(backup)
+            }
+        )
+
+        present(alert, animated: true)
+    }
+
+    /// 使用备份完整替换当前数据
+    private func replaceWithImportedBackup(_ backup: WebsiteBackup) {
+        let store = WebsiteDataStore.shared
+
+        store.groupNames = backup.groupNames
+        store.tagNames = backup.tagNames
+        store.websiteItems = backup.websiteItems
+
+        showImportSuccess(
+            message: """
+            备份恢复成功！
+
+            分组：\(backup.groupNames.count) 个
+            标签：\(backup.tagNames.count) 个
+            网址：\(backup.websiteItems.count) 个
+            """
+        )
+    }
+
+    /// 合并导入备份
+    private func mergeImportedBackup(_ backup: WebsiteBackup) {
+        let store = WebsiteDataStore.shared
+
+        // 合并分组，忽略名称重复的分组
+        var groups = store.groupNames
+
+        var existingGroups = Set(
+            groups.map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+        )
+
+        for group in backup.groupNames {
+            let key = group
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+
+            if !key.isEmpty, existingGroups.insert(key).inserted {
+                groups.append(group)
+            }
+        }
+
+        // 合并标签，忽略名称重复的标签
+        var tags = store.tagNames
+
+        var existingTags = Set(
+            tags.map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+        )
+
+        for tag in backup.tagNames {
+            let key = tag
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+
+            if !key.isEmpty, existingTags.insert(key).inserted {
+                tags.append(tag)
+            }
+        }
+
+        // 合并网址，重复网址或重复名称均跳过
+        var websites = store.websiteItems
+
+        var existingURLs = Set(
+            websites.compactMap {
+                normalizedWebsiteURL($0.url)
+            }
+        )
+
+        var existingNames = Set(
+            websites.map {
+                $0.name
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+            }
+        )
+
+        var importedCount = 0
+
+        for website in backup.websiteItems {
+            let urlKey = normalizedWebsiteURL(website.url)
+            let nameKey = website.name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+
+            guard let urlKey,
+                  !nameKey.isEmpty,
+                  !existingURLs.contains(urlKey),
+                  !existingNames.contains(nameKey),
+                  !websites.contains(where: { $0.id == website.id })
+            else {
+                continue
+            }
+
+            websites.append(website)
+            existingURLs.insert(urlKey)
+            existingNames.insert(nameKey)
+            importedCount += 1
+        }
+
+        // 更新本地数据
+        store.groupNames = groups
+        store.tagNames = tags
+        store.websiteItems = websites
+
+        showImportSuccess(
+            message: """
+            合并导入完成！
+
+            新增网址：\(importedCount) 个
+            当前分组：\(groups.count) 个
+            当前标签：\(tags.count) 个
+
+            重复的网址或名称已自动跳过。
+            """
+        )
+    }
+
+    /// 统一网址格式，用于重复判断
+    private func normalizedWebsiteURL(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        let hasScheme = trimmed.range(
+            of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://"#,
+            options: .regularExpression
+        ) != nil
+
+        let input = hasScheme
+            ? trimmed
+            : "https://" + trimmed
+
+        guard var components = URLComponents(string: input),
+              let host = components.host
+        else {
+            return nil
+        }
+
+        components.scheme = components.scheme?.lowercased()
+        components.host = host.lowercased()
+
+        if components.scheme == "http",
+           components.port == 80
+        {
+            components.port = nil
+        } else if components.scheme == "https",
+                  components.port == 443
+        {
+            components.port = nil
+        }
+
+        if components.path == "/" {
+            components.path = ""
+        }
+
+        return components.string
+    }
+
+    /// 导入成功提示
+    private func showImportSuccess(message: String) {
+        // 重新构建网址列表，刷新页面
+        setupWebsiteListView()
+
+        let alert = UIAlertController(
+            title: "导入成功",
+            message: message,
+            preferredStyle: .alert
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "确定", style: .default)
+        )
+
+        present(alert, animated: true)
+    }
+
+    /// 导入失败提示
+    private func showImportError(message: String) {
+        let alert = UIAlertController(
+            title: "导入失败",
+            message: message,
+            preferredStyle: .alert
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "确定", style: .default)
+        )
+
+        present(alert, animated: true)
     }
 }

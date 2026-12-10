@@ -582,7 +582,7 @@ final class AddWebsiteViewController: UIViewController {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         // 获取并清理网址链接
-        var urlString = urlTextField.text?
+        let urlString = urlTextField.text?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         // 检查网址名称是否填写
@@ -597,10 +597,11 @@ final class AddWebsiteViewController: UIViewController {
             return
         }
 
-        // 检查网址名称是否重复
+        // MARK: - 检查网址名称是否重复
+
         let normalizedName = name.lowercased()
 
-        let isDuplicate = WebsiteDataStore.shared.websiteItems.contains {
+        let isDuplicateName = WebsiteDataStore.shared.websiteItems.contains {
             let existingName = $0.name
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
@@ -610,10 +611,12 @@ final class AddWebsiteViewController: UIViewController {
                 && $0.id != editingWebsite?.id
         }
 
-        guard !isDuplicate else {
+        guard !isDuplicateName else {
             showSaveError(message: "网址名称已存在，请使用其他名称")
             return
         }
+
+        // MARK: - 检查网址格式
 
         // 判断是否填写了协议头
         let hasScheme = urlString.range(
@@ -638,7 +641,74 @@ final class AddWebsiteViewController: UIViewController {
             return
         }
 
-        // 创建网址数据模型
+        // MARK: - 统一网址格式，用于重复判断
+
+        func normalizedURL(_ value: String) -> String? {
+            let trimmed = value.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+
+            // 没有协议头时，按照网页实际加载规则使用 HTTPS
+            let hasScheme = trimmed.range(
+                of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://"#,
+                options: .regularExpression
+            ) != nil
+
+            let input = hasScheme
+                ? trimmed
+                : "https://" + trimmed
+
+            guard var components = URLComponents(string: input),
+                  let host = components.host
+            else {
+                return nil
+            }
+
+            // 协议和域名统一转为小写
+            components.scheme = components.scheme?.lowercased()
+            components.host = host.lowercased()
+
+            // 默认端口不影响网址判断
+            if components.scheme == "http",
+               components.port == 80
+            {
+                components.port = nil
+            } else if components.scheme == "https",
+                      components.port == 443
+            {
+                components.port = nil
+            }
+
+            // 根路径末尾的 / 视为相同
+            if components.path == "/" {
+                components.path = ""
+            }
+
+            return components.string
+        }
+
+        // MARK: - 检查网址链接是否重复
+
+        let normalizedURLString = normalizedURL(urlString)
+
+        let isDuplicateURL = WebsiteDataStore.shared.websiteItems.contains {
+            guard $0.id != editingWebsite?.id,
+                  let existingURL = normalizedURL($0.url),
+                  let currentURL = normalizedURLString
+            else {
+                return false
+            }
+
+            return existingURL == currentURL
+        }
+
+        guard !isDuplicateURL else {
+            showSaveError(message: "网址链接已存在，请勿重复添加")
+            return
+        }
+
+        // MARK: - 创建网址数据模型
+
         let website = WebsiteItem(
             id: editingWebsite?.id ?? UUID(),
             name: name,
@@ -661,7 +731,6 @@ final class AddWebsiteViewController: UIViewController {
             }
 
             items[index] = website
-
         } else {
             // 新增网址
             items.append(website)

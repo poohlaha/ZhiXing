@@ -48,6 +48,9 @@ class WebViewController: UIViewController {
     /// 是否正在进入阅读窗口
     private var isEnteringReadingWindow = false
 
+    /// 是否通过阅读窗口恢复进入
+    var isRestoredFromReadingWindow = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
@@ -127,21 +130,164 @@ class WebViewController: UIViewController {
     // MARK: - 导航栏
 
     private func setupNavigationBar() {
-        setupCustomNavigationBar(
-            title: website.name,
-            rightActions: [
-                NavigationAction(
-                    imageName: "ellipsis",
-                    accessibilityLabel: "更多操作",
-                    action: { [weak self] in
-                        self?.toggleMoreMenu()
-                    }
-                )
-            ],
-            onBack: { [weak self] in
-                self?.backButtonTapped()
-            }
+        if isRestoredFromReadingWindow {
+            setupReadingNavigationBar()
+        } else {
+            // 普通网页：保持原来的导航栏
+            setupCustomNavigationBar(
+                title: website.name,
+                rightActions: [
+                    NavigationAction(
+                        imageName: "ellipsis",
+                        accessibilityLabel: "更多操作",
+                        action: { [weak self] in
+                            self?.toggleMoreMenu()
+                        }
+                    )
+                ],
+                onBack: { [weak self] in
+                    self?.backButtonTapped()
+                }
+            )
+        }
+    }
+
+    /// 公共阅读导航栏配置：左侧返回，右侧关闭胶囊
+    func setupReadingNavigationBar() {
+        navigationController?.setNavigationBarHidden(false, animated: false)
+        navigationItem.title = website.name
+
+        let backButton = UIBarButtonItem(
+            image: UIImage(systemName: "chevron.left"),
+            style: .plain,
+            target: self,
+            action: #selector(backButtonTapped)
         )
+
+        navigationItem.leftBarButtonItem = backButton
+
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            customView: makeNavigationCapsule()
+        )
+    }
+
+    /// 创建右上角双按钮胶囊
+    private func makeNavigationCapsule() -> UIView {
+        let capsule = UIView(
+            frame: CGRect(x: 0, y: 0, width: 88, height: 34)
+        )
+
+        capsule.layer.cornerRadius = 17
+        capsule.layer.borderWidth = 1
+        capsule.layer.borderColor = UIColor.separator.cgColor
+        capsule.clipsToBounds = true
+
+        // 左侧：关闭网页按钮
+        let closeButton = UIButton(type: .system)
+        closeButton.frame = CGRect(x: 0, y: 0, width: 43, height: 34)
+        closeButton.setImage(makeCloseIcon(), for: .normal)
+        closeButton.tintColor = .label
+        closeButton.addTarget(
+            self,
+            action: #selector(closeReadingPageTapped),
+            for: .touchUpInside
+        )
+
+        // 中间分隔线
+        let separator = UIView(
+            frame: CGRect(x: 43, y: 9, width: 1, height: 16)
+        )
+        separator.backgroundColor = .separator
+
+        // 右侧：更多菜单按钮
+        let moreButton = UIButton(type: .system)
+        moreButton.frame = CGRect(x: 44, y: 0, width: 43, height: 34)
+        moreButton.setImage(
+            UIImage(systemName: "ellipsis"),
+            for: .normal
+        )
+        moreButton.tintColor = .label
+        moreButton.addTarget(
+            self,
+            action: #selector(toggleMoreMenu),
+            for: .touchUpInside
+        )
+
+        capsule.addSubview(closeButton)
+        capsule.addSubview(separator)
+        capsule.addSubview(moreButton)
+
+        return capsule
+    }
+
+    /// 绘制圆圈中的小圆点图标
+    private func makeCloseIcon() -> UIImage {
+        let renderer = UIGraphicsImageRenderer(
+            size: CGSize(width: 20, height: 20)
+        )
+
+        return renderer.image { _ in
+            let rect = CGRect(x: 2, y: 2, width: 16, height: 16)
+
+            let circle = UIBezierPath(ovalIn: rect)
+            circle.lineWidth = 1.5
+            UIColor.label.setStroke()
+            circle.stroke()
+
+            let dotRect = CGRect(
+                x: 7.5,
+                y: 7.5,
+                width: 5,
+                height: 5
+            )
+
+            UIColor.label.setFill()
+            UIBezierPath(ovalIn: dotRect).fill()
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    /// 统一关闭网页：胶囊关闭和悬浮小窗关闭共用
+    @objc func closeReadingPageTapped() {
+        guard !isLeavingPage else {
+            return
+        }
+
+        // 网页仍在导航栈顶部：执行原来的阅读窗口关闭动画
+        if let navigationController = navigationController,
+           navigationController.topViewController === self
+        {
+            isLeavingPage = true
+
+            let navigationView = navigationController.view!
+            navigationView.layoutIfNeeded()
+
+            guard let snapshot = navigationView.snapshotView(
+                afterScreenUpdates: false
+            ) else {
+                navigationController.popViewController(animated: false)
+                return
+            }
+
+            snapshot.frame = navigationView.bounds
+            navigationView.addSubview(snapshot)
+
+            navigationController.popViewController(animated: false)
+
+            UIView.animate(
+                withDuration: 0.35,
+                delay: 0,
+                options: [.curveEaseInOut]
+            ) {
+                snapshot.frame.origin.y = navigationView.bounds.height
+            } completion: { _ in
+                snapshot.removeFromSuperview()
+            }
+
+        } else {
+            // 网页已经从导航栈移出（悬浮小窗状态）
+            // 不执行 pop，只执行原有网页清理
+            closeReadingWindowPage()
+        }
     }
 
     // MARK: - 更多操作菜单
@@ -440,8 +586,8 @@ class WebViewController: UIViewController {
     @objc private func enterFloatingWindow() {
         guard !isLeavingPage,
               !isEnteringFloatingWindow,
-              let mainTabBarController = tabBarController as? MainTabBarController,
-              let currentNavigationController = navigationController
+              let mainTabBarController = mainTabController,
+              navigationController != nil
         else {
             return
         }
@@ -459,9 +605,14 @@ class WebViewController: UIViewController {
         ) { [weak self] image, _ in
             guard let self = self,
                   !self.isLeavingPage,
-                  let mainTabBarController = self.tabBarController as? MainTabBarController,
-                  let currentNavigationController = self.navigationController
+                  let mainTabBarController = self.mainTabController,
+                  self.navigationController != nil
             else {
+                return
+            }
+
+            // 防止截图期间已经创建了其他浮窗
+            guard !mainTabBarController.hasFloatingWindow else {
                 return
             }
 
@@ -483,15 +634,11 @@ class WebViewController: UIViewController {
         // 标记当前操作为进入小窗
         isEnteringFloatingWindow = true
 
-        // 保存原导航栈
-        let previousViewControllers = currentNavigationController.viewControllers
-
-        // 从原导航栈中移除当前网页控制器
-        let remainingViewControllers = previousViewControllers.filter {
+        // 从当前导航栈移除网页页面，让原主页面显示出来
+        let remainingViewControllers = currentNavigationController.viewControllers.filter {
             $0 !== self
         }
 
-        // 确保不会移除导航栈根控制器
         guard !remainingViewControllers.isEmpty else {
             isEnteringFloatingWindow = false
             return
@@ -502,57 +649,44 @@ class WebViewController: UIViewController {
             animated: true
         )
 
-        // 显示全局网页小窗
+        // 在主页面上显示网页浮窗
         mainTabBarController.showFloatingWindow(
             title: website.name,
             previewImage: previewImage,
             onRestore: { [self] in
-                // 恢复网页阅读状态
+                // 点击浮窗：移除浮窗后，恢复原网页
                 isEnteringFloatingWindow = false
+                isRestoredFromReadingWindow = true
 
-                // 切换回原来的 Tab
-                mainTabBarController.selectedViewController =
-                    currentNavigationController
+                hidesBottomBarWhenPushed = true
 
-                // 获取当前导航栈
                 var viewControllers = currentNavigationController.viewControllers
 
-                // 防止重复添加
                 if !viewControllers.contains(where: { $0 === self }) {
                     viewControllers.append(self)
                 }
 
-                // 恢复网页控制器
                 currentNavigationController.setViewControllers(
                     viewControllers,
-                    animated: true
+                    animated: false
                 )
+
+                // 注意：这里绝对不设置 selectedViewController
+                currentNavigationController.setNavigationBarHidden(
+                    false,
+                    animated: false
+                )
+
+                setupReadingNavigationBar()
+
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
             },
             onClose: { [self] in
-                // 彻底关闭网页
-                closeFloatingWebPage()
+                // 关闭浮窗：直接执行原有网页关闭逻辑
+                closeReadingPageTapped()
             }
         )
-    }
-
-    /// 彻底关闭小窗中的网页
-    private func closeFloatingWebPage() {
-        isLeavingPage = true
-        isEnteringFloatingWindow = false
-
-        // 取消超时任务
-        timeoutWorkItem?.cancel()
-        timeoutWorkItem = nil
-
-        // 停止网页加载
-        webView?.stopLoading()
-
-        // 关闭 Loading
-        loadingIndicator.stopAnimating()
-        loadingIndicator.isHidden = true
-
-        // 关闭更多菜单
-        hideMoreMenu()
     }
 
     /// 标记网页正在移入阅读窗口
@@ -562,9 +696,15 @@ class WebViewController: UIViewController {
 
     /// 从阅读窗口恢复网页
     func prepareForReadingWindowRestore() {
+        isRestoredFromReadingWindow = true
         isEnteringReadingWindow = false
         isEnteringFloatingWindow = false
         isLeavingPage = false
+
+        view.transform = .identity
+        webView?.transform = .identity
+
+        setupReadingNavigationBar()
     }
 
     /// 从阅读窗口彻底关闭网页
