@@ -410,6 +410,48 @@ final class MineViewController: UIViewController {
 
         websiteManagementButton.addSubview(websiteStackView)
         commonCardView.addSubview(websiteManagementButton)
+        
+        // 模型管理入口按钮
+        let modelManagementButton = UIButton(type: .custom)
+        modelManagementButton.translatesAutoresizingMaskIntoConstraints = false
+
+        modelManagementButton.addTarget(
+            self,
+            action: #selector(openModelManagement),
+            for: .touchUpInside
+        )
+
+        // 模型管理图标
+        let modelIconImageView = UIImageView(
+            image: UIImage(systemName: "square.stack.3d.up")
+        )
+        modelIconImageView.tintColor = .systemBlue
+        modelIconImageView.contentMode = .scaleAspectFit
+        modelIconImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 模型管理名称
+        let modelTitleLabel = UILabel()
+        modelTitleLabel.text = "模型管理"
+        modelTitleLabel.font = .systemFont(ofSize: 13)
+        modelTitleLabel.textColor = .label
+        modelTitleLabel.textAlignment = .center
+        modelTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        // 图标和文字纵向排列
+        let modelStackView = UIStackView(
+            arrangedSubviews: [
+                modelIconImageView,
+                modelTitleLabel
+            ]
+        )
+        modelStackView.axis = .vertical
+        modelStackView.alignment = .center
+        modelStackView.spacing = 4
+        modelStackView.isUserInteractionEnabled = false
+        modelStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        modelManagementButton.addSubview(modelStackView)
+        commonCardView.addSubview(modelManagementButton)
 
         NSLayoutConstraint.activate([
             // 卡片距离浅色背景左右各 16pt
@@ -456,6 +498,37 @@ final class MineViewController: UIViewController {
             websiteManagementButton.heightAnchor.constraint(
                 equalToConstant: 60
             ),
+            
+            // 模型管理按钮位置
+            modelManagementButton.topAnchor.constraint(
+                equalTo: websiteManagementButton.topAnchor
+            ),
+            modelManagementButton.leadingAnchor.constraint(
+                equalTo: websiteManagementButton.trailingAnchor,
+                constant: 24
+            ),
+            modelManagementButton.widthAnchor.constraint(
+                equalToConstant: 60
+            ),
+            modelManagementButton.heightAnchor.constraint(
+                equalToConstant: 60
+            ),
+
+            // 模型管理图标和文字居中
+            modelStackView.centerXAnchor.constraint(
+                equalTo: modelManagementButton.centerXAnchor
+            ),
+            modelStackView.centerYAnchor.constraint(
+                equalTo: modelManagementButton.centerYAnchor
+            ),
+
+            // 模型管理图标尺寸
+            modelIconImageView.widthAnchor.constraint(
+                equalToConstant: 28
+            ),
+            modelIconImageView.heightAnchor.constraint(
+                equalToConstant: 28
+            ),
 
             // 图标和文字紧凑排列，并在按钮中居中
             websiteStackView.centerXAnchor.constraint(
@@ -496,6 +569,11 @@ final class MineViewController: UIViewController {
     }
 
     // MARK: - 页面跳转
+    
+    /// 打开模型管理页面
+    @objc private func openModelManagement() {
+
+    }
 
     /// 打开网址管理页面
     @objc private func openWebsiteManagement() {

@@ -606,10 +606,16 @@ final class MainTabBarController: UITabBarController {
         )
 
         // AI 助手
-        let assistant = createTab(
+        let assistantViewController = AssistantViewController()
+
+        let assistant = CommonNavigationController(
+            rootViewController: assistantViewController
+        )
+
+        assistant.tabBarItem = UITabBarItem(
             title: "AI助手",
-            image: "sparkles",
-            selectedImage: "sparkles"
+            image: UIImage(systemName: "sparkles"),
+            selectedImage: UIImage(systemName: "sparkles")
         )
 
         // 行情
@@ -641,7 +647,7 @@ final class MainTabBarController: UITabBarController {
         ]
 
         // 默认进入我的页面
-        selectedIndex = 3
+        selectedIndex = 1
     }
 
     /// 创建 Tab 页面
