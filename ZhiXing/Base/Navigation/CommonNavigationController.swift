@@ -1,0 +1,157 @@
+//
+//  CommonNavigationController.swift
+//  ZhiXing
+//
+//  Created by Smile on 2026/12/10.
+//
+
+import UIKit
+
+// MARK: - 公共导航控制器
+
+class CommonNavigationController: UINavigationController {
+    // MARK: - 生命周期
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        setupNavigationBarAppearance()
+    }
+
+    // MARK: - 导航栏外观
+
+    private func setupNavigationBarAppearance() {
+        let appearance = UINavigationBarAppearance()
+
+        appearance.configureWithDefaultBackground()
+
+        // 标题样式
+        appearance.titleTextAttributes = [
+            .foregroundColor: UIColor.label,
+            .font: UIFont.systemFont(
+                ofSize: 17,
+                weight: .semibold
+            )
+        ]
+
+        // 大标题样式
+        appearance.largeTitleTextAttributes = [
+            .foregroundColor: UIColor.label
+        ]
+
+        // 统一导航栏背景
+        navigationBar.standardAppearance = appearance
+        navigationBar.scrollEdgeAppearance = appearance
+        navigationBar.compactAppearance = appearance
+
+        // 导航栏默认图标颜色
+        navigationBar.tintColor = .label
+
+        // 不显示阴影分割线
+        appearance.shadowColor = .clear
+
+        navigationBar.standardAppearance = appearance
+        navigationBar.scrollEdgeAppearance = appearance
+        navigationBar.compactAppearance = appearance
+    }
+
+    // MARK: - 配置导航栏
+
+    /// 统一配置指定页面的导航栏
+    func configureNavigationBar(
+        for viewController: UIViewController,
+        title: String? = nil,
+        leftAction: NavigationAction? = nil,
+        rightActions: [NavigationAction] = [],
+        onBack: (() -> Void)? = nil
+    ) {
+        let navigationItem = viewController.navigationItem
+
+        // 设置标题
+        if let title = title {
+            navigationItem.title = title
+        }
+
+        // 隐藏系统默认返回按钮，统一使用自定义按钮
+        navigationItem.hidesBackButton = true
+
+        // 左侧按钮
+        if let leftAction = leftAction {
+            // 使用自定义左侧按钮
+            navigationItem.leftBarButtonItem = makeBarButton(
+                action: leftAction
+            )
+
+        } else if viewControllers.first !== viewController {
+            // 非根页面显示默认返回按钮
+            let backAction = NavigationAction(
+                imageName: "chevron.backward",
+                accessibilityLabel: "返回",
+                action: {
+                    if let onBack = onBack {
+                        onBack()
+                    } else {
+                        viewController.navigationController?
+                            .popViewController(animated: true)
+                    }
+                },
+                pointSize: 17,
+                weight: .regular,
+                tintColor: .label
+            )
+
+            navigationItem.leftBarButtonItem = makeBarButton(
+                action: backAction
+            )
+
+        } else {
+            // 根页面不显示返回按钮
+            navigationItem.leftBarButtonItem = nil
+        }
+
+        // 右侧按钮
+        navigationItem.rightBarButtonItems = rightActions.map {
+            makeBarButton(action: $0)
+        }
+    }
+
+    // MARK: - 创建导航栏按钮
+
+    private func makeBarButton(
+        action: NavigationAction
+    ) -> UIBarButtonItem {
+        let button = UIButton(type: .system)
+
+        let configuration = UIImage.SymbolConfiguration(
+            pointSize: action.pointSize,
+            weight: action.weight
+        )
+
+        let image = UIImage(
+            systemName: action.imageName,
+            withConfiguration: configuration
+        )
+
+        button.setImage(image, for: .normal)
+
+        button.tintColor = action.tintColor
+
+        button.accessibilityLabel = action.accessibilityLabel
+
+        button.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: 36,
+            height: 36
+        )
+
+        button.addAction(
+            UIAction { _ in
+                action.action()
+            },
+            for: .touchUpInside
+        )
+
+        return UIBarButtonItem(customView: button)
+    }
+}

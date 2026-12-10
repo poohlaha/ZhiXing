@@ -89,9 +89,11 @@ final class WebsiteManagementViewController: UIViewController {
 
     /// 设置系统导航栏
     private func setupNavigationBar() {
-        navigationItem.title = "网址管理"
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.hidesBackButton = false
+
+        setupCustomNavigationBar(
+            title: "网址管理"
+        )
     }
 
     // MARK: - 页面布局

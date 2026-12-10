@@ -5,109 +5,562 @@
 //  Created by Smile on 2026/12/9.
 //
 
-// 底部 Tab 控制器
 import UIKit
 
+/// 只响应小窗自身范围内的触摸事件
+private final class FloatingWindowContainerView: UIView {
+    override func hitTest(
+        _ point: CGPoint,
+        with event: UIEvent?
+    ) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else {
+            return nil
+        }
+
+        for subview in subviews.reversed() {
+            let convertedPoint = subview.convert(point, from: self)
+
+            if let hitView = subview.hitTest(convertedPoint, with: event) {
+                return hitView
+            }
+        }
+
+        // 小窗以外的区域交给下面的网址管理页面处理
+        return nil
+    }
+}
+
+/// 底部 Tab 控制器
 final class MainTabBarController: UITabBarController {
+    /// 全局网页小窗容器
+    private let floatingWindowContainer = FloatingWindowContainerView()
+
+    /// 当前悬浮小窗
+    private var floatingWindowView: FloatingWebWindowView?
+
+    /// 恢复网页阅读回调
+    private var onFloatingWindowRestore: (() -> Void)?
+
+    /// 关闭网页小窗回调
+    private var onFloatingWindowClose: (() -> Void)?
+
+    /// 阅读窗口面板容器
+    private let floatingPanelContainer = UIView()
+
+    /// 阅读窗口面板控制器
+    private let floatingPanelController = FloatingWebWindowPanelViewController()
+
+    /// 保存的阅读窗口
+    private var readingWindowItems: [FloatingWebWindowItem] = []
+
+    /// 每个阅读窗口原来所属的导航控制器
+    private var readingWindowNavigationControllers: [UUID: UINavigationController] = [:]
+
+    /// 阅读窗口面板宽度约束
+    private var floatingPanelWidthConstraint: NSLayoutConstraint?
+
+    /// 是否已经初始化面板位置
+    private var hasConfiguredFloatingPanelPosition = false
+
+    /// 阅读窗口面板是否正在显示
+    private var isFloatingPanelVisible = false
+
+    /// 保存各页面原来的变换
+    private var originalContentTransforms: [ObjectIdentifier: CGAffineTransform] = [:]
+
+    private weak var floatingPanelOriginalController: UIViewController?
+
+    /// 保存 TabBar 原来的变换
+    private var originalTabBarTransform: CGAffineTransform = .identity
+
+    /// 阅读窗口面板蒙层
+    private let floatingPanelDimmingView = UIView()
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
         setupTabBar()
         setupViewControllers()
+        setupFloatingWindowContainer()
+        setupFloatingWebWindowPanel()
+        setupFloatingWindowNavigationButton()
     }
 
-    /// 配置底部 TabBar 外观，自动适配浅色和深色模式
+    // MARK: - 首页阅读窗口入口
+
+    /// 设置首页阅读窗口按钮
+    private func setupFloatingWindowNavigationButton() {
+        guard let homeNavigationController = viewControllers?.first
+            as? UINavigationController,
+            let homeViewController = homeNavigationController.viewControllers.first
+        else {
+            return
+        }
+
+        let windowButton = UIBarButtonItem(
+            image: UIImage(
+                systemName: "rectangle.stack",
+                withConfiguration: UIImage.SymbolConfiguration(
+                    pointSize: 15,
+                    weight: .regular
+                )
+            ),
+            style: .plain,
+            target: self,
+            action: #selector(floatingWindowNavigationButtonTapped)
+        )
+
+        windowButton.tintColor = .label
+        windowButton.accessibilityLabel = "阅读窗口"
+
+        // 阅读窗口入口固定在首页导航栏最左侧
+        homeViewController.navigationItem.leftBarButtonItems = [windowButton]
+        homeViewController.navigationItem.rightBarButtonItems = nil
+    }
+
+    /// 点击阅读窗口入口
+    @objc private func floatingWindowNavigationButtonTapped() {
+        showFloatingWebWindowPanel()
+    }
+
+    // MARK: - 阅读窗口管理面板
+
+    /// 初始化阅读窗口管理面板
+    private func setupFloatingWebWindowPanel() {
+        // 获取当前 Tab 控制器的根视图
+        let rootView = view!
+
+        // 设置蒙层
+        floatingPanelDimmingView.backgroundColor =
+            UIColor.black.withAlphaComponent(0.48)
+
+        floatingPanelDimmingView.alpha = 0
+        floatingPanelDimmingView.isHidden = true
+        floatingPanelDimmingView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 设置阅读窗口容器
+        floatingPanelContainer.backgroundColor = .black
+        floatingPanelContainer.clipsToBounds = false
+        floatingPanelContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        // 两个视图都添加到同一个根视图
+        rootView.addSubview(floatingPanelDimmingView)
+        rootView.addSubview(floatingPanelContainer)
+
+        // 蒙层约束
+        NSLayoutConstraint.activate([
+            floatingPanelDimmingView.topAnchor.constraint(
+                equalTo: rootView.topAnchor
+            ),
+            floatingPanelDimmingView.leadingAnchor.constraint(
+                equalTo: rootView.leadingAnchor
+            ),
+            floatingPanelDimmingView.trailingAnchor.constraint(
+                equalTo: rootView.trailingAnchor
+            ),
+            floatingPanelDimmingView.bottomAnchor.constraint(
+                equalTo: rootView.bottomAnchor
+            )
+        ])
+
+        // 阅读窗口宽度
+        let widthConstraint = floatingPanelContainer.widthAnchor.constraint(
+            equalTo: rootView.widthAnchor,
+            multiplier: 0.82
+        )
+
+        floatingPanelWidthConstraint = widthConstraint
+
+        // 阅读窗口容器约束
+        NSLayoutConstraint.activate([
+            floatingPanelContainer.topAnchor.constraint(
+                equalTo: rootView.topAnchor
+            ),
+            floatingPanelContainer.leadingAnchor.constraint(
+                equalTo: rootView.leadingAnchor
+            ),
+            floatingPanelContainer.bottomAnchor.constraint(
+                equalTo: rootView.bottomAnchor
+            ),
+            widthConstraint,
+            floatingPanelContainer.widthAnchor.constraint(
+                lessThanOrEqualToConstant: 360
+            )
+        ])
+
+        // 添加阅读窗口面板控制器
+        // addChild(floatingPanelController)
+
+        let panelView = floatingPanelController.view!
+        panelView.translatesAutoresizingMaskIntoConstraints = false
+
+        floatingPanelContainer.addSubview(panelView)
+
+        NSLayoutConstraint.activate([
+            panelView.topAnchor.constraint(
+                equalTo: floatingPanelContainer.topAnchor
+            ),
+            panelView.leadingAnchor.constraint(
+                equalTo: floatingPanelContainer.leadingAnchor
+            ),
+            panelView.trailingAnchor.constraint(
+                equalTo: floatingPanelContainer.trailingAnchor
+            ),
+            panelView.bottomAnchor.constraint(
+                equalTo: floatingPanelContainer.bottomAnchor
+            )
+        ])
+
+        floatingPanelController.didMove(toParent: self)
+
+        // 收起面板
+        floatingPanelController.onCollapseTapped = { [weak self] in
+            self?.hideFloatingWebWindowPanel()
+        }
+
+        // 恢复阅读窗口
+        floatingPanelController.onRestoreWindow = { [weak self] item in
+            self?.restoreReadingWindow(item)
+        }
+
+        // 关闭阅读窗口
+        floatingPanelController.onCloseWindow = { [weak self] item in
+            self?.closeReadingWindow(item)
+        }
+
+        // 点击蒙层收起面板
+        let dimmingTap = UITapGestureRecognizer(
+            target: self,
+            action: #selector(dimmingViewTapped)
+        )
+
+        floatingPanelDimmingView.addGestureRecognizer(dimmingTap)
+
+        floatingPanelContainer.isHidden = true
+    }
+
+    /// 点击蒙层收起面板
+    @objc private func dimmingViewTapped() {
+        hideFloatingWebWindowPanel()
+    }
+
+    /// 设置面板初始位置
+    private func configureFloatingPanelPosition() {
+        guard !hasConfiguredFloatingPanelPosition else {
+            return
+        }
+
+        view.layoutIfNeeded()
+
+        let panelWidth = floatingPanelContainer.bounds.width
+
+        guard panelWidth > 0 else {
+            return
+        }
+
+        floatingPanelContainer.transform = CGAffineTransform(
+            translationX: -panelWidth,
+            y: 0
+        )
+
+        hasConfiguredFloatingPanelPosition = true
+    }
+
+    /// 显示阅读窗口面板
+    func showFloatingWebWindowPanel() {
+        guard !isFloatingPanelVisible else {
+            return
+        }
+
+        view.layoutIfNeeded()
+        configureFloatingPanelPosition()
+
+        let panelWidth = floatingPanelContainer.bounds.width
+
+        guard panelWidth > 0 else {
+            return
+        }
+
+        isFloatingPanelVisible = true
+
+        floatingPanelContainer.isHidden = false
+        floatingPanelDimmingView.isHidden = false
+        floatingPanelDimmingView.alpha = 0
+
+        // 保存当前页面原始位置
+        originalContentTransforms.removeAll()
+
+        floatingPanelOriginalController = selectedViewController
+
+        if let currentController = floatingPanelOriginalController {
+            let identifier = ObjectIdentifier(currentController)
+            originalContentTransforms[identifier] = currentController.view.transform
+        }
+
+        originalTabBarTransform = tabBar.transform
+
+        view.bringSubviewToFront(floatingPanelDimmingView)
+
+        // 将面板显示在最前面
+        view.bringSubviewToFront(floatingPanelContainer)
+
+        UIView.animate(
+            withDuration: 0.32,
+            delay: 0,
+            options: [.curveEaseOut]
+        ) {
+            self.floatingPanelDimmingView.alpha = 1
+
+            // 面板从左侧滑入
+            self.floatingPanelContainer.transform = .identity
+
+            // 当前显示的页面整体向右移动
+            if let currentController = self.selectedViewController {
+                let identifier = ObjectIdentifier(currentController)
+                let originalTransform =
+                    self.originalContentTransforms[identifier] ?? .identity
+
+                currentController.view.transform = originalTransform.translatedBy(
+                    x: panelWidth,
+                    y: 0
+                )
+            }
+
+            // 底部 TabBar 同步移动
+            /*
+             self.tabBar.transform = self.originalTabBarTransform.translatedBy(
+                 x: panelWidth,
+                 y: 0
+             )
+              */
+        }
+    }
+
+    /// 收起阅读窗口面板
+    func hideFloatingWebWindowPanel() {
+        guard isFloatingPanelVisible else {
+            return
+        }
+
+        isFloatingPanelVisible = false
+
+        UIView.animate(
+            withDuration: 0.28,
+            delay: 0,
+            options: [.curveEaseIn]
+        ) {
+            // 面板向左收回
+            let panelWidth = self.floatingPanelContainer.bounds.width
+
+            self.floatingPanelDimmingView.alpha = 0
+
+            self.floatingPanelContainer.transform = CGAffineTransform(
+                translationX: -panelWidth,
+                y: 0
+            )
+
+            // 当前页面恢复原来的位置
+            if let originalController = self.floatingPanelOriginalController {
+                let identifier = ObjectIdentifier(originalController)
+
+                originalController.view.transform =
+                    self.originalContentTransforms[identifier] ?? .identity
+            }
+
+            // self.tabBar.transform = self.originalTabBarTransform
+
+        } completion: { _ in
+            self.floatingPanelContainer.isHidden = true
+            self.floatingPanelDimmingView.isHidden = true
+            self.originalContentTransforms.removeAll()
+        }
+    }
+
+    /// 添加网页到阅读窗口
+    @discardableResult
+    func addReadingWindow(
+        title: String,
+        previewImage: UIImage?,
+        viewController: WebViewController,
+        from navigationController: UINavigationController
+    ) -> Bool {
+        // 同一个网址不重复添加
+        guard !readingWindowItems.contains(where: {
+            $0.websiteURL == viewController.website.url
+        }) else {
+            return false
+        }
+
+        // 确认网页仍然属于当前导航栈
+        guard navigationController.viewControllers.contains(where: {
+            $0 === viewController
+        }) else {
+            return false
+        }
+
+        let item = FloatingWebWindowItem(
+            websiteURL: viewController.website.url,
+            title: title,
+            previewImage: previewImage,
+            viewController: viewController
+        )
+
+        readingWindowItems.append(item)
+        readingWindowNavigationControllers[item.id] = navigationController
+
+        floatingPanelController.setItems(readingWindowItems)
+
+        return true
+    }
+
+    /// 恢复阅读窗口
+    private func restoreReadingWindow(_ item: FloatingWebWindowItem) {
+        // 先记录打开阅读窗口面板时选中的导航控制器
+        guard let targetNavigationController =
+            floatingPanelOriginalController as? UINavigationController,
+            let sourceNavigationController =
+            readingWindowNavigationControllers[item.id]
+        else {
+            return
+        }
+
+        // 收起阅读窗口面板
+        hideFloatingWebWindowPanel()
+
+        // 如果网页原来属于其他 Tab，先从原导航栈移除
+        if sourceNavigationController !== targetNavigationController {
+            let sourceControllers = sourceNavigationController.viewControllers.filter {
+                $0 !== item.viewController
+            }
+
+            sourceNavigationController.setViewControllers(
+                sourceControllers,
+                animated: false
+            )
+        }
+
+        // 切回打开阅读窗口时所在的 Tab
+        selectedViewController = targetNavigationController
+
+        // 显示顶部导航栏
+        targetNavigationController.setNavigationBarHidden(
+            false,
+            animated: false
+        )
+
+        // 网页隐藏底部 TabBar，返回时自动恢复
+        item.viewController.hidesBottomBarWhenPushed = true
+
+        // 将网页放到目标 Tab 的导航栈顶部
+        var controllers = targetNavigationController.viewControllers
+
+        controllers.removeAll {
+            $0 === item.viewController
+        }
+
+        controllers.append(item.viewController)
+
+        // 恢复网页状态
+        item.viewController.prepareForReadingWindowRestore()
+
+        targetNavigationController.setViewControllers(
+            controllers,
+            animated: true
+        )
+
+        // 从阅读窗口列表移除
+        removeReadingWindowItem(item)
+    }
+
+    /// 关闭阅读窗口
+    private func closeReadingWindow(_ item: FloatingWebWindowItem) {
+        item.viewController.closeReadingWindowPage()
+
+        removeReadingWindowItem(item)
+    }
+
+    /// 从阅读窗口列表移除
+    private func removeReadingWindowItem(_ item: FloatingWebWindowItem) {
+        readingWindowItems.removeAll {
+            $0.id == item.id
+        }
+
+        readingWindowNavigationControllers.removeValue(
+            forKey: item.id
+        )
+
+        floatingPanelController.setItems(readingWindowItems)
+    }
+
+    // MARK: - TabBar
+
+    /// 配置底部 TabBar 外观
     private func setupTabBar() {
-        // 设置 TabBar 背景颜色
         tabBar.backgroundColor = .systemBackground
-
-        // 设置选中状态颜色
         tabBar.tintColor = .systemBlue
-
-        // 设置未选中状态颜色
         tabBar.unselectedItemTintColor = .secondaryLabel
 
-        // 创建 TabBar 外观配置
+        // 四个 Tab 均匀填满底部宽度
+        tabBar.itemPositioning = .fill
+
         let appearance = UITabBarAppearance()
-
-        // 使用系统默认背景效果，自动适配深浅色模式
         appearance.configureWithDefaultBackground()
-
-        // 设置背景颜色
         appearance.backgroundColor = .systemBackground
-
-        // 设置顶部细分割线颜色
         appearance.shadowColor = SettingsStyle.separatorColor
 
-        // 设置选中图标和文字颜色
         appearance.stackedLayoutAppearance.selected.iconColor = .systemBlue
         appearance.stackedLayoutAppearance.selected.titleTextAttributes = [
             .foregroundColor: UIColor.systemBlue
         ]
 
-        // 设置未选中图标和文字颜色
         appearance.stackedLayoutAppearance.normal.iconColor = .secondaryLabel
         appearance.stackedLayoutAppearance.normal.titleTextAttributes = [
             .foregroundColor: UIColor.secondaryLabel
         ]
 
-        // 应用标准状态外观
         tabBar.standardAppearance = appearance
-
-        // 应用滚动边缘外观
         tabBar.scrollEdgeAppearance = appearance
     }
 
+    // MARK: - 页面初始化
+
     /// 初始化并配置底部四个 Tab 页面
     private func setupViewControllers() {
-        // MARK: 首页
-
-        // 创建首页控制器
+        // 首页
         let home = createTab(
             title: "首页",
             image: "house",
             selectedImage: "house.fill"
         )
 
-        // MARK: AI 助手
-
-        // 创建 AI 助手控制器
+        // AI 助手
         let assistant = createTab(
             title: "AI助手",
             image: "sparkles",
             selectedImage: "sparkles"
         )
 
-        // MARK: 行情
-
-        // 创建行情控制器
+        // 行情
         let market = createTab(
             title: "行情",
             image: "chart.line.uptrend.xyaxis",
             selectedImage: "chart.line.uptrend.xyaxis"
         )
 
-        // MARK: 我的
-
-        // 创建真正的我的页面控制器
+        // 我的
         let mineViewController = MineViewController()
 
-        // 为我的页面创建导航控制器
-        // 后续个人资料、通用设置等二级页面由这个导航控制器管理
-        let mine = UINavigationController(
+        let mine = CommonNavigationController(
             rootViewController: mineViewController
         )
 
-        // 设置我的 Tab 图标和标题
         mine.tabBarItem = UITabBarItem(
             title: "我的",
             image: UIImage(systemName: "person.crop.circle"),
             selectedImage: UIImage(systemName: "person.crop.circle.fill")
         )
 
-        // MARK: 设置 Tab 顺序
-
-        // 将四个页面按照指定顺序放入底部导航栏
+        // 设置 Tab 顺序
         viewControllers = [
             home,
             assistant,
@@ -115,10 +568,11 @@ final class MainTabBarController: UITabBarController {
             mine
         ]
 
-        // 默认进入首页
+        // 默认进入我的页面
         selectedIndex = 3
     }
 
+    /// 创建 Tab 页面
     private func createTab(
         title: String,
         image: String,
@@ -134,6 +588,171 @@ final class MainTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: selectedImage)
         )
 
-        return UINavigationController(rootViewController: controller)
+        return CommonNavigationController(
+            rootViewController: controller
+        )
+    }
+
+    // MARK: - 全局小窗容器
+
+    /// 创建全局网页小窗容器
+    private func setupFloatingWindowContainer() {
+        floatingWindowContainer.backgroundColor = .clear
+        floatingWindowContainer.isUserInteractionEnabled = true
+        floatingWindowContainer.clipsToBounds = false
+        floatingWindowContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(floatingWindowContainer)
+
+        NSLayoutConstraint.activate([
+            floatingWindowContainer.topAnchor.constraint(
+                equalTo: view.topAnchor
+            ),
+            floatingWindowContainer.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor
+            ),
+            floatingWindowContainer.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor
+            ),
+            floatingWindowContainer.bottomAnchor.constraint(
+                equalTo: view.bottomAnchor
+            )
+        ])
+
+        floatingWindowContainer.isHidden = true
+    }
+
+    // MARK: - 显示网页小窗
+
+    /// 显示网页阅读小窗
+    func showFloatingWindow(
+        title: String,
+        previewImage: UIImage?,
+        onRestore: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        // 如果已经存在小窗，先移除旧小窗
+        removeFloatingWindow()
+
+        view.layoutIfNeeded()
+
+        let windowView = FloatingWebWindowView()
+
+        // 配置网页标题
+        windowView.configure(
+            title: title,
+            previewImage: previewImage
+        )
+
+        // 设置小窗恢复回调
+        windowView.onRestoreTapped = { [weak self] in
+            guard let self = self else {
+                return
+            }
+
+            self.hideFloatingWindow()
+            onRestore()
+        }
+
+        // 设置小窗关闭回调
+        windowView.onCloseTapped = { [weak self] in
+            guard let self = self else {
+                return
+            }
+
+            self.hideFloatingWindow()
+            onClose()
+        }
+
+        // 添加到全局容器
+        floatingWindowContainer.addSubview(windowView)
+
+        windowView.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            windowView.trailingAnchor.constraint(
+                equalTo: floatingWindowContainer.trailingAnchor,
+                constant: -16
+            ),
+            windowView.bottomAnchor.constraint(
+                equalTo: floatingWindowContainer.bottomAnchor,
+                constant: -20
+            ),
+            windowView.widthAnchor.constraint(equalToConstant: 160),
+            windowView.heightAnchor.constraint(equalToConstant: 240)
+        ])
+
+        floatingWindowView = windowView
+
+        onFloatingWindowRestore = onRestore
+        onFloatingWindowClose = onClose
+
+        // 显示容器
+        floatingWindowContainer.isHidden = false
+
+        // 确保小窗显示在当前 Tab 页面内容上方
+        view.bringSubviewToFront(floatingWindowContainer)
+
+        // 添加出现动画
+        windowView.alpha = 0
+        windowView.transform = CGAffineTransform(
+            scaleX: 0.9,
+            y: 0.9
+        )
+
+        UIView.animate(withDuration: 0.25) {
+            windowView.alpha = 1
+            windowView.transform = .identity
+        }
+    }
+
+    // MARK: - 隐藏网页小窗
+
+    /// 隐藏小窗但不执行恢复或关闭回调
+    func hideFloatingWindow() {
+        removeFloatingWindow()
+    }
+
+    /// 移除当前小窗
+    private func removeFloatingWindow() {
+        floatingWindowView?.removeFromSuperview()
+        floatingWindowView = nil
+
+        onFloatingWindowRestore = nil
+        onFloatingWindowClose = nil
+
+        floatingWindowContainer.isHidden = true
+    }
+
+    /// 当前是否存在网页小窗
+    var hasFloatingWindow: Bool {
+        floatingWindowView != nil
+    }
+
+    /// 判断网页是否已经加入阅读窗口
+    /// 判断网页是否已经加入阅读窗口
+    func containsReadingWindow(
+        viewController: WebViewController
+    ) -> Bool {
+        return readingWindowItems.contains {
+            $0.websiteURL == viewController.website.url
+        }
+    }
+
+    /// 从阅读窗口移除网页，但不关闭网页
+    func removeReadingWindow(
+        viewController: WebViewController
+    ) {
+        guard let index = readingWindowItems.firstIndex(where: {
+            $0.websiteURL == viewController.website.url
+        }) else {
+            return
+        }
+
+        let item = readingWindowItems.remove(at: index)
+
+        readingWindowNavigationControllers.removeValue(forKey: item.id)
+
+        floatingPanelController.setItems(readingWindowItems)
     }
 }

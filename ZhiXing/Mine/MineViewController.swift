@@ -381,7 +381,7 @@ final class MineViewController: UIViewController {
 
         // 网址管理图标
         let websiteIconImageView = UIImageView(
-            image: UIImage(systemName: "folder")
+            image: UIImage(systemName: "folder") // globe
         )
         websiteIconImageView.tintColor = .systemBlue
         websiteIconImageView.contentMode = .scaleAspectFit
@@ -513,6 +513,9 @@ final class MineViewController: UIViewController {
     /// 打开设置页面
     @objc private func openSettings() {
         let settingsVC = SettingsViewController()
+
+        // 推入下一级页面时隐藏底部 TabBar
+        settingsVC.hidesBottomBarWhenPushed = true
 
         navigationController?.pushViewController(
             settingsVC,
