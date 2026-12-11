@@ -435,7 +435,7 @@ class WebViewController: UIViewController {
 
         // 创建菜单容器
         let container = UIView()
-        container.backgroundColor = .secondarySystemBackground
+        container.backgroundColor = .secondarySystemGroupedBackground
         container.layer.cornerRadius = 12
         container.layer.shadowColor = UIColor.black.cgColor
         container.layer.shadowOpacity = 0.15

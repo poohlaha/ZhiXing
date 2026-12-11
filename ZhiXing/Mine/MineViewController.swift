@@ -571,7 +571,17 @@ final class MineViewController: UIViewController {
     // MARK: - 页面跳转
 
     /// 打开模型管理页面
-    @objc private func openModelManagement() {}
+    @objc private func openModelManagement() {
+        let modelManagementVC = ModelManagementViewController()
+
+        // 推入下一级页面时隐藏底部 TabBar
+        modelManagementVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            modelManagementVC,
+            animated: true
+        )
+    }
 
     /// 打开网址管理页面
     @objc private func openWebsiteManagement() {
