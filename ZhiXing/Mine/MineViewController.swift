@@ -115,7 +115,7 @@ final class MineViewController: UIViewController {
             // 顶部区域固定高度
             headerView.heightAnchor.constraint(
                 equalToConstant: 210
-            )
+            ),
         ])
     }
 
@@ -151,7 +151,7 @@ final class MineViewController: UIViewController {
             ),
             settingButton.heightAnchor.constraint(
                 equalToConstant: 48
-            )
+            ),
         ])
 
         // 点击设置按钮进入设置页面
@@ -242,7 +242,7 @@ final class MineViewController: UIViewController {
             ),
             profileArrow.heightAnchor.constraint(
                 equalToConstant: 16
-            )
+            ),
         ])
     }
 
@@ -258,7 +258,7 @@ final class MineViewController: UIViewController {
         // 只设置顶部两个圆角
         contentContainerView.layer.maskedCorners = [
             .layerMinXMinYCorner,
-            .layerMaxXMinYCorner
+            .layerMaxXMinYCorner,
         ]
 
         contentContainerView.clipsToBounds = true
@@ -286,7 +286,7 @@ final class MineViewController: UIViewController {
             // 延伸到页面底部
             contentContainerView.bottomAnchor.constraint(
                 equalTo: view.bottomAnchor
-            )
+            ),
         ])
     }
 
@@ -315,7 +315,7 @@ final class MineViewController: UIViewController {
             ),
             scrollView.bottomAnchor.constraint(
                 equalTo: contentContainerView.bottomAnchor
-            )
+            ),
         ])
 
         // 创建滚动内容容器
@@ -342,7 +342,7 @@ final class MineViewController: UIViewController {
             // 内容容器宽度与滚动视图保持一致
             scrollContentView.widthAnchor.constraint(
                 equalTo: scrollView.frameLayoutGuide.widthAnchor
-            )
+            ),
         ])
     }
 
@@ -399,7 +399,7 @@ final class MineViewController: UIViewController {
         let websiteStackView = UIStackView(
             arrangedSubviews: [
                 websiteIconImageView,
-                websiteTitleLabel
+                websiteTitleLabel,
             ]
         )
         websiteStackView.axis = .vertical
@@ -410,7 +410,7 @@ final class MineViewController: UIViewController {
 
         websiteManagementButton.addSubview(websiteStackView)
         commonCardView.addSubview(websiteManagementButton)
-        
+
         // 模型管理入口按钮
         let modelManagementButton = UIButton(type: .custom)
         modelManagementButton.translatesAutoresizingMaskIntoConstraints = false
@@ -441,7 +441,7 @@ final class MineViewController: UIViewController {
         let modelStackView = UIStackView(
             arrangedSubviews: [
                 modelIconImageView,
-                modelTitleLabel
+                modelTitleLabel,
             ]
         )
         modelStackView.axis = .vertical
@@ -498,7 +498,7 @@ final class MineViewController: UIViewController {
             websiteManagementButton.heightAnchor.constraint(
                 equalToConstant: 60
             ),
-            
+
             // 模型管理按钮位置
             modelManagementButton.topAnchor.constraint(
                 equalTo: websiteManagementButton.topAnchor
@@ -556,7 +556,7 @@ final class MineViewController: UIViewController {
             commonCardView.bottomAnchor.constraint(
                 lessThanOrEqualTo: scrollContentView.bottomAnchor,
                 constant: -20
-            )
+            ),
         ])
 
         // 确保滚动内容至少延伸到卡片底部
@@ -569,11 +569,9 @@ final class MineViewController: UIViewController {
     }
 
     // MARK: - 页面跳转
-    
-    /// 打开模型管理页面
-    @objc private func openModelManagement() {
 
-    }
+    /// 打开模型管理页面
+    @objc private func openModelManagement() {}
 
     /// 打开网址管理页面
     @objc private func openWebsiteManagement() {

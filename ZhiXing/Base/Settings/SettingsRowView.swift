@@ -109,7 +109,7 @@ final class SettingsRowView: UIView {
             titleLabel.trailingAnchor.constraint(
                 lessThanOrEqualTo: rightTextLabel.leadingAnchor,
                 constant: -12
-            )
+            ),
         ]
 
         // 右侧箭头模式
@@ -127,7 +127,7 @@ final class SettingsRowView: UIView {
                     equalTo: trailingAnchor,
                     constant: -SettingsStyle.arrowTrailingSpacing
                 ),
-                rightTextLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+                rightTextLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])
 
             constraints.append(contentsOf: [
@@ -137,7 +137,7 @@ final class SettingsRowView: UIView {
                 ),
                 arrowView.centerYAnchor.constraint(equalTo: centerYAnchor),
                 arrowView.widthAnchor.constraint(equalToConstant: 8),
-                arrowView.heightAnchor.constraint(equalToConstant: 14)
+                arrowView.heightAnchor.constraint(equalToConstant: 14),
             ])
 
             // 普通入口添加点击手势
@@ -168,7 +168,7 @@ final class SettingsRowView: UIView {
                     equalTo: trailingAnchor,
                     constant: -SettingsStyle.arrowTrailingSpacing
                 ),
-                switchView.centerYAnchor.constraint(equalTo: centerYAnchor)
+                switchView.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])
         }
 

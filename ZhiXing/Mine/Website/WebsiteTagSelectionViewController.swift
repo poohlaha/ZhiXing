@@ -109,7 +109,7 @@ final class WebsiteTagSelectionViewController: UIViewController {
             ),
             tableView.bottomAnchor.constraint(
                 equalTo: view.bottomAnchor
-            )
+            ),
         ])
     }
 
@@ -131,7 +131,7 @@ final class WebsiteTagSelectionViewController: UIViewController {
         let stackView = UIStackView(
             arrangedSubviews: [
                 emptyTitleLabel,
-                emptyDescriptionLabel
+                emptyDescriptionLabel,
             ]
         )
 
@@ -157,7 +157,7 @@ final class WebsiteTagSelectionViewController: UIViewController {
             stackView.trailingAnchor.constraint(
                 lessThanOrEqualTo: view.trailingAnchor,
                 constant: -20
-            )
+            ),
         ])
 
         emptyStateContainerView = stackView
@@ -411,15 +411,15 @@ final class WebsiteTagSelectionViewController: UIViewController {
 extension WebsiteTagSelectionViewController: UITableViewDataSource {
     /// 返回标签数量
     func tableView(
-        _ tableView: UITableView,
-        numberOfRowsInSection section: Int
+        _: UITableView,
+        numberOfRowsInSection _: Int
     ) -> Int {
         tagNames.count
     }
 
     /// 创建标签列表单元格
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
         let cell = UITableViewCell(
@@ -474,7 +474,7 @@ extension WebsiteTagSelectionViewController: UITableViewDelegate {
 
     /// 标签向左滑动显示修改和删除
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
         let tagName = tagNames[indexPath.row]

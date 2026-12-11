@@ -119,7 +119,7 @@ final class DarkModeSettingsViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
         ])
 
         contentStackView.axis = .vertical
@@ -133,7 +133,7 @@ final class DarkModeSettingsViewController: UIViewController {
             contentStackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: SettingsStyle.pageHorizontalSpacing),
             contentStackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -SettingsStyle.pageHorizontalSpacing),
             contentStackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -16),
-            contentStackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -SettingsStyle.pageHorizontalSpacing * 2)
+            contentStackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -SettingsStyle.pageHorizontalSpacing * 2),
         ])
     }
 
@@ -184,7 +184,7 @@ final class DarkModeSettingsViewController: UIViewController {
             ),
             followSystemSwitch.centerYAnchor.constraint(
                 equalTo: followSystemRow.centerYAnchor
-            )
+            ),
         ])
 
         // 设置说明文字
@@ -214,7 +214,7 @@ final class DarkModeSettingsViewController: UIViewController {
             followSystemDescriptionLabel.bottomAnchor.constraint(
                 equalTo: followSystemDescriptionContainer.bottomAnchor,
                 constant: -14
-            )
+            ),
         ])
 
         // 添加设置行和说明容器
@@ -253,7 +253,7 @@ final class DarkModeSettingsViewController: UIViewController {
 
         // 设置标题高度
         NSLayoutConstraint.activate([
-            manualTitleLabel.heightAnchor.constraint(equalToConstant: 20)
+            manualTitleLabel.heightAnchor.constraint(equalToConstant: 20),
         ])
     }
 
@@ -317,7 +317,7 @@ final class DarkModeSettingsViewController: UIViewController {
             checkmark.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
             checkmark.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             checkmark.widthAnchor.constraint(equalToConstant: 20),
-            checkmark.heightAnchor.constraint(equalToConstant: 20)
+            checkmark.heightAnchor.constraint(equalToConstant: 20),
         ])
 
         // 监听点击

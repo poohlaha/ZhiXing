@@ -62,7 +62,7 @@ final class GeneralSettingsViewController: UIViewController {
             settingsPageView.topAnchor.constraint(equalTo: view.topAnchor),
             settingsPageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             settingsPageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            settingsPageView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            settingsPageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
@@ -72,7 +72,7 @@ final class GeneralSettingsViewController: UIViewController {
     private func setupGeneralCard() {
         let items: [(title: String, icon: String, action: String)] = [
             ("字体大小", "textformat.size", "fontSize"),
-            ("深色模式", "moon", "appearance")
+            ("深色模式", "moon", "appearance"),
         ]
 
         for item in items {

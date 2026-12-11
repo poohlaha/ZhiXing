@@ -9,7 +9,6 @@ import UIKit
 
 /// 网页阅读悬浮小窗
 final class FloatingWebWindowView: UIView, UIGestureRecognizerDelegate {
-
     /// 网页预览图片
     private let previewImageView = UIImageView()
 
@@ -97,7 +96,7 @@ final class FloatingWebWindowView: UIView, UIGestureRecognizerDelegate {
                 constant: -9
             ),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28)
+            closeButton.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -123,7 +122,7 @@ final class FloatingWebWindowView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// 配置网页信息
-    func configure(title: String, previewImage: UIImage?) {
+    func configure(title _: String, previewImage: UIImage?) {
         previewImageView.image = previewImage
     }
 
@@ -137,12 +136,13 @@ final class FloatingWebWindowView: UIView, UIGestureRecognizerDelegate {
 
     /// 排除关闭按钮的手势
     func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
+        _: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
         if let touchedView = touch.view,
            touchedView === closeButton ||
-           touchedView.isDescendant(of: closeButton) {
+           touchedView.isDescendant(of: closeButton)
+        {
             return false
         }
 

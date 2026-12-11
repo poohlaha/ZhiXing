@@ -101,7 +101,7 @@ final class WebsiteManagementViewController: UIViewController {
                     action: { [weak self] in
                         self?.showImportExportMenu()
                     }
-                )
+                ),
             ]
         )
     }
@@ -297,7 +297,7 @@ final class WebsiteManagementViewController: UIViewController {
             scrollView.bottomAnchor.constraint(
                 equalTo: addWebsiteButton.topAnchor,
                 constant: -12
-            )
+            ),
         ])
     }
 
@@ -330,7 +330,7 @@ final class WebsiteManagementViewController: UIViewController {
             contentStackView.widthAnchor.constraint(
                 equalTo: scrollView.frameLayoutGuide.widthAnchor,
                 constant: -40
-            )
+            ),
         ])
     }
 
@@ -391,7 +391,7 @@ final class WebsiteManagementViewController: UIViewController {
             ),
             searchTextField.bottomAnchor.constraint(
                 equalTo: searchContainerView.bottomAnchor
-            )
+            ),
         ])
 
         contentStackView.addArrangedSubview(searchContainerView)
@@ -414,7 +414,7 @@ final class WebsiteManagementViewController: UIViewController {
         NSLayoutConstraint.activate([
             groupFlowView.widthAnchor.constraint(
                 equalTo: contentStackView.widthAnchor
-            )
+            ),
         ])
 
         updateGroupFilterButtons()
@@ -463,7 +463,7 @@ final class WebsiteManagementViewController: UIViewController {
         NSLayoutConstraint.activate([
             tagFlowView.widthAnchor.constraint(
                 equalTo: contentStackView.widthAnchor
-            )
+            ),
         ])
 
         updateTagFilterButtons()
@@ -924,7 +924,7 @@ final class WebsiteManagementViewController: UIViewController {
             ),
             websiteRowsStackView.bottomAnchor.constraint(
                 equalTo: websiteListView.bottomAnchor
-            )
+            ),
         ])
     }
 
@@ -1009,7 +1009,7 @@ final class WebsiteManagementViewController: UIViewController {
             ),
             emptyStackView.heightAnchor.constraint(
                 greaterThanOrEqualToConstant: 100
-            )
+            ),
         ])
     }
 
@@ -1055,7 +1055,7 @@ final class WebsiteManagementViewController: UIViewController {
                 equalTo: view.safeAreaLayoutGuide.bottomAnchor,
                 constant: -12
             ),
-            addWebsiteButton.heightAnchor.constraint(equalToConstant: 50)
+            addWebsiteButton.heightAnchor.constraint(equalToConstant: 50),
         ])
     }
 
@@ -1307,7 +1307,7 @@ private final class ManagementFilterFlowView: UIView {
 extension WebsiteManagementViewController: UIDocumentPickerDelegate {
     /// 用户选择备份文件
     func documentPicker(
-        _ controller: UIDocumentPickerViewController,
+        _: UIDocumentPickerViewController,
         didPickDocumentsAt urls: [URL]
     ) {
         guard let fileURL = urls.first else {
@@ -1356,7 +1356,7 @@ extension WebsiteManagementViewController: UIDocumentPickerDelegate {
 
     /// 用户取消选择文件
     func documentPickerWasCancelled(
-        _ controller: UIDocumentPickerViewController
+        _: UIDocumentPickerViewController
     ) {
         // 用户取消，不做处理
     }

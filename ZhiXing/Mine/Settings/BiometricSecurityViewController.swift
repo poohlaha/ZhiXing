@@ -231,7 +231,7 @@ final class BiometricSecurityViewController: UIViewController {
             timeoutDescriptionLabel.bottomAnchor.constraint(
                 equalTo: contentView.bottomAnchor,
                 constant: -16
-            )
+            ),
         ])
     }
 

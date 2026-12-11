@@ -60,7 +60,7 @@ private final class FloatingWebWindowCollectionViewCell: UICollectionViewCell {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -162,7 +162,7 @@ final class FloatingWebWindowPanelViewController:
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -358,8 +358,8 @@ final class FloatingWebWindowPanelViewController:
     // MARK: - UICollectionViewDataSource
 
     func collectionView(
-        _ collectionView: UICollectionView,
-        numberOfItemsInSection section: Int
+        _: UICollectionView,
+        numberOfItemsInSection _: Int
     ) -> Int {
         items.count
     }

@@ -30,7 +30,7 @@ final class AssistantViewController: UIViewController {
         AssistantWebsite(
             name: "Gemini",
             url: URL(string: "https://gemini.google.com")!
-        )
+        ),
     ]
 
     /// 默认选中 ChatGPT
@@ -98,7 +98,7 @@ final class AssistantViewController: UIViewController {
             ),
             webView.bottomAnchor.constraint(
                 equalTo: view.bottomAnchor
-            )
+            ),
         ])
 
         // Loading
@@ -113,7 +113,7 @@ final class AssistantViewController: UIViewController {
             ),
             loadingIndicator.centerYAnchor.constraint(
                 equalTo: view.centerYAnchor
-            )
+            ),
         ])
     }
 
@@ -205,7 +205,7 @@ final class AssistantViewController: UIViewController {
         overlay.backgroundColor = .clear
         overlay.autoresizingMask = [
             .flexibleWidth,
-            .flexibleHeight
+            .flexibleHeight,
         ]
 
         overlay.addTarget(
@@ -258,7 +258,7 @@ final class AssistantViewController: UIViewController {
             ),
             stackView.bottomAnchor.constraint(
                 equalTo: menuView.bottomAnchor
-            )
+            ),
         ])
 
         // 创建网站选项
@@ -290,14 +290,14 @@ final class AssistantViewController: UIViewController {
 
             NSLayoutConstraint.activate([
                 checkImageView.widthAnchor.constraint(equalToConstant: 16),
-                checkImageView.heightAnchor.constraint(equalToConstant: 16)
+                checkImageView.heightAnchor.constraint(equalToConstant: 16),
             ])
 
             let rowStack = UIStackView(
                 arrangedSubviews: [
                     nameLabel,
                     UIView(),
-                    checkImageView
+                    checkImageView,
                 ]
             )
 
@@ -320,13 +320,13 @@ final class AssistantViewController: UIViewController {
                 ),
                 rowStack.centerYAnchor.constraint(
                     equalTo: button.centerYAnchor
-                )
+                ),
             ])
 
             NSLayoutConstraint.activate([
                 button.heightAnchor.constraint(
                     equalToConstant: menuRowHeight
-                )
+                ),
             ])
 
             stackView.addArrangedSubview(button)
@@ -421,22 +421,22 @@ final class AssistantViewController: UIViewController {
 
 extension AssistantViewController: WKNavigationDelegate {
     func webView(
-        _ webView: WKWebView,
-        didStartProvisionalNavigation navigation: WKNavigation!
+        _: WKWebView,
+        didStartProvisionalNavigation _: WKNavigation!
     ) {
         loadingIndicator.startAnimating()
     }
 
     func webView(
-        _ webView: WKWebView,
-        didFinish navigation: WKNavigation!
+        _: WKWebView,
+        didFinish _: WKNavigation!
     ) {
         loadingIndicator.stopAnimating()
     }
 
     func webView(
-        _ webView: WKWebView,
-        didFail navigation: WKNavigation!,
+        _: WKWebView,
+        didFail _: WKNavigation!,
         withError error: Error
     ) {
         loadingIndicator.stopAnimating()
@@ -444,8 +444,8 @@ extension AssistantViewController: WKNavigationDelegate {
     }
 
     func webView(
-        _ webView: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
+        _: WKWebView,
+        didFailProvisionalNavigation _: WKNavigation!,
         withError error: Error
     ) {
         loadingIndicator.stopAnimating()
@@ -459,9 +459,9 @@ extension AssistantViewController: WKUIDelegate {
     /// 支持网页打开新窗口的请求
     func webView(
         _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
+        createWebViewWith _: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
+        windowFeatures _: WKWindowFeatures
     ) -> WKWebView? {
         if navigationAction.targetFrame == nil,
            let url = navigationAction.request.url

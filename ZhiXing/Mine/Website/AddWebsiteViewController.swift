@@ -141,7 +141,7 @@ final class AddWebsiteViewController: UIViewController {
             scrollView.bottomAnchor.constraint(
                 equalTo: saveButton.topAnchor,
                 constant: -12
-            )
+            ),
         ])
     }
 
@@ -174,7 +174,7 @@ final class AddWebsiteViewController: UIViewController {
             contentStackView.widthAnchor.constraint(
                 equalTo: scrollView.frameLayoutGuide.widthAnchor,
                 constant: -40
-            )
+            ),
         ])
     }
 
@@ -305,7 +305,7 @@ final class AddWebsiteViewController: UIViewController {
         let row = UIStackView(
             arrangedSubviews: [
                 titleLabel,
-                favoriteSwitch
+                favoriteSwitch,
             ]
         )
 
@@ -335,7 +335,7 @@ final class AddWebsiteViewController: UIViewController {
             row.bottomAnchor.constraint(
                 equalTo: container.bottomAnchor,
                 constant: -16
-            )
+            ),
         ])
 
         contentStackView.addArrangedSubview(container)
@@ -393,7 +393,7 @@ final class AddWebsiteViewController: UIViewController {
             textField.bottomAnchor.constraint(
                 equalTo: container.bottomAnchor,
                 constant: -15
-            )
+            ),
         ])
 
         return container
@@ -462,7 +462,7 @@ final class AddWebsiteViewController: UIViewController {
             button.bottomAnchor.constraint(
                 equalTo: container.bottomAnchor,
                 constant: -15
-            )
+            ),
         ])
 
         return container
@@ -530,7 +530,7 @@ final class AddWebsiteViewController: UIViewController {
                 equalTo: view.safeAreaLayoutGuide.bottomAnchor,
                 constant: -12
             ),
-            saveButton.heightAnchor.constraint(equalToConstant: 50)
+            saveButton.heightAnchor.constraint(equalToConstant: 50),
         ])
     }
 

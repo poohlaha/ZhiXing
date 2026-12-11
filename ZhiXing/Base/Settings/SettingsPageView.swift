@@ -84,7 +84,7 @@ final class SettingsPageView: UIView {
             stackView.bottomAnchor.constraint(
                 equalTo: contentView.bottomAnchor,
                 constant: -SettingsStyle.pageBottomSpacing
-            )
+            ),
         ])
     }
 

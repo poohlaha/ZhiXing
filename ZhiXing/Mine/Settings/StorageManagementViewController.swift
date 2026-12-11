@@ -169,7 +169,7 @@ final class StorageManagementViewController: UIViewController {
     /// 必要文件目录
     private var requiredDirectories: [URL] {
         var directories: [URL] = [
-            Bundle.main.bundleURL
+            Bundle.main.bundleURL,
         ]
 
         if let supportURL = FileManager.default.urls(
@@ -304,7 +304,7 @@ final class StorageManagementViewController: UIViewController {
             storageDescriptionLabel.trailingAnchor.constraint(
                 lessThanOrEqualTo: storageValueLabel.leadingAnchor,
                 constant: -12
-            )
+            ),
         ])
     }
 
@@ -321,7 +321,7 @@ final class StorageManagementViewController: UIViewController {
 
         NSLayoutConstraint.activate([
             colorView.widthAnchor.constraint(equalToConstant: 10),
-            colorView.heightAnchor.constraint(equalToConstant: 10)
+            colorView.heightAnchor.constraint(equalToConstant: 10),
         ])
 
         let titleLabel = UILabel()
@@ -334,7 +334,7 @@ final class StorageManagementViewController: UIViewController {
         let stackView = UIStackView(
             arrangedSubviews: [
                 colorView,
-                titleLabel
+                titleLabel,
             ]
         )
 
@@ -418,7 +418,7 @@ final class StorageManagementViewController: UIViewController {
 
             legendStackView.bottomAnchor.constraint(
                 equalTo: storageChartView.bottomAnchor
-            )
+            ),
         ])
     }
 
@@ -490,7 +490,7 @@ final class StorageManagementViewController: UIViewController {
 
             availableStorageView.widthAnchor.constraint(
                 equalToConstant: availableWidth
-            )
+            ),
         ]
 
         NSLayoutConstraint.activate(chartWidthConstraints)
@@ -611,7 +611,7 @@ final class StorageManagementViewController: UIViewController {
             arrangedSubviews: [
                 titleStackView,
                 sizeLabel,
-                descriptionLabel
+                descriptionLabel,
             ]
         )
 
@@ -638,7 +638,7 @@ final class StorageManagementViewController: UIViewController {
             contentStackView.bottomAnchor.constraint(
                 equalTo: cardView.bottomAnchor,
                 constant: -16
-            )
+            ),
         ])
 
         return cardView
@@ -751,7 +751,7 @@ final class StorageManagementViewController: UIViewController {
             storageCardsStackView.bottomAnchor.constraint(
                 equalTo: contentView.bottomAnchor,
                 constant: -24
-            )
+            ),
         ])
     }
 
@@ -833,7 +833,7 @@ final class StorageManagementViewController: UIViewController {
 
         let resourceKeys: [URLResourceKey] = [
             .isRegularFileKey,
-            .fileSizeKey
+            .fileSizeKey,
         ]
 
         guard let enumerator = fileManager.enumerator(

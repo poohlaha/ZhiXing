@@ -159,7 +159,7 @@ class WebViewController: UIViewController {
                         action: { [weak self] in
                             self?.toggleMoreMenu()
                         }
-                    )
+                    ),
                 ],
                 onBack: { [weak self] in
                     self?.backButtonTapped()
@@ -336,7 +336,7 @@ class WebViewController: UIViewController {
             backdrop.topAnchor.constraint(equalTo: view.topAnchor),
             backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         // 创建菜单容器
@@ -387,7 +387,7 @@ class WebViewController: UIViewController {
                 floatingWindowButton,
                 readingWindowButton,
                 refreshButton,
-                clearCacheButton
+                clearCacheButton,
             ]
         )
 
@@ -428,7 +428,7 @@ class WebViewController: UIViewController {
             refreshButton.heightAnchor.constraint(equalToConstant: 42),
             clearCacheButton.heightAnchor.constraint(equalToConstant: 42),
             floatingWindowButton.heightAnchor.constraint(equalToConstant: 42),
-            readingWindowButton.heightAnchor.constraint(equalToConstant: 42)
+            readingWindowButton.heightAnchor.constraint(equalToConstant: 42),
         ])
 
         menuBackdrop = backdrop
@@ -747,7 +747,7 @@ class WebViewController: UIViewController {
             WKWebsiteDataTypeDiskCache,
             WKWebsiteDataTypeMemoryCache,
             WKWebsiteDataTypeOfflineWebApplicationCache,
-            WKWebsiteDataTypeFetchCache
+            WKWebsiteDataTypeFetchCache,
         ]
 
         let dataStore = WKWebsiteDataStore.default()
@@ -857,7 +857,7 @@ class WebViewController: UIViewController {
             ),
             webView.trailingAnchor.constraint(
                 equalTo: view.trailingAnchor
-            )
+            ),
         ])
 
         // 居中 Loading
@@ -872,7 +872,7 @@ class WebViewController: UIViewController {
             ),
             loadingIndicator.centerYAnchor.constraint(
                 equalTo: view.centerYAnchor
-            )
+            ),
         ])
     }
 
@@ -1037,8 +1037,8 @@ class WebViewController: UIViewController {
 
 extension WebViewController: WKNavigationDelegate {
     func webView(
-        _ webView: WKWebView,
-        didStartProvisionalNavigation navigation: WKNavigation!
+        _: WKWebView,
+        didStartProvisionalNavigation _: WKNavigation!
     ) {
         print("开始加载网页")
 
@@ -1051,8 +1051,8 @@ extension WebViewController: WKNavigationDelegate {
 
     /// 主框架开始提交内容，页面已经开始显示
     func webView(
-        _ webView: WKWebView,
-        didCommit navigation: WKNavigation!
+        _: WKWebView,
+        didCommit _: WKNavigation!
     ) {
         print("网页已经开始显示，关闭 Loading")
         finishLoading()
@@ -1060,8 +1060,8 @@ extension WebViewController: WKNavigationDelegate {
 
     /// 页面全部加载完成
     func webView(
-        _ webView: WKWebView,
-        didFinish navigation: WKNavigation!
+        _: WKWebView,
+        didFinish _: WKNavigation!
     ) {
         print("网页加载完成")
 
@@ -1070,8 +1070,8 @@ extension WebViewController: WKNavigationDelegate {
     }
 
     func webView(
-        _ webView: WKWebView,
-        didFail navigation: WKNavigation!,
+        _: WKWebView,
+        didFail _: WKNavigation!,
         withError error: Error
     ) {
         print("网页加载失败：\(error.localizedDescription)")
@@ -1079,8 +1079,8 @@ extension WebViewController: WKNavigationDelegate {
     }
 
     func webView(
-        _ webView: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
+        _: WKWebView,
+        didFailProvisionalNavigation _: WKNavigation!,
         withError error: Error
     ) {
         print("网页加载失败：\(error.localizedDescription)")

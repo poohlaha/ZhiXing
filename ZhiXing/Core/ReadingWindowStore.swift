@@ -17,7 +17,6 @@ struct ReadingWindowRecord: Codable {
 
 /// 阅读窗口本地存储
 final class ReadingWindowStore {
-
     static let shared = ReadingWindowStore()
 
     private let storageKey = "saved_reading_windows"
@@ -51,4 +50,3 @@ final class ReadingWindowStore {
         }
     }
 }
-

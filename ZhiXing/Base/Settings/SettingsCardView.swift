@@ -48,7 +48,7 @@ final class SettingsCardView: UIView {
             stackView.topAnchor.constraint(equalTo: topAnchor),
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stackView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -97,7 +97,7 @@ final class SettingsCardView: UIView {
             separator.trailingAnchor.constraint(
                 equalTo: separatorContainer.trailingAnchor,
                 constant: -16
-            )
+            ),
         ])
 
         // 设置分割线容器高度

@@ -105,7 +105,7 @@ final class WebsiteRowView: UIView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) 尚未实现")
     }
 
@@ -125,7 +125,7 @@ final class WebsiteRowView: UIView {
             managementRowView.topAnchor.constraint(equalTo: topAnchor),
             managementRowView.leadingAnchor.constraint(equalTo: leadingAnchor),
             managementRowView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            managementRowView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            managementRowView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -184,7 +184,7 @@ final class WebsiteRowView: UIView {
             arrangedSubviews: [
                 nameLabel,
                 urlLabel,
-                tagStackView
+                tagStackView,
             ]
         )
 
@@ -198,7 +198,7 @@ final class WebsiteRowView: UIView {
             arrangedSubviews: [
                 iconImageView,
                 infoStackView,
-                favoriteButton
+                favoriteButton,
             ]
         )
 
@@ -232,7 +232,7 @@ final class WebsiteRowView: UIView {
             favoriteButton.heightAnchor.constraint(equalToConstant: 36),
             infoStackView.widthAnchor.constraint(
                 greaterThanOrEqualToConstant: 0
-            )
+            ),
         ])
     }
 
@@ -361,7 +361,7 @@ final class WebsiteRowView: UIView {
 extension WebsiteRowView: UIGestureRecognizerDelegate {
     /// 排除收藏按钮，避免点击收藏时打开网页
     func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
+        _: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
         guard let touchedView = touch.view else {

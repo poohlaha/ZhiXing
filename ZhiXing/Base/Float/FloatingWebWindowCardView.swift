@@ -185,7 +185,7 @@ final class FloatingWebWindowCardView: UIView, UIGestureRecognizerDelegate {
 
             closeButton.heightAnchor.constraint(
                 equalToConstant: 28
-            )
+            ),
         ])
     }
 
@@ -213,7 +213,7 @@ final class FloatingWebWindowCardView: UIView, UIGestureRecognizerDelegate {
 
     /// 排除关闭按钮的触摸事件
     func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
+        _: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
         if let touchedView = touch.view,

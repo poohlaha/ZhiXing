@@ -157,7 +157,7 @@ final class FontSizeSettingsViewController: UIViewController {
                 sizePreviewStack,
                 fontSlider,
                 levelStack,
-                levelLabel
+                levelLabel,
             ]
         )
 
@@ -203,7 +203,7 @@ final class FontSizeSettingsViewController: UIViewController {
             stackView.bottomAnchor.constraint(
                 equalTo: settingCardView.bottomAnchor,
                 constant: -20
-            )
+            ),
         ])
 
         fontSlider.value = Float(selectedLevel)
@@ -259,7 +259,7 @@ final class FontSizeSettingsViewController: UIViewController {
             previewMessageLabel.bottomAnchor.constraint(
                 equalTo: messageBubble.bottomAnchor,
                 constant: -12
-            )
+            ),
         ])
 
         // 助手回复气泡
@@ -293,14 +293,14 @@ final class FontSizeSettingsViewController: UIViewController {
             previewReplyLabel.bottomAnchor.constraint(
                 equalTo: replyBubble.bottomAnchor,
                 constant: -12
-            )
+            ),
         ])
 
         let stackView = UIStackView(
             arrangedSubviews: [
                 titleLabel,
                 messageBubble,
-                replyBubble
+                replyBubble,
             ]
         )
 
@@ -351,7 +351,7 @@ final class FontSizeSettingsViewController: UIViewController {
             stackView.trailingAnchor.constraint(
                 equalTo: previewCardView.trailingAnchor,
                 constant: -20
-            )
+            ),
         ])
     }
 

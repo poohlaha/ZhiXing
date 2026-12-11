@@ -1,5 +1,5 @@
 //
-//  ManagementSwipeAction.swift
+//  ManagementSwipeActionsView.swift
 //  ZhiXing
 //
 //  Created by Smile on 2026/12/9.
@@ -40,7 +40,7 @@ final class ManagementSwipeActionsView: UIView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) 尚未实现")
     }
 
@@ -80,7 +80,7 @@ final class ManagementSwipeActionsView: UIView {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 15, weight: .medium),
             .foregroundColor: UIColor.white,
-            .baselineOffset: 0
+            .baselineOffset: 0,
         ]
 
         button.setAttributedTitle(
@@ -122,7 +122,7 @@ final class ManagementSwipeActionsView: UIView {
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
             stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            widthAnchor.constraint(equalToConstant: totalWidth)
+            widthAnchor.constraint(equalToConstant: totalWidth),
         ])
     }
 

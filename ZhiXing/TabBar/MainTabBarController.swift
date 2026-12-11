@@ -176,7 +176,7 @@ final class MainTabBarController: UITabBarController {
             ),
             floatingPanelDimmingView.bottomAnchor.constraint(
                 equalTo: rootView.bottomAnchor
-            )
+            ),
         ])
 
         // 阅读窗口宽度
@@ -201,7 +201,7 @@ final class MainTabBarController: UITabBarController {
             widthConstraint,
             floatingPanelContainer.widthAnchor.constraint(
                 lessThanOrEqualToConstant: 360
-            )
+            ),
         ])
 
         // 添加阅读窗口面板控制器
@@ -224,7 +224,7 @@ final class MainTabBarController: UITabBarController {
             ),
             panelView.bottomAnchor.constraint(
                 equalTo: floatingPanelContainer.bottomAnchor
-            )
+            ),
         ])
 
         floatingPanelController.didMove(toParent: self)
@@ -595,12 +595,12 @@ final class MainTabBarController: UITabBarController {
 
         appearance.stackedLayoutAppearance.selected.iconColor = .systemBlue
         appearance.stackedLayoutAppearance.selected.titleTextAttributes = [
-            .foregroundColor: UIColor.systemBlue
+            .foregroundColor: UIColor.systemBlue,
         ]
 
         appearance.stackedLayoutAppearance.normal.iconColor = .secondaryLabel
         appearance.stackedLayoutAppearance.normal.titleTextAttributes = [
-            .foregroundColor: UIColor.secondaryLabel
+            .foregroundColor: UIColor.secondaryLabel,
         ]
 
         tabBar.standardAppearance = appearance
@@ -656,7 +656,7 @@ final class MainTabBarController: UITabBarController {
             home,
             assistant,
             market,
-            mine
+            mine,
         ]
 
         // 默认进入我的页面
@@ -707,7 +707,7 @@ final class MainTabBarController: UITabBarController {
             ),
             floatingWindowContainer.bottomAnchor.constraint(
                 equalTo: view.bottomAnchor
-            )
+            ),
         ])
 
         floatingWindowContainer.isHidden = true
@@ -791,7 +791,7 @@ final class MainTabBarController: UITabBarController {
                 constant: -20
             ),
             windowView.widthAnchor.constraint(equalToConstant: 160),
-            windowView.heightAnchor.constraint(equalToConstant: 240)
+            windowView.heightAnchor.constraint(equalToConstant: 240),
         ])
 
         floatingWindowView = windowView

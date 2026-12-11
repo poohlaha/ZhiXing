@@ -109,7 +109,7 @@ final class WebsiteGroupSelectionViewController: UIViewController {
             ),
             tableView.bottomAnchor.constraint(
                 equalTo: view.bottomAnchor
-            )
+            ),
         ])
     }
 
@@ -135,7 +135,7 @@ final class WebsiteGroupSelectionViewController: UIViewController {
         let stackView = UIStackView(
             arrangedSubviews: [
                 emptyTitleLabel,
-                emptyDescriptionLabel
+                emptyDescriptionLabel,
             ]
         )
 
@@ -171,7 +171,7 @@ final class WebsiteGroupSelectionViewController: UIViewController {
             ),
             stackView.bottomAnchor.constraint(
                 equalTo: emptyContainerView.bottomAnchor
-            )
+            ),
         ])
 
         emptyStateContainerView = emptyContainerView
@@ -415,15 +415,15 @@ final class WebsiteGroupSelectionViewController: UIViewController {
 extension WebsiteGroupSelectionViewController: UITableViewDataSource {
     /// 返回分组数量
     func tableView(
-        _ tableView: UITableView,
-        numberOfRowsInSection section: Int
+        _: UITableView,
+        numberOfRowsInSection _: Int
     ) -> Int {
         selectableGroupNames.count
     }
 
     /// 创建分组列表单元格
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
         let cell = UITableViewCell(
@@ -457,7 +457,7 @@ extension WebsiteGroupSelectionViewController: UITableViewDataSource {
 extension WebsiteGroupSelectionViewController: UITableViewDelegate {
     /// 选择一个分组并返回
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         didSelectRowAt indexPath: IndexPath
     ) {
         let selectedGroup = selectableGroupNames[indexPath.row]
@@ -470,7 +470,7 @@ extension WebsiteGroupSelectionViewController: UITableViewDelegate {
 
     /// 设置分组左滑操作
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
         let groupName = selectableGroupNames[indexPath.row]
@@ -500,7 +500,7 @@ extension WebsiteGroupSelectionViewController: UITableViewDelegate {
         let configuration = UISwipeActionsConfiguration(
             actions: [
                 deleteAction,
-                editAction
+                editAction,
             ]
         )
 

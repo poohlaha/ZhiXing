@@ -30,7 +30,7 @@ final class ManagementRowView: UIView {
         contentView: UIView,
         actionsView: ManagementSwipeActionsView
     ) {
-        self.rowContentView = contentView
+        rowContentView = contentView
         self.actionsView = actionsView
 
         super.init(frame: .zero)
@@ -41,7 +41,7 @@ final class ManagementRowView: UIView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) 尚未实现")
     }
 
@@ -74,7 +74,7 @@ final class ManagementRowView: UIView {
             rowContentView.topAnchor.constraint(equalTo: topAnchor),
             rowContentView.leadingAnchor.constraint(equalTo: leadingAnchor),
             rowContentView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            rowContentView.widthAnchor.constraint(equalTo: widthAnchor)
+            rowContentView.widthAnchor.constraint(equalTo: widthAnchor),
         ])
     }
 

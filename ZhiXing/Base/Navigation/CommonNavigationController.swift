@@ -31,12 +31,12 @@ class CommonNavigationController: UINavigationController {
             .font: UIFont.systemFont(
                 ofSize: 17,
                 weight: .semibold
-            )
+            ),
         ]
 
         // 大标题样式
         appearance.largeTitleTextAttributes = [
-            .foregroundColor: UIColor.label
+            .foregroundColor: UIColor.label,
         ]
 
         // 统一导航栏背景
@@ -114,7 +114,7 @@ class CommonNavigationController: UINavigationController {
         // 右侧按钮
         if let rightCustomView = rightCustomView {
             navigationItem.rightBarButtonItems = [
-                UIBarButtonItem(customView: rightCustomView)
+                UIBarButtonItem(customView: rightCustomView),
             ]
         } else {
             navigationItem.rightBarButtonItems = rightActions.map {

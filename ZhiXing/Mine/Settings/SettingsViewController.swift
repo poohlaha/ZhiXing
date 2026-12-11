@@ -1,5 +1,5 @@
 //
-//  Untitled.swift
+//  SettingsViewController.swift
 //  ZhiXing
 //
 //  Created by Smile on 2026/12/9.
@@ -69,7 +69,7 @@ final class SettingsViewController: UIViewController {
             settingsPageView.topAnchor.constraint(equalTo: view.topAnchor),
             settingsPageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             settingsPageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            settingsPageView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            settingsPageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
@@ -80,7 +80,7 @@ final class SettingsViewController: UIViewController {
         let items: [(title: String, icon: String)] = [
             ("新消息通知", "bell"),
             ("皮肤中心", "paintpalette"),
-            ("通用设置", "gearshape")
+            ("通用设置", "gearshape"),
         ]
 
         for (index, item) in items.enumerated() {
@@ -109,7 +109,7 @@ final class SettingsViewController: UIViewController {
     private func setupAboutCard() {
         let items: [(title: String, icon: String)] = [
             ("关于我们", "info.circle"),
-            ("反馈与投诉", "message")
+            ("反馈与投诉", "message"),
         ]
 
         for (index, item) in items.enumerated() {
