@@ -121,11 +121,11 @@ final class SettingsRowView: UIView {
 
             addSubview(arrowView)
 
-            // 右侧状态文字布局
+            // 右侧状态文字位于箭头左侧
             constraints.append(contentsOf: [
                 rightTextLabel.trailingAnchor.constraint(
-                    equalTo: trailingAnchor,
-                    constant: -SettingsStyle.arrowTrailingSpacing
+                    equalTo: arrowView.leadingAnchor,
+                    constant: -8
                 ),
                 rightTextLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])

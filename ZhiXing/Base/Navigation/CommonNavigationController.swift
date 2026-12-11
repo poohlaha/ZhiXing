@@ -9,13 +9,51 @@ import UIKit
 
 // MARK: - 公共导航控制器
 
-class CommonNavigationController: UINavigationController {
+class CommonNavigationController: UINavigationController, UINavigationControllerDelegate {
     // MARK: - 生命周期
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        delegate = self
         setupNavigationBarAppearance()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleFontSizeChanged),
+            name: AppFontManager.didChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleFontSizeChanged() {
+        setupNavigationBarAppearance()
+
+        for controller in viewControllers where controller.isViewLoaded {
+            AppFontManager.shared.apply(to: controller.view)
+        }
+    }
+
+    // MARK: - UINavigationControllerDelegate
+
+    func navigationController(
+        _: UINavigationController,
+        willShow viewController: UIViewController,
+        animated _: Bool
+    ) {
+        AppFontManager.shared.apply(to: viewController.view)
+    }
+
+    func navigationController(
+        _: UINavigationController,
+        didShow viewController: UIViewController,
+        animated _: Bool
+    ) {
+        AppFontManager.shared.apply(to: viewController.view)
     }
 
     // MARK: - 导航栏外观
@@ -25,11 +63,11 @@ class CommonNavigationController: UINavigationController {
 
         appearance.configureWithDefaultBackground()
 
-        // 标题样式
+        // 标题样式（随全局字体大小缩放）
         appearance.titleTextAttributes = [
             .foregroundColor: UIColor.label,
             .font: UIFont.systemFont(
-                ofSize: 17,
+                ofSize: AppFontManager.shared.scaledSize(17),
                 weight: .semibold
             ),
         ]

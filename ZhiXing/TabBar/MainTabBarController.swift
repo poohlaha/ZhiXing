@@ -87,6 +87,26 @@ final class MainTabBarController: UITabBarController {
 
         // 恢复本地保存的阅读窗口
         restoreSavedReadingWindows()
+
+        // 应用当前字体档位到已加载的界面（含阅读窗口面板）
+        AppFontManager.shared.apply(to: floatingPanelController.view)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleFontSizeChanged),
+            name: AppFontManager.didChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleFontSizeChanged() {
+        if floatingPanelController.isViewLoaded {
+            AppFontManager.shared.apply(to: floatingPanelController.view)
+        }
     }
 
     override func viewDidLayoutSubviews() {

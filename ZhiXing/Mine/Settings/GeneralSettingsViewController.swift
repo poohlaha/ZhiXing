@@ -21,6 +21,9 @@ final class GeneralSettingsViewController: UIViewController {
     /// 其他设置卡片
     private let otherCardView = SettingsCardView()
 
+    /// 字体大小设置行，用于更新右侧状态文字
+    private var fontSizeRow: SettingsRowView?
+
     /// 深色模式设置行，用于更新右侧状态文字
     private var darkModeRow: SettingsRowView?
 
@@ -81,8 +84,10 @@ final class GeneralSettingsViewController: UIViewController {
                 icon: item.icon
             )
 
-            // 保存深色模式设置行，方便后续刷新状态
-            if item.action == "appearance" {
+            // 保存字体大小和深色模式设置行，方便后续刷新状态
+            if item.action == "fontSize" {
+                fontSizeRow = row
+            } else if item.action == "appearance" {
                 darkModeRow = row
             }
 
@@ -246,6 +251,11 @@ final class GeneralSettingsViewController: UIViewController {
         }
     }
 
+    /// 刷新字体大小设置行的状态文字
+    private func updateFontSizeStatus() {
+        fontSizeRow?.setRightText(AppFontManager.shared.currentLevelName)
+    }
+
     /// 刷新深色模式设置行的状态文字
     private func updateDarkModeStatus() {
         // 获取是否跟随系统
@@ -283,6 +293,7 @@ final class GeneralSettingsViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
+        updateFontSizeStatus()
         updateDarkModeStatus()
     }
 

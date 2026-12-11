@@ -11,17 +11,18 @@ import UIKit
 final class FontSizeSettingsViewController: UIViewController {
     // MARK: - 字体大小配置
 
-    /// 字体大小本地保存键
-    private let fontSizeKey = "appFontSizeLevel"
-
     /// 五档字体大小
-    private let fontSizes: [CGFloat] = [13, 14, 16, 18, 20]
+    private var fontSizes: [CGFloat] {
+        AppFontManager.shared.fontSizes
+    }
 
     /// 五档字体名称
-    private let fontSizeNames = ["小", "较小", "标准", "较大", "大"]
+    private var fontSizeNames: [String] {
+        AppFontManager.shared.fontSizeNames
+    }
 
     /// 当前选择的字体档位
-    private var selectedLevel = 2
+    private var selectedLevel = AppFontManager.shared.currentLevel
 
     // MARK: - 页面控件
 
@@ -94,16 +95,19 @@ final class FontSizeSettingsViewController: UIViewController {
         smallLabel.text = "A"
         smallLabel.font = .systemFont(ofSize: 13)
         smallLabel.textColor = .secondaryLabel
+        smallLabel.ignoresAppFontScaling = true
 
         // 标准 A
         normalLabel.text = "A"
         normalLabel.font = .systemFont(ofSize: 20)
         normalLabel.textColor = .label
+        normalLabel.ignoresAppFontScaling = true
 
         // 大号 A
         largeLabel.text = "A"
         largeLabel.font = .systemFont(ofSize: 28)
         largeLabel.textColor = .secondaryLabel
+        largeLabel.ignoresAppFontScaling = true
 
         let sizePreviewStack = UIStackView(
             arrangedSubviews: [smallLabel, normalLabel, largeLabel]
@@ -239,6 +243,7 @@ final class FontSizeSettingsViewController: UIViewController {
         previewMessageLabel.text = "你好，欢迎使用知行"
         previewMessageLabel.textColor = .label
         previewMessageLabel.numberOfLines = 0
+        previewMessageLabel.ignoresAppFontScaling = true
         previewMessageLabel.translatesAutoresizingMaskIntoConstraints = false
 
         messageBubble.addSubview(previewMessageLabel)
@@ -273,6 +278,7 @@ final class FontSizeSettingsViewController: UIViewController {
         previewReplyLabel.text = "你好！我是你的个人助手，有什么可以帮你？"
         previewReplyLabel.textColor = .label
         previewReplyLabel.numberOfLines = 0
+        previewReplyLabel.ignoresAppFontScaling = true
         previewReplyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         replyBubble.addSubview(previewReplyLabel)
@@ -398,21 +404,11 @@ final class FontSizeSettingsViewController: UIViewController {
 
     /// 读取本地保存的字体档位
     private func loadFontSizeLevel() {
-        let savedLevel = UserDefaults.standard.integer(forKey: fontSizeKey)
-
-        // 第一次使用时默认选择标准档位
-        if UserDefaults.standard.object(forKey: fontSizeKey) == nil {
-            selectedLevel = 2
-        } else {
-            selectedLevel = min(max(savedLevel, 0), 4)
-        }
+        selectedLevel = AppFontManager.shared.currentLevel
     }
 
-    /// 保存当前字体档位
+    /// 保存当前字体档位并通知全 App 生效
     private func saveFontSizeLevel() {
-        UserDefaults.standard.set(
-            selectedLevel,
-            forKey: fontSizeKey
-        )
+        AppFontManager.shared.currentLevel = selectedLevel
     }
 }

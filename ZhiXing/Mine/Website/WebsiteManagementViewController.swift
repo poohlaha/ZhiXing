@@ -926,6 +926,8 @@ final class WebsiteManagementViewController: UIViewController {
                 equalTo: websiteListView.bottomAnchor
             ),
         ])
+
+        AppFontManager.shared.apply(to: websiteListView)
     }
 
     /// 显示空状态
