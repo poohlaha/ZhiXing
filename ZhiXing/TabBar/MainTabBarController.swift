@@ -697,6 +697,30 @@ final class MainTabBarController: UITabBarController {
 
         // 恢复网页状态并更新阅读导航栏
         item.viewController.prepareForReadingWindowRestore()
+
+        // 点击后将该阅读窗口置顶并更新最近打开时间
+        item.addedAt = Date()
+        readingWindowItems.removeAll { $0.id == item.id }
+        readingWindowItems.insert(item, at: 0)
+        saveReadingWindows()
+        floatingPanelController.setItems(readingWindowItems)
+    }
+
+    /// 最新一条阅读窗口记录（供首页「继续阅读」展示）
+    var latestReadingWindowItem: FloatingWebWindowItem? {
+        readingWindowItems.first
+    }
+
+    /// 从首页「继续阅读」直接恢复指定阅读窗口
+    func openReadingWindowFromHome(_ item: FloatingWebWindowItem) {
+        floatingPanelOriginalController = selectedViewController
+        restoreReadingWindow(item)
+    }
+
+    /// 从首页「AI 快捷直达」切换至 AI 助手 Tab 并选中指定模型
+    func switchToAssistant(selecting model: AIModelItem) {
+        AIModelDataStore.shared.setDefaultModel(id: model.id)
+        selectedIndex = 1
     }
 
     /// 关闭阅读窗口
@@ -755,11 +779,15 @@ final class MainTabBarController: UITabBarController {
 
     /// 初始化并配置底部四个 Tab 页面
     private func setupViewControllers() {
-        // 首页
-        let home = createTab(
+        // 首页（个人助手工作台）
+        let homeViewController = HomeViewController()
+        let home = CommonNavigationController(
+            rootViewController: homeViewController
+        )
+        home.tabBarItem = UITabBarItem(
             title: "首页",
-            image: "house",
-            selectedImage: "house.fill"
+            image: UIImage(systemName: "house"),
+            selectedImage: UIImage(systemName: "house.fill")
         )
 
         // AI 助手

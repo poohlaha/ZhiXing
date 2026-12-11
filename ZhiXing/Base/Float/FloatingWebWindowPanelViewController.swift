@@ -27,8 +27,8 @@ final class FloatingWebWindowItem {
     /// 保留原来的网页控制器和 WKWebView
     let viewController: WebViewController
 
-    /// 加入阅读窗口的时间（用于按最新优先排序）
-    let addedAt: Date
+    /// 加入或最近打开阅读窗口的时间（用于按最新优先排序）
+    var addedAt: Date
 
     init(
         id: UUID = UUID(),
