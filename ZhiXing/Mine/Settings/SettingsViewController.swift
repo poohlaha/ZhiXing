@@ -212,10 +212,12 @@ final class SettingsViewController: UIViewController {
     private func handleAboutSettingTap(_ title: String) {
         switch title {
         case "关于我们":
-            print("点击了关于我们")
+            let aboutVC = AboutViewController()
+            navigationController?.pushViewController(aboutVC, animated: true)
 
         case "反馈与投诉":
-            print("点击了反馈与投诉")
+            let feedbackVC = FeedbackViewController()
+            navigationController?.pushViewController(feedbackVC, animated: true)
 
         default:
             break

@@ -71,7 +71,7 @@ private final class FloatingWebWindowCollectionViewCell: UICollectionViewCell {
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) 尚未实现")
     }
 
     /// 配置网页卡片
@@ -173,7 +173,7 @@ final class FloatingWebWindowPanelViewController:
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) 尚未实现")
     }
 
     override func viewDidLoad() {
@@ -225,7 +225,6 @@ final class FloatingWebWindowPanelViewController:
         collapseButton.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(collapseButton)
-
         view.addSubview(titleLabel)
 
         // MARK: - 导航栏布局
@@ -236,22 +235,19 @@ final class FloatingWebWindowPanelViewController:
         )
 
         NSLayoutConstraint.activate([
-            // 导航栏顶部根据状态栏实际高度调整
             navigationTopConstraint,
 
-            // 返回箭头保持在最右侧
             collapseButton.trailingAnchor.constraint(
                 equalTo: view.trailingAnchor,
                 constant: -16
             ),
             collapseButton.widthAnchor.constraint(equalToConstant: 40),
             collapseButton.heightAnchor.constraint(equalToConstant: 44),
-            // 标题位于左侧
+
             titleLabel.leadingAnchor.constraint(
                 equalTo: view.leadingAnchor,
                 constant: 16
             ),
-
             titleLabel.centerYAnchor.constraint(
                 equalTo: collapseButton.centerYAnchor
             ),
@@ -284,31 +280,14 @@ final class FloatingWebWindowPanelViewController:
                 equalTo: collapseButton.bottomAnchor,
                 constant: 16
             ),
-            collectionView.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor
-            ),
-            collectionView.trailingAnchor.constraint(
-                equalTo: view.trailingAnchor
-            ),
-            collectionView.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor
-            ),
-            emptyStateLabel.centerXAnchor.constraint(
-                equalTo: view.centerXAnchor
-            ),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
 
-            emptyStateLabel.centerYAnchor.constraint(
-                equalTo: collectionView.centerYAnchor
-            ),
-
-            emptyStateLabel.widthAnchor.constraint(
-                equalTo: view.widthAnchor,
-                constant: -40
-            ),
-
-            emptyStateLabel.heightAnchor.constraint(
-                equalToConstant: 60
-            ),
+            emptyStateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateLabel.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor),
+            emptyStateLabel.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -40),
+            emptyStateLabel.heightAnchor.constraint(equalToConstant: 60),
         ])
     }
 
@@ -337,28 +316,18 @@ final class FloatingWebWindowPanelViewController:
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
 
-        // 获取整个 App 窗口的顶部安全区域高度
         let topSafeArea = view.window?.safeAreaInsets.top ?? 0
-
-        // 与系统 44pt 导航栏垂直居中对齐（紧贴顶部安全区域下方）
         navigationTopConstraint.constant = topSafeArea
 
-        // 计算网页卡片尺寸
         guard let layout = collectionView.collectionViewLayout
             as? UICollectionViewFlowLayout
         else {
             return
         }
 
-        let horizontalInsets = layout.sectionInset.left
-            + layout.sectionInset.right
-
+        let horizontalInsets = layout.sectionInset.left + layout.sectionInset.right
         let spacing = layout.minimumInteritemSpacing
-
-        let availableWidth = collectionView.bounds.width
-            - horizontalInsets
-            - spacing
-
+        let availableWidth = collectionView.bounds.width - horizontalInsets - spacing
         let itemWidth = floor(availableWidth / 2)
 
         guard itemWidth > 0 else {
@@ -366,11 +335,7 @@ final class FloatingWebWindowPanelViewController:
         }
 
         let itemHeight = itemWidth * 4.0 / 3.0 + 60
-
-        let newSize = CGSize(
-            width: itemWidth,
-            height: itemHeight
-        )
+        let newSize = CGSize(width: itemWidth, height: itemHeight)
 
         guard newSize != lastItemSize else {
             return

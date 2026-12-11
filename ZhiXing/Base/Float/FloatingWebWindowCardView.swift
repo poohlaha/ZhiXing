@@ -115,77 +115,36 @@ final class FloatingWebWindowCardView: UIView, UIGestureRecognizerDelegate {
                 equalTo: topAnchor,
                 constant: 4
             ),
-
             previewShadowView.leadingAnchor.constraint(
                 equalTo: leadingAnchor,
                 constant: 4
             ),
-
             previewShadowView.trailingAnchor.constraint(
                 equalTo: trailingAnchor,
                 constant: -4
             ),
-
             previewShadowView.bottomAnchor.constraint(
                 equalTo: titleLabel.topAnchor,
                 constant: -8
             ),
 
             // 图片填满预览容器
-            previewImageView.topAnchor.constraint(
-                equalTo: previewShadowView.topAnchor
-            ),
-
-            previewImageView.leadingAnchor.constraint(
-                equalTo: previewShadowView.leadingAnchor
-            ),
-
-            previewImageView.trailingAnchor.constraint(
-                equalTo: previewShadowView.trailingAnchor
-            ),
-
-            previewImageView.bottomAnchor.constraint(
-                equalTo: previewShadowView.bottomAnchor
-            ),
+            previewImageView.topAnchor.constraint(equalTo: previewShadowView.topAnchor),
+            previewImageView.leadingAnchor.constraint(equalTo: previewShadowView.leadingAnchor),
+            previewImageView.trailingAnchor.constraint(equalTo: previewShadowView.trailingAnchor),
+            previewImageView.bottomAnchor.constraint(equalTo: previewShadowView.bottomAnchor),
 
             // 标题区域
-            titleLabel.leadingAnchor.constraint(
-                equalTo: leadingAnchor,
-                constant: 6
-            ),
-
-            titleLabel.trailingAnchor.constraint(
-                equalTo: trailingAnchor,
-                constant: -6
-            ),
-
-            titleLabel.bottomAnchor.constraint(
-                equalTo: bottomAnchor,
-                constant: -4
-            ),
-
-            titleLabel.heightAnchor.constraint(
-                equalToConstant: 40
-            ),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            titleLabel.heightAnchor.constraint(equalToConstant: 40),
 
             // 关闭按钮位于预览图左上角
-            closeButton.topAnchor.constraint(
-                equalTo: previewShadowView.topAnchor,
-                constant: 8
-            ),
-
-            closeButton.leadingAnchor.constraint(
-                equalTo: previewShadowView.leadingAnchor,
-                constant: 8
-            ),
-
-            closeButton.widthAnchor.constraint(
-                equalToConstant: 28
-            ),
-
-            closeButton.heightAnchor.constraint(
-                equalToConstant: 28
-            ),
+            closeButton.topAnchor.constraint(equalTo: previewShadowView.topAnchor, constant: 8),
+            closeButton.leadingAnchor.constraint(equalTo: previewShadowView.leadingAnchor, constant: 8),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeButton.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 

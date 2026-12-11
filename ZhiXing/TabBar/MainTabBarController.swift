@@ -804,7 +804,7 @@ final class MainTabBarController: UITabBarController {
         ]
 
         // 默认进入我的页面
-        selectedIndex = 1
+        selectedIndex = 0
     }
 
     /// 创建 Tab 页面
