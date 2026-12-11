@@ -54,6 +54,18 @@ class WebViewController: UIViewController {
     /// 是否通过阅读窗口恢复进入
     var isRestoredFromReadingWindow = false
 
+    /// 对应的一级入口网址（用于重启或 WebContent 进程被回收后从二级页面返回一级页面）
+    var rootWebsiteURL: String?
+
+    /// 标记是否因重启或系统回收 WebContent 进程丢失了原生返回栈，需要通过一级入口网址兜底返回
+    private var hasRestoredSubPageFallback = false
+
+    /// 标记 WebContent 进程在后台被系统回收，下次恢复显示时需要重新加载
+    private var needsReloadAfterProcessTermination = false
+
+    /// 记录最近一次成功访问的页面 URL
+    private var lastLoadedURL: URL?
+
     /// 当前实际浏览的网页地址（优先取 WKWebView 当前 URL，兜底取初始网址）
     var currentPageURL: String {
         if let currentURL = webView?.url?.absoluteString,
@@ -62,7 +74,69 @@ class WebViewController: UIViewController {
             return currentURL
         }
 
+        if let lastURL = lastLoadedURL?.absoluteString,
+           !lastURL.isEmpty
+        {
+            return lastURL
+        }
+
         return website.url
+    }
+
+    /// 有效的一级入口网址
+    private var effectiveRootURL: String {
+        if let rootURL = rootWebsiteURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rootURL.isEmpty
+        {
+            return rootURL
+        }
+
+        return website.url
+    }
+
+    /// 标准化 URL 字符串用于比较是否处于同一页面
+    private func normalizedURLString(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let withScheme: String
+        if trimmed.range(
+            of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://"#,
+            options: .regularExpression
+        ) != nil {
+            withScheme = trimmed
+        } else {
+            withScheme = "https://" + trimmed
+        }
+
+        guard var components = URLComponents(string: withScheme) else {
+            return trimmed.lowercased()
+        }
+
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        components.fragment = nil
+
+        if components.path == "/" {
+            components.path = ""
+        } else if components.path.hasSuffix("/") {
+            components.path.removeLast()
+        }
+
+        return components.string ?? withScheme.lowercased()
+    }
+
+    /// 当前是否处于一级入口页面
+    private var isAtRootPage: Bool {
+        normalizedURLString(currentPageURL) == normalizedURLString(effectiveRootURL)
+    }
+
+    /// 阅读窗口模式下是否应显示左侧返回按钮
+    private var shouldShowReadingBackButton: Bool {
+        if webView?.canGoBack == true {
+            return true
+        }
+
+        return hasRestoredSubPageFallback && !isAtRootPage
     }
 
     /// 阅读窗口模式右上角双按钮胶囊（复用，避免频繁重建）
@@ -73,6 +147,12 @@ class WebViewController: UIViewController {
 
         title = website.name
         view.backgroundColor = .systemBackground
+
+        if let rootURL = rootWebsiteURL,
+           normalizedURLString(rootURL) != normalizedURLString(website.url)
+        {
+            hasRestoredSubPageFallback = true
+        }
 
         setupNavigationBar()
         setupWebView()
@@ -192,7 +272,7 @@ class WebViewController: UIViewController {
 
         setupCustomNavigationBar(
             title: currentNavigationTitle(),
-            showsBackButton: webView?.canGoBack ?? false,
+            showsBackButton: shouldShowReadingBackButton,
             rightCustomView: readingNavigationCapsule,
             onBack: { [weak self] in
                 self?.backButtonTapped()
@@ -745,7 +825,25 @@ class WebViewController: UIViewController {
         view.transform = .identity
         webView?.transform = .identity
 
+        if needsReloadAfterProcessTermination {
+            needsReloadAfterProcessTermination = false
+            reloadAfterProcessTermination()
+        }
+
         setupReadingNavigationBar()
+    }
+
+    /// 系统回收 WebContent 进程后恢复当前页面
+    private func reloadAfterProcessTermination() {
+        guard webView != nil else {
+            return
+        }
+
+        if let reloadURL = webView.url ?? lastLoadedURL {
+            webView.load(URLRequest(url: reloadURL))
+        } else {
+            loadWebsite()
+        }
     }
 
     /// 从阅读窗口彻底关闭网页
@@ -798,6 +896,14 @@ class WebViewController: UIViewController {
         // 如果网页还有历史记录，优先返回上一页
         if webView.canGoBack {
             webView.goBack()
+        } else if isRestoredFromReadingWindow,
+                  hasRestoredSubPageFallback,
+                  !isAtRootPage
+        {
+            // 重启或系统回收进程导致原生历史栈丢失时，兜底返回对应的一级入口页面
+            hasRestoredSubPageFallback = false
+            loadURLString(effectiveRootURL)
+            setupReadingNavigationBar()
         } else {
             // 没有网页历史，才关闭 WebView
             navigationController?.popViewController(animated: true)
@@ -905,7 +1011,11 @@ class WebViewController: UIViewController {
     // MARK: - 加载网页
 
     private func loadWebsite() {
-        let input = website.url.trimmingCharacters(
+        loadURLString(website.url)
+    }
+
+    private func loadURLString(_ rawURL: String) {
+        let input = rawURL.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
 
@@ -1077,22 +1187,51 @@ extension WebViewController: WKNavigationDelegate {
 
     /// 主框架开始提交内容，页面已经开始显示
     func webView(
-        _: WKWebView,
+        _ webView: WKWebView,
         didCommit _: WKNavigation!
     ) {
         print("网页已经开始显示，关闭 Loading")
+        if let currentURL = webView.url {
+            lastLoadedURL = currentURL
+        }
+        if isRestoredFromReadingWindow {
+            setupReadingNavigationBar()
+        }
         finishLoading()
     }
 
     /// 页面全部加载完成
     func webView(
-        _: WKWebView,
+        _ webView: WKWebView,
         didFinish _: WKNavigation!
     ) {
         print("网页加载完成")
 
+        if let currentURL = webView.url {
+            lastLoadedURL = currentURL
+        }
         updateNavigationTitle()
+        if isRestoredFromReadingWindow {
+            setupReadingNavigationBar()
+        }
         finishLoading()
+    }
+
+    /// 系统因内存压力回收 WebContent 进程时，保留二级返回兜底状态并在可见时恢复当前页
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView.canGoBack || !isAtRootPage {
+            hasRestoredSubPageFallback = true
+        }
+
+        if let currentURL = webView.url {
+            lastLoadedURL = currentURL
+        }
+
+        if view.window != nil {
+            reloadAfterProcessTermination()
+        } else {
+            needsReloadAfterProcessTermination = true
+        }
     }
 
     func webView(

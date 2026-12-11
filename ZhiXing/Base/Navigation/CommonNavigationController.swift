@@ -117,9 +117,10 @@ class CommonNavigationController: UINavigationController, UINavigationController
 
         // 左侧按钮
         if let leftAction = leftAction {
-            // 使用自定义左侧按钮
+            // 使用自定义左侧按钮（左对齐，与卡片左边距对齐）
             navigationItem.leftBarButtonItem = makeBarButton(
-                action: leftAction
+                action: leftAction,
+                horizontalAlignment: .leading
             )
 
         } else if showsBackButton, viewControllers.first !== viewController {
@@ -141,7 +142,8 @@ class CommonNavigationController: UINavigationController, UINavigationController
             )
 
             navigationItem.leftBarButtonItem = makeBarButton(
-                action: backAction
+                action: backAction,
+                horizontalAlignment: .leading
             )
 
         } else {
@@ -155,8 +157,14 @@ class CommonNavigationController: UINavigationController, UINavigationController
                 UIBarButtonItem(customView: rightCustomView),
             ]
         } else {
+            let rightAlignment: UIControl.ContentHorizontalAlignment =
+                rightActions.count == 1 ? .trailing : .center
+
             navigationItem.rightBarButtonItems = rightActions.map {
-                makeBarButton(action: $0)
+                makeBarButton(
+                    action: $0,
+                    horizontalAlignment: rightAlignment
+                )
             }
         }
     }
@@ -164,7 +172,8 @@ class CommonNavigationController: UINavigationController, UINavigationController
     // MARK: - 创建导航栏按钮
 
     private func makeBarButton(
-        action: NavigationAction
+        action: NavigationAction,
+        horizontalAlignment: UIControl.ContentHorizontalAlignment = .center
     ) -> UIBarButtonItem {
         let button = UIButton(type: .system)
 
@@ -179,6 +188,7 @@ class CommonNavigationController: UINavigationController, UINavigationController
         )
 
         button.setImage(image, for: .normal)
+        button.contentHorizontalAlignment = horizontalAlignment
 
         button.tintColor = action.tintColor
 

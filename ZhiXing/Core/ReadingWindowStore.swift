@@ -11,6 +11,7 @@ import Foundation
 struct ReadingWindowRecord: Codable {
     let id: UUID
     let websiteURL: String
+    let rootURL: String?
     let title: String
     let previewImageData: Data?
 }

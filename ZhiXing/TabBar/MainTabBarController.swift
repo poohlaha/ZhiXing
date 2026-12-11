@@ -434,6 +434,7 @@ final class MainTabBarController: UITabBarController {
             ReadingWindowRecord(
                 id: item.id,
                 websiteURL: item.websiteURL,
+                rootURL: item.rootURL,
                 title: item.title,
                 previewImageData: item.previewImage?.jpegData(
                     compressionQuality: 0.7
@@ -457,9 +458,15 @@ final class MainTabBarController: UITabBarController {
             selectedViewController as? UINavigationController
 
         for record in records {
+            let rootURL = record.rootURL ?? record.websiteURL
+
             // 优先使用网址管理中配置的名称，避免历史记录残留网页 <title>
-            let configuredName = WebsiteDataStore.shared.websiteItems
-                .first(where: { $0.url == record.websiteURL })?
+            let configuredName = (
+                WebsiteDataStore.shared.websiteItems
+                    .first(where: { $0.url == rootURL })
+                    ?? WebsiteDataStore.shared.websiteItems
+                    .first(where: { $0.url == record.websiteURL })
+            )?
                 .name
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -467,7 +474,7 @@ final class MainTabBarController: UITabBarController {
                 ? configuredName!
                 : record.title
 
-            // 重建网址模型
+            // 重建网址模型（加载用户保存时的页面，同时保留一级入口网址用于返回）
             let website = Website(
                 name: displayTitle,
                 url: record.websiteURL
@@ -476,6 +483,7 @@ final class MainTabBarController: UITabBarController {
             // 重建网页控制器
             let webViewController = WebViewController()
             webViewController.website = website
+            webViewController.rootWebsiteURL = rootURL
 
             // 恢复预览截图
             let previewImage = record.previewImageData.flatMap {
@@ -486,6 +494,7 @@ final class MainTabBarController: UITabBarController {
             let item = FloatingWebWindowItem(
                 id: record.id,
                 websiteURL: record.websiteURL,
+                rootURL: rootURL,
                 title: displayTitle,
                 previewImage: previewImage,
                 viewController: webViewController
@@ -529,6 +538,7 @@ final class MainTabBarController: UITabBarController {
 
         let item = FloatingWebWindowItem(
             websiteURL: targetURL,
+            rootURL: viewController.rootWebsiteURL ?? viewController.website.url,
             title: title,
             previewImage: previewImage,
             viewController: viewController

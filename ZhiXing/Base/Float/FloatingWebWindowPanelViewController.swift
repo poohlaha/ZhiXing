@@ -12,8 +12,11 @@ final class FloatingWebWindowItem {
     /// 窗口唯一标识
     let id: UUID
 
-    /// 对应的网址地址
+    /// 对应的网址地址（当前浏览页面）
     let websiteURL: String
+
+    /// 对应的一级入口网址（用于历史栈丢失后从二级页面返回一级页面）
+    let rootURL: String
 
     /// 网页名称
     let title: String
@@ -27,12 +30,14 @@ final class FloatingWebWindowItem {
     init(
         id: UUID = UUID(),
         websiteURL: String,
+        rootURL: String? = nil,
         title: String,
         previewImage: UIImage?,
         viewController: WebViewController
     ) {
         self.id = id
         self.websiteURL = websiteURL
+        self.rootURL = rootURL ?? websiteURL
         self.title = title
         self.previewImage = previewImage
         self.viewController = viewController
