@@ -7,10 +7,8 @@
 
 import UIKit
 
-
 /// 一个保留中的网页阅读窗口
 final class FloatingWebWindowItem {
-
     /// 窗口唯一标识
     let id: UUID
 
@@ -57,7 +55,7 @@ private final class FloatingWebWindowCollectionViewCell: UICollectionViewCell {
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor),
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
     }
 
@@ -100,6 +98,30 @@ final class FloatingWebWindowPanelViewController:
 
     /// 收起按钮
     private let collapseButton = UIButton(type: .system)
+
+    /// 页面标题
+    private let titleLabel: UILabel = {
+        let label = UILabel()
+        label.text = "阅读窗口"
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 18, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+
+    /// 空数据提示
+    private let emptyStateLabel: UILabel = {
+        let label = UILabel()
+        label.text = "暂无阅读窗口\n打开任意网址，点击顶部阅读窗口图标即可添加"
+        label.textColor = .secondaryLabel
+        label.font = .systemFont(ofSize: 14)
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.isHidden = true
+        return label
+    }()
 
     /// 网格列表
     private let collectionView: UICollectionView
@@ -178,6 +200,8 @@ final class FloatingWebWindowPanelViewController:
 
         view.addSubview(collapseButton)
 
+        view.addSubview(titleLabel)
+
         // MARK: - 导航栏布局
 
         navigationTopConstraint = collapseButton.topAnchor.constraint(
@@ -196,6 +220,15 @@ final class FloatingWebWindowPanelViewController:
             ),
             collapseButton.widthAnchor.constraint(equalToConstant: 40),
             collapseButton.heightAnchor.constraint(equalToConstant: 44),
+            // 标题位于左侧
+            titleLabel.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor,
+                constant: 16
+            ),
+
+            titleLabel.centerYAnchor.constraint(
+                equalTo: collapseButton.centerYAnchor
+            ),
         ])
     }
 
@@ -214,6 +247,11 @@ final class FloatingWebWindowPanelViewController:
         )
 
         view.addSubview(collectionView)
+        view.addSubview(emptyStateLabel)
+
+        emptyStateLabel.backgroundColor = .clear
+        emptyStateLabel.textColor = UIColor(white: 0.65, alpha: 1.0)
+        emptyStateLabel.numberOfLines = 0
 
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(
@@ -228,7 +266,23 @@ final class FloatingWebWindowPanelViewController:
             ),
             collectionView.bottomAnchor.constraint(
                 equalTo: view.safeAreaLayoutGuide.bottomAnchor
-            )
+            ),
+            emptyStateLabel.centerXAnchor.constraint(
+                equalTo: view.centerXAnchor
+            ),
+
+            emptyStateLabel.centerYAnchor.constraint(
+                equalTo: collectionView.centerYAnchor
+            ),
+
+            emptyStateLabel.widthAnchor.constraint(
+                equalTo: view.widthAnchor,
+                constant: -40
+            ),
+
+            emptyStateLabel.heightAnchor.constraint(
+                equalToConstant: 60
+            ),
         ])
     }
 
@@ -244,7 +298,14 @@ final class FloatingWebWindowPanelViewController:
 
     /// 更新空状态
     private func updateEmptyState() {
-        collectionView.isHidden = items.isEmpty
+        let isEmpty = items.isEmpty
+
+        collectionView.isHidden = isEmpty
+        emptyStateLabel.isHidden = !isEmpty
+
+        if isEmpty {
+            view.bringSubviewToFront(emptyStateLabel)
+        }
     }
 
     override func viewDidLayoutSubviews() {

@@ -94,34 +94,44 @@ final class MainTabBarController: UITabBarController {
 
     // MARK: - 首页阅读窗口入口
 
-    /// 设置首页阅读窗口按钮
+    /// 设置首页、AI 助手、行情的阅读窗口按钮
     private func setupFloatingWindowNavigationButton() {
-        guard let homeNavigationController = viewControllers?.first
-            as? UINavigationController,
-            let homeViewController = homeNavigationController.viewControllers.first
-        else {
+        // 只给前三个 Tab 添加入口，「我的」不添加
+        guard let controllers = viewControllers else {
             return
         }
 
-        let windowButton = UIBarButtonItem(
-            image: UIImage(
-                systemName: "rectangle.stack",
-                withConfiguration: UIImage.SymbolConfiguration(
-                    pointSize: 15,
-                    weight: .regular
-                )
-            ),
-            style: .plain,
-            target: self,
-            action: #selector(floatingWindowNavigationButtonTapped)
-        )
+        for tabController in controllers.prefix(3) {
+            guard
+                let navigationController = tabController as? UINavigationController,
+                let rootViewController = navigationController.viewControllers.first
+            else {
+                continue
+            }
 
-        windowButton.tintColor = .label
-        windowButton.accessibilityLabel = "阅读窗口"
+            let windowButton = UIBarButtonItem(
+                image: UIImage(
+                    systemName: "rectangle.stack",
+                    withConfiguration: UIImage.SymbolConfiguration(
+                        pointSize: 15,
+                        weight: .regular
+                    )
+                ),
+                style: .plain,
+                target: self,
+                action: #selector(floatingWindowNavigationButtonTapped)
+            )
 
-        // 阅读窗口入口固定在首页导航栏最左侧
-        homeViewController.navigationItem.leftBarButtonItems = [windowButton]
-        homeViewController.navigationItem.rightBarButtonItems = nil
+            windowButton.tintColor = .label
+            windowButton.accessibilityLabel = "阅读窗口"
+
+            // 保留页面原有的左侧导航按钮
+            var leftItems = rootViewController.navigationItem.leftBarButtonItems ?? []
+
+            leftItems.insert(windowButton, at: 0)
+
+            rootViewController.navigationItem.leftBarButtonItems = leftItems
+        }
     }
 
     /// 点击阅读窗口入口
