@@ -50,8 +50,11 @@ final class ManagementRowView: UIView {
     /// 设置整体外观
     private func setupView() {
         backgroundColor = .clear
+        layer.cornerRadius = SettingsStyle.cardCornerRadius
         clipsToBounds = true
 
+        // 内容区保持直角，由外层容器统一裁切圆角，避免左滑时与操作按钮间出现圆角缝隙
+        rowContentView.layer.cornerRadius = 0
         rowContentView.translatesAutoresizingMaskIntoConstraints = false
         actionsView.translatesAutoresizingMaskIntoConstraints = false
 

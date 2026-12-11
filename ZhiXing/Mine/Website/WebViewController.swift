@@ -929,6 +929,8 @@ class WebViewController: UIViewController {
             return
         }
 
+        RefreshSoundManager.shared.playIfEnabled()
+
         hasTimedOut = false
 
         timeoutWorkItem?.cancel()

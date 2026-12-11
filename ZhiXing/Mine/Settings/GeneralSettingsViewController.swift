@@ -27,9 +27,6 @@ final class GeneralSettingsViewController: UIViewController {
     /// 深色模式设置行，用于更新右侧状态文字
     private var darkModeRow: SettingsRowView?
 
-    /// 刷新音效本地保存键
-    private let refreshSoundKey = "refreshSoundEnabled"
-
     // MARK: - 生命周期
 
     override func viewDidLoad() {
@@ -121,17 +118,8 @@ final class GeneralSettingsViewController: UIViewController {
 
     /// 创建刷新音效和存储空间管理入口
     private func setupOtherCard() {
-        // 读取本地保存的刷新音效状态
-        // 第一次使用时默认开启
-        let refreshSoundEnabled: Bool
-
-        if UserDefaults.standard.object(forKey: refreshSoundKey) == nil {
-            refreshSoundEnabled = true
-        } else {
-            refreshSoundEnabled = UserDefaults.standard.bool(
-                forKey: refreshSoundKey
-            )
-        }
+        // 读取本地保存的刷新音效状态（默认开启）
+        let refreshSoundEnabled = RefreshSoundManager.shared.isEnabled
 
         // 刷新音效开关行
         let refreshSoundRow = SettingsRowView(
@@ -140,14 +128,13 @@ final class GeneralSettingsViewController: UIViewController {
             isOn: refreshSoundEnabled
         )
 
-        // 保存用户修改后的开关状态
-        refreshSoundRow.onSwitchChanged = { [weak self] isOn in
-            guard let self = self else { return }
+        // 保存用户修改后的开关状态；开启时播放一次试听音效
+        refreshSoundRow.onSwitchChanged = { isOn in
+            RefreshSoundManager.shared.isEnabled = isOn
 
-            UserDefaults.standard.set(
-                isOn,
-                forKey: self.refreshSoundKey
-            )
+            if isOn {
+                RefreshSoundManager.shared.playRefreshSound()
+            }
         }
 
         addRow(refreshSoundRow, to: otherCardView)

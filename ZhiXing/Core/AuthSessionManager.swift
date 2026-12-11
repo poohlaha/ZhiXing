@@ -55,8 +55,11 @@ final class AuthSessionManager {
     private let biometricEnabledKey = "appBiometricSecurityEnabled"
     private let dismissedBiometricPromptKey = "appHasDismissedBiometricPrompt"
 
-    /// 后台停留超过 15 分钟需要重新进行生物识别验证
-    private let backgroundTimeoutSeconds: TimeInterval = 15 * 60
+    /// 后台停留超过该分钟数后需要重新进行生物识别验证
+    static let backgroundTimeoutMinutes = 30
+
+    /// 后台超时秒数
+    private let backgroundTimeoutSeconds: TimeInterval = .init(backgroundTimeoutMinutes * 60)
 
     /// 记录最近一次进入后台的时间
     private var backgroundEnteredAt: Date?
@@ -291,7 +294,7 @@ final class AuthSessionManager {
         backgroundEnteredAt = Date()
     }
 
-    /// 判断从后台返回前台时是否已超过 15 分钟需要重新验证
+    /// 判断从后台返回前台时是否已超过后台锁定时长需要重新验证
     func shouldRequireBiometricAfterBackground() -> Bool {
         defer { backgroundEnteredAt = nil }
 

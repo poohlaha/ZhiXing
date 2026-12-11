@@ -114,8 +114,6 @@ final class WebsiteRowView: UIView {
     /// 设置列表项整体外观
     private func setupView() {
         backgroundColor = .clear
-        clipsToBounds = true
-        layer.cornerRadius = 14
 
         managementRowView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -132,9 +130,7 @@ final class WebsiteRowView: UIView {
     /// 设置网址内容卡片
     private func setupContentView() {
         contentView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.backgroundColor = .secondarySystemGroupedBackground
-        contentView.layer.cornerRadius = 14
-        contentView.clipsToBounds = true
+        contentView.backgroundColor = SettingsStyle.cardBackgroundColor
 
         // 设置网址内容点击手势
         contentTapGesture.delegate = self

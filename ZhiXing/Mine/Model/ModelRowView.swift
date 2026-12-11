@@ -54,8 +54,6 @@ final class ModelRowView: UIView, UIGestureRecognizerDelegate {
 
     private func setupView() {
         backgroundColor = .clear
-        layer.cornerRadius = SettingsStyle.cardCornerRadius
-        clipsToBounds = true
     }
 
     private func setupContent() {

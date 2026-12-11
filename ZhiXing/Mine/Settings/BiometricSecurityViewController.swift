@@ -67,7 +67,7 @@ final class BiometricSecurityViewController: UIViewController {
     /// 后台验证规则说明
     private let timeoutDescriptionLabel: UILabel = {
         let label = UILabel()
-        label.text = "当 App 在后台停留超过 15 分钟，再次打开时需要重新进行 Face ID 验证"
+        label.text = "当 App 在后台停留超过 \(AuthSessionManager.backgroundTimeoutMinutes) 分钟，再次打开时需要重新进行 Face ID 验证"
         label.font = .systemFont(ofSize: 13)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
@@ -242,7 +242,7 @@ final class BiometricSecurityViewController: UIViewController {
         let biometricName = AuthSessionManager.shared.availableBiometricType().displayName
         titleLabel.text = biometricName
         descriptionLabel.text = "开启后，打开 App 时可通过 \(biometricName) 保护隐私安全"
-        timeoutDescriptionLabel.text = "当 App 在后台停留超过 15 分钟，再次打开时需要重新进行 \(biometricName) 验证"
+        timeoutDescriptionLabel.text = "当 App 在后台停留超过 \(AuthSessionManager.backgroundTimeoutMinutes) 分钟，再次打开时需要重新进行 \(biometricName) 验证"
 
         biometricSwitch.setOn(
             AuthSessionManager.shared.isBiometricEnabled,
