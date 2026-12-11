@@ -543,13 +543,16 @@ final class MainTabBarController: UITabBarController {
 
         controllers.append(item.viewController)
 
-        // 恢复网页状态
-        item.viewController.prepareForReadingWindowRestore()
+        // 先标记阅读窗口模式，再入栈以确保配置公共导航栏时已关联导航控制器
+        item.viewController.isRestoredFromReadingWindow = true
 
         targetNavigationController.setViewControllers(
             controllers,
             animated: true
         )
+
+        // 恢复网页状态并更新阅读导航栏
+        item.viewController.prepareForReadingWindowRestore()
     }
 
     /// 关闭阅读窗口

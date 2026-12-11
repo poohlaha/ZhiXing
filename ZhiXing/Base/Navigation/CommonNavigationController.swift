@@ -62,7 +62,9 @@ class CommonNavigationController: UINavigationController {
         for viewController: UIViewController,
         title: String? = nil,
         leftAction: NavigationAction? = nil,
+        showsBackButton: Bool = true,
         rightActions: [NavigationAction] = [],
+        rightCustomView: UIView? = nil,
         onBack: (() -> Void)? = nil
     ) {
         let navigationItem = viewController.navigationItem
@@ -82,8 +84,8 @@ class CommonNavigationController: UINavigationController {
                 action: leftAction
             )
 
-        } else if viewControllers.first !== viewController {
-            // 非根页面显示默认返回按钮
+        } else if showsBackButton, viewControllers.first !== viewController {
+            // 非根页面且允许显示返回按钮时，显示默认返回按钮
             let backAction = NavigationAction(
                 imageName: "chevron.backward",
                 accessibilityLabel: "返回",
@@ -105,13 +107,19 @@ class CommonNavigationController: UINavigationController {
             )
 
         } else {
-            // 根页面不显示返回按钮
+            // 根页面或主动隐藏返回按钮时，不显示左侧按钮
             navigationItem.leftBarButtonItem = nil
         }
 
         // 右侧按钮
-        navigationItem.rightBarButtonItems = rightActions.map {
-            makeBarButton(action: $0)
+        if let rightCustomView = rightCustomView {
+            navigationItem.rightBarButtonItems = [
+                UIBarButtonItem(customView: rightCustomView)
+            ]
+        } else {
+            navigationItem.rightBarButtonItems = rightActions.map {
+                makeBarButton(action: $0)
+            }
         }
     }
 

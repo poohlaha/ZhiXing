@@ -51,6 +51,9 @@ class WebViewController: UIViewController {
     /// 是否通过阅读窗口恢复进入
     var isRestoredFromReadingWindow = false
 
+    /// 阅读窗口模式右上角双按钮胶囊（复用，避免频繁重建）
+    private lazy var readingNavigationCapsule: UIView = makeNavigationCapsule()
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
@@ -93,20 +96,25 @@ class WebViewController: UIViewController {
         }
     }
 
-    /// 修改标题
-    private func updateNavigationTitle() {
-        let pageTitle = webView.title?.trimmingCharacters(
+    /// 获取当前导航栏标题
+    private func currentNavigationTitle() -> String {
+        let pageTitle = webView?.title?.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
 
         if let pageTitle = pageTitle, !pageTitle.isEmpty {
-            navigationItem.title = pageTitle
+            return pageTitle
         } else {
-            navigationItem.title = website.name
+            return website.name
         }
     }
 
-    /// 标题监听
+    /// 修改标题
+    private func updateNavigationTitle() {
+        navigationItem.title = currentNavigationTitle()
+    }
+
+    /// 标题及返回状态监听
     override func observeValue(
         forKeyPath keyPath: String?,
         of object: Any?,
@@ -116,6 +124,14 @@ class WebViewController: UIViewController {
         if keyPath == "title" {
             DispatchQueue.main.async { [weak self] in
                 self?.updateNavigationTitle()
+            }
+        } else if keyPath == "canGoBack" {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.isRestoredFromReadingWindow else {
+                    return
+                }
+
+                self.setupReadingNavigationBar()
             }
         } else {
             super.observeValue(
@@ -152,22 +168,21 @@ class WebViewController: UIViewController {
         }
     }
 
-    /// 公共阅读导航栏配置：左侧返回，右侧关闭胶囊
+    /// 公共阅读导航栏配置：一级页面不显示返回，二级及以上页面显示返回，右侧关闭胶囊
     func setupReadingNavigationBar() {
+        guard navigationController != nil else {
+            return
+        }
+
         navigationController?.setNavigationBarHidden(false, animated: false)
-        navigationItem.title = website.name
 
-        let backButton = UIBarButtonItem(
-            image: UIImage(systemName: "chevron.left"),
-            style: .plain,
-            target: self,
-            action: #selector(backButtonTapped)
-        )
-
-        navigationItem.leftBarButtonItem = backButton
-
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            customView: makeNavigationCapsule()
+        setupCustomNavigationBar(
+            title: currentNavigationTitle(),
+            showsBackButton: webView?.canGoBack ?? false,
+            rightCustomView: readingNavigationCapsule,
+            onBack: { [weak self] in
+                self?.backButtonTapped()
+            }
         )
     }
 
@@ -819,6 +834,14 @@ class WebViewController: UIViewController {
             context: nil
         )
 
+        // 监听网页返回栈变化，控制阅读模式下返回按钮显隐
+        webView.addObserver(
+            self,
+            forKeyPath: "canGoBack",
+            options: [.new],
+            context: nil
+        )
+
         view.addSubview(webView)
         webView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1006,6 +1029,7 @@ class WebViewController: UIViewController {
     deinit {
         timeoutWorkItem?.cancel()
         webView?.removeObserver(self, forKeyPath: "title")
+        webView?.removeObserver(self, forKeyPath: "canGoBack")
     }
 }
 
