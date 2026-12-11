@@ -42,6 +42,9 @@ final class AddWebsiteViewController: UIViewController {
     /// 当前选中的多个标签名称
     private var selectedTagNames: [String] = []
 
+    /// 外部预填的网址链接（如扫码识别后快捷添加到网址管理）
+    var prefilledURL: String?
+
     /// 当前正在编辑的网址
     /// nil 表示新增网址
     private var editingWebsite: WebsiteItem?
@@ -118,6 +121,8 @@ final class AddWebsiteViewController: UIViewController {
                 website.tags.isEmpty
                     ? "选择标签"
                     : website.tags.joined(separator: "、")
+        } else if let prefilledURL, !prefilledURL.isEmpty {
+            urlTextField.text = prefilledURL
         }
     }
 

@@ -507,6 +507,44 @@ final class MineViewController: UIViewController {
         modelManagementButton.addSubview(modelStackView)
         commonCardView.addSubview(modelManagementButton)
 
+        // 扫一扫入口按钮
+        let scanButton = UIButton(type: .custom)
+        scanButton.translatesAutoresizingMaskIntoConstraints = false
+        scanButton.addTarget(
+            self,
+            action: #selector(openQRScanner),
+            for: .touchUpInside
+        )
+
+        let scanIconImageView = UIImageView(
+            image: UIImage(systemName: "qrcode.viewfinder")
+        )
+        scanIconImageView.tintColor = .label
+        scanIconImageView.contentMode = .scaleAspectFit
+        scanIconImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        let scanTitleLabel = UILabel()
+        scanTitleLabel.text = "扫一扫"
+        scanTitleLabel.font = .systemFont(ofSize: 13)
+        scanTitleLabel.textColor = .label
+        scanTitleLabel.textAlignment = .center
+        scanTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let scanStackView = UIStackView(
+            arrangedSubviews: [
+                scanIconImageView,
+                scanTitleLabel,
+            ]
+        )
+        scanStackView.axis = .vertical
+        scanStackView.alignment = .center
+        scanStackView.spacing = 4
+        scanStackView.isUserInteractionEnabled = false
+        scanStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        scanButton.addSubview(scanStackView)
+        commonCardView.addSubview(scanButton)
+
         NSLayoutConstraint.activate([
             // 卡片距离浅色背景左右各 16pt
             commonCardView.topAnchor.constraint(
@@ -584,6 +622,35 @@ final class MineViewController: UIViewController {
                 equalToConstant: 28
             ),
 
+            // 扫一扫按钮位置
+            scanButton.topAnchor.constraint(
+                equalTo: modelManagementButton.topAnchor
+            ),
+            scanButton.leadingAnchor.constraint(
+                equalTo: modelManagementButton.trailingAnchor,
+                constant: 24
+            ),
+            scanButton.widthAnchor.constraint(
+                equalToConstant: 60
+            ),
+            scanButton.heightAnchor.constraint(
+                equalToConstant: 60
+            ),
+
+            scanStackView.centerXAnchor.constraint(
+                equalTo: scanButton.centerXAnchor
+            ),
+            scanStackView.centerYAnchor.constraint(
+                equalTo: scanButton.centerYAnchor
+            ),
+
+            scanIconImageView.widthAnchor.constraint(
+                equalToConstant: 28
+            ),
+            scanIconImageView.heightAnchor.constraint(
+                equalToConstant: 28
+            ),
+
             // 图标和文字紧凑排列，并在按钮中居中
             websiteStackView.centerXAnchor.constraint(
                 equalTo: websiteManagementButton.centerXAnchor
@@ -623,6 +690,33 @@ final class MineViewController: UIViewController {
     }
 
     // MARK: - 页面跳转
+
+    /// 打开二维码扫描页面
+    @objc private func openQRScanner() {
+        let scannerVC = QRScannerViewController()
+        scannerVC.modalPresentationStyle = .fullScreen
+
+        scannerVC.onOpenWebsite = { [weak self] urlString in
+            guard let self else { return }
+            let webVC = WebViewController()
+            let hostTitle = URL(string: urlString)?.host ?? urlString
+            webVC.website = Website(name: hostTitle, url: urlString)
+            webVC.hidesBottomBarWhenPushed = true
+            self.navigationController?.setNavigationBarHidden(false, animated: false)
+            self.navigationController?.pushViewController(webVC, animated: true)
+        }
+
+        scannerVC.onAddWebsite = { [weak self] urlString in
+            guard let self else { return }
+            let addVC = AddWebsiteViewController()
+            addVC.prefilledURL = urlString
+            addVC.hidesBottomBarWhenPushed = true
+            self.navigationController?.setNavigationBarHidden(false, animated: false)
+            self.navigationController?.pushViewController(addVC, animated: true)
+        }
+
+        present(scannerVC, animated: true)
+    }
 
     /// 打开模型管理页面
     @objc private func openModelManagement() {

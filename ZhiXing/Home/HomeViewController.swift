@@ -1139,6 +1139,11 @@ final class HomeViewController: UIViewController {
     @objc private func quickAddMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(
+            UIAlertAction(title: "扫一扫", style: .default) { [weak self] _ in
+                self?.openQRScannerFromHome()
+            }
+        )
+        sheet.addAction(
             UIAlertAction(title: "快速记一条待办", style: .default) { [weak self] _ in
                 self?.todoInputField.becomeFirstResponder()
             }
@@ -1159,6 +1164,25 @@ final class HomeViewController: UIViewController {
             popover.barButtonItem = navigationItem.rightBarButtonItem
         }
         present(sheet, animated: true)
+    }
+
+    private func openQRScannerFromHome() {
+        let scannerVC = QRScannerViewController()
+        scannerVC.modalPresentationStyle = .fullScreen
+
+        scannerVC.onOpenWebsite = { [weak self] urlString in
+            let hostTitle = URL(string: urlString)?.host ?? urlString
+            self?.openWebsiteInApp(name: hostTitle, url: urlString)
+        }
+
+        scannerVC.onAddWebsite = { [weak self] urlString in
+            let addVC = AddWebsiteViewController()
+            addVC.prefilledURL = urlString
+            addVC.hidesBottomBarWhenPushed = true
+            self?.navigationController?.pushViewController(addVC, animated: true)
+        }
+
+        present(scannerVC, animated: true)
     }
 
     @objc private func openAllWebsitesTapped() {
