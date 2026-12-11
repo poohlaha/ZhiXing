@@ -47,12 +47,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window.overrideUserInterfaceStyle = .light
         }
 
-        // 创建底部四个 Tab 的主控制器
-        let mainTabBarController = MainTabBarController()
+        // 根据登录状态与生物识别开关决定启动首屏
+        window.rootViewController = makeInitialRootViewController()
 
-        // 设置根控制器
-        // App 启动后首先显示 MainTabBarController
-        window.rootViewController = mainTabBarController
+        // 监听退出登录通知，切回手机号登录页
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleUserDidLogout),
+            name: AuthSessionManager.didLogoutNotification,
+            object: nil
+        )
 
         // 保存窗口引用，避免窗口被释放
         self.window = window
@@ -61,37 +65,99 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
     }
 
+    // MARK: - 根页面路由
+
+    private func makeInitialRootViewController() -> UIViewController {
+        let session = AuthSessionManager.shared
+
+        if !session.isLoggedIn {
+            return makeLoginViewController(mode: .phoneLogin)
+        }
+
+        if session.shouldRequireBiometricOnLaunch {
+            return makeLoginViewController(mode: .biometricAuto)
+        }
+
+        return MainTabBarController()
+    }
+
+    private func makeLoginViewController(
+        mode: LoginViewController.Mode
+    ) -> LoginViewController {
+        let loginVC = LoginViewController(mode: mode)
+
+        loginVC.onLoginSuccess = { [weak self] fromPhoneLogin in
+            self?.enterMainInterface(shouldPromptBiometric: fromPhoneLogin)
+        }
+
+        return loginVC
+    }
+
+    private func enterMainInterface(shouldPromptBiometric: Bool) {
+        let mainTabBarController = MainTabBarController()
+
+        switchRootViewController(to: mainTabBarController, animated: true) {
+            if shouldPromptBiometric {
+                mainTabBarController.promptBiometricSetupIfNeeded()
+            }
+        }
+    }
+
+    @objc private func handleUserDidLogout() {
+        let loginVC = makeLoginViewController(mode: .phoneLogin)
+        switchRootViewController(to: loginVC, animated: true)
+    }
+
+    private func switchRootViewController(
+        to viewController: UIViewController,
+        animated _: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        guard let window else {
+            completion?()
+            return
+        }
+
+        UIView.performWithoutAnimation {
+            window.rootViewController = viewController
+            window.layoutIfNeeded()
+        }
+
+        completion?()
+    }
+
     /// 场景断开连接时调用
-    /// 当前不需要额外处理，保留系统生命周期方法
     func sceneDidDisconnect(_: UIScene) {
-        // Called as the scene is being released by the system.
-        // This occurs shortly after the scene enters the background, or when its session is discarded.
-        // Release any resources associated with this scene that can be re-created the next time the scene connects.
-        // The scene may re-connect later, as its session was not necessarily discarded (see `application:didDiscardSceneSessions` instead).
+        NotificationCenter.default.removeObserver(self)
     }
 
     /// 场景变为活跃状态时调用
-    func sceneDidBecomeActive(_: UIScene) {
-        // Called when the scene has moved from an inactive state to an active state.
-        // Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
-    }
+    func sceneDidBecomeActive(_: UIScene) {}
 
     /// 场景即将失去活跃状态时调用
-    func sceneWillResignActive(_: UIScene) {
-        // Called when the scene will move from an active state to an inactive state.
-        // This may occur due to temporary interruptions (ex. an incoming phone call).
-    }
+    func sceneWillResignActive(_: UIScene) {}
 
     /// App 即将进入前台时调用
     func sceneWillEnterForeground(_: UIScene) {
-        // Called as the scene transitions from the background to the foreground.
-        // Use this method to undo the changes made on entering the background.
+        guard AuthSessionManager.shared.shouldRequireBiometricAfterBackground(),
+              let rootViewController = window?.rootViewController,
+              !(rootViewController is LoginViewController),
+              !(rootViewController.presentedViewController is LoginViewController)
+        else {
+            return
+        }
+
+        let lockVC = LoginViewController(mode: .biometricAuto)
+        lockVC.modalPresentationStyle = .fullScreen
+        lockVC.onLoginSuccess = { [weak lockVC] _ in
+            lockVC?.dismiss(animated: true)
+        }
+
+        rootViewController.present(lockVC, animated: false)
     }
 
     /// App 即将进入后台时调用
     func sceneDidEnterBackground(_: UIScene) {
-        // Called as the scene transitions from the foreground to the background.
-        // Use this method to save data, release shared resources, and store enough scene-specific state information
-        // to restore the scene back to its current state.
+        AuthSessionManager.shared.markEnteredBackground()
     }
 }

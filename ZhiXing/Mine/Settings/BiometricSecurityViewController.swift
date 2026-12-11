@@ -239,11 +239,15 @@ final class BiometricSecurityViewController: UIViewController {
 
     /// 根据本地保存状态更新开关
     private func updateSwitchState() {
-        let isEnabled = UserDefaults.standard.bool(
-            forKey: biometricEnabledKey
-        )
+        let biometricName = AuthSessionManager.shared.availableBiometricType().displayName
+        titleLabel.text = biometricName
+        descriptionLabel.text = "开启后，打开 App 时可通过 \(biometricName) 保护隐私安全"
+        timeoutDescriptionLabel.text = "当 App 在后台停留超过 15 分钟，再次打开时需要重新进行 \(biometricName) 验证"
 
-        biometricSwitch.setOn(isEnabled, animated: false)
+        biometricSwitch.setOn(
+            AuthSessionManager.shared.isBiometricEnabled,
+            animated: false
+        )
     }
 
     /// 处理生物识别开关变化
@@ -257,76 +261,36 @@ final class BiometricSecurityViewController: UIViewController {
         authenticateBiometric(targetState: targetState)
     }
 
-    // MARK: - Face ID 验证
+    // MARK: - 生物识别验证
 
-    /// 执行 Face ID 验证
+    /// 执行生物识别验证（兼容 Face ID 与指纹）
     private func authenticateBiometric(targetState: Bool) {
-        let context = LAContext()
-        var error: NSError?
+        let biometricType = AuthSessionManager.shared.availableBiometricType()
 
-        // 检查设备是否支持生物识别
-        guard context.canEvaluatePolicy(
-            .deviceOwnerAuthenticationWithBiometrics,
-            error: &error
-        ) else {
-            showErrorAlert(
-                message: "当前设备暂时无法使用 Face ID"
-            )
+        guard biometricType != .none else {
+            showErrorAlert(message: "当前设备暂时无法使用生物识别")
             return
         }
 
-        // 确认当前设备使用的是 Face ID
-        guard context.biometryType == .faceID else {
-            showErrorAlert(
-                message: "当前设备不支持 Face ID"
-            )
-            return
-        }
-
-        // 设置系统验证提示
+        let biometricName = biometricType.displayName
         let reason = targetState
-            ? "验证 Face ID 以开启生物识别安全"
-            : "验证 Face ID 以关闭生物识别安全"
+            ? "验证 \(biometricName) 以开启生物识别安全"
+            : "验证 \(biometricName) 以关闭生物识别安全"
 
-        // 调用系统 Face ID 验证
-        context.evaluatePolicy(
-            .deviceOwnerAuthenticationWithBiometrics,
-            localizedReason: reason
-        ) { [weak self] success, authenticationError in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
+        AuthSessionManager.shared.authenticateBiometric(reason: reason) { [weak self] success, code in
+            guard let self else { return }
 
-                if success {
-                    // 验证成功，保存新的开关状态
-                    UserDefaults.standard.set(
-                        targetState,
-                        forKey: self.biometricEnabledKey
-                    )
+            if success {
+                AuthSessionManager.shared.isBiometricEnabled = targetState
+                self.biometricSwitch.setOn(targetState, animated: true)
+            } else {
+                self.biometricSwitch.setOn(!targetState, animated: true)
 
-                    self.biometricSwitch.setOn(
-                        targetState,
-                        animated: true
-                    )
-
-                } else {
-                    // 验证失败，保持原来的开关状态
-                    self.biometricSwitch.setOn(
-                        !targetState,
-                        animated: true
-                    )
-
-                    // 用户取消验证时不额外弹窗
-                    if let error = authenticationError as? LAError,
-                       error.code == .userCancel ||
-                       error.code == .appCancel
-                    {
-                        return
-                    }
-
-                    self.showErrorAlert(
-                        message: "Face ID 验证失败，设置未发生变化"
-                    )
+                if code == .userCancel || code == .appCancel {
+                    return
                 }
+
+                self.showErrorAlert(message: "\(biometricName) 验证失败，设置未发生变化")
             }
         }
     }

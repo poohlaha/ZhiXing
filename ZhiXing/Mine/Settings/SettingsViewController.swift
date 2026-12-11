@@ -156,9 +156,32 @@ final class SettingsViewController: UIViewController {
             equalToConstant: 54
         ).isActive = true
 
+        logoutButton.addTarget(
+            self,
+            action: #selector(logoutButtonTapped),
+            for: .touchUpInside
+        )
+
         logoutCardView.addRow(logoutButton)
 
         settingsPageView.addCard(logoutCardView)
+    }
+
+    @objc private func logoutButtonTapped() {
+        let alert = UIAlertController(
+            title: "退出登录",
+            message: "确定要退出当前账号吗？",
+            preferredStyle: .alert
+        )
+
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(
+            UIAlertAction(title: "退出", style: .destructive) { _ in
+                AuthSessionManager.shared.logout()
+            }
+        )
+
+        present(alert, animated: true)
     }
 
     // MARK: - 设置入口事件

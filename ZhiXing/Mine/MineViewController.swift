@@ -23,6 +23,9 @@ final class MineViewController: UIViewController {
     /// 用户昵称
     private let nicknameLabel = UILabel()
 
+    /// 脱敏手机号
+    private let phoneLabel = UILabel()
+
     /// 个人资料右侧箭头
     private let profileArrow = UIImageView()
 
@@ -176,13 +179,28 @@ final class MineViewController: UIViewController {
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
 
         // 用户昵称
-        nicknameLabel.text = "游客用户"
         nicknameLabel.textColor = .white
         nicknameLabel.font = .systemFont(
             ofSize: 20,
             weight: .semibold
         )
-        nicknameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nicknameLabel.numberOfLines = 1
+
+        // 脱敏手机号（小字）
+        phoneLabel.textColor = UIColor.white.withAlphaComponent(0.78)
+        phoneLabel.font = .systemFont(ofSize: 13)
+        phoneLabel.numberOfLines = 1
+
+        let profileTextStackView = UIStackView(
+            arrangedSubviews: [
+                nicknameLabel,
+                phoneLabel,
+            ]
+        )
+        profileTextStackView.axis = .vertical
+        profileTextStackView.alignment = .leading
+        profileTextStackView.spacing = 4
+        profileTextStackView.translatesAutoresizingMaskIntoConstraints = false
 
         // 个人资料右侧箭头
         profileArrow.image = UIImage(
@@ -194,7 +212,7 @@ final class MineViewController: UIViewController {
 
         // 添加到顶部区域
         headerView.addSubview(avatarImageView)
-        headerView.addSubview(nicknameLabel)
+        headerView.addSubview(profileTextStackView)
         headerView.addSubview(profileArrow)
 
         NSLayoutConstraint.activate([
@@ -214,17 +232,15 @@ final class MineViewController: UIViewController {
                 equalToConstant: 60
             ),
 
-            // 昵称位于头像右侧
-            nicknameLabel.leadingAnchor.constraint(
+            // 昵称与手机号位于头像右侧居中
+            profileTextStackView.leadingAnchor.constraint(
                 equalTo: avatarImageView.trailingAnchor,
                 constant: 14
             ),
-            nicknameLabel.centerYAnchor.constraint(
+            profileTextStackView.centerYAnchor.constraint(
                 equalTo: avatarImageView.centerYAnchor
             ),
-
-            // 昵称不能挤压右侧箭头
-            nicknameLabel.trailingAnchor.constraint(
+            profileTextStackView.trailingAnchor.constraint(
                 lessThanOrEqualTo: profileArrow.leadingAnchor,
                 constant: -12
             ),
@@ -244,6 +260,17 @@ final class MineViewController: UIViewController {
                 equalToConstant: 16
             ),
         ])
+
+        updateProfileInfo()
+    }
+
+    /// 刷新顶部昵称与脱敏手机号
+    private func updateProfileInfo() {
+        nicknameLabel.text = AuthSessionManager.shared.displayNickname
+
+        let maskedPhone = AuthSessionManager.shared.maskedPhoneNumber
+        phoneLabel.text = maskedPhone
+        phoneLabel.isHidden = maskedPhone.isEmpty
     }
 
     // MARK: - 下方内容区域

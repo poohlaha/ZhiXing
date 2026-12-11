@@ -121,6 +121,51 @@ final class MainTabBarController: UITabBarController {
         NotificationCenter.default.removeObserver(self)
     }
 
+    /// 首次手机号登录进入主界面后，若设备支持生物识别且未设置、未取消过，弹窗引导开启
+    func promptBiometricSetupIfNeeded() {
+        let session = AuthSessionManager.shared
+        guard session.shouldPromptBiometricSetup else {
+            return
+        }
+
+        let biometricName = session.availableBiometricType().displayName
+
+        let alert = UIAlertController(
+            title: "开启 \(biometricName) 快速登录",
+            message: "检测到当前设备支持 \(biometricName)，开启后下次打开\(AppConfig.appName)可直接通过 \(biometricName) 验证登录。",
+            preferredStyle: .alert
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "暂不开启", style: .cancel) { _ in
+                // 取消后记录标记，以后不再自动提示
+                AuthSessionManager.shared.hasDismissedBiometricPrompt = true
+            }
+        )
+
+        alert.addAction(
+            UIAlertAction(title: "立即开启", style: .default) { [weak self] _ in
+                let reason = "验证 \(biometricName) 以开启快速登录"
+
+                AuthSessionManager.shared.authenticateBiometric(reason: reason) { success, code in
+                    if success {
+                        AuthSessionManager.shared.isBiometricEnabled = true
+                    } else if code != .userCancel, code != .appCancel {
+                        let failAlert = UIAlertController(
+                            title: "提示",
+                            message: "\(biometricName) 验证失败，您也可以稍后在设置中开启",
+                            preferredStyle: .alert
+                        )
+                        failAlert.addAction(UIAlertAction(title: "知道了", style: .default))
+                        self?.present(failAlert, animated: true)
+                    }
+                }
+            }
+        )
+
+        present(alert, animated: true)
+    }
+
     @objc private func handleFontSizeChanged() {
         if floatingPanelController.isViewLoaded {
             AppFontManager.shared.apply(to: floatingPanelController.view)
