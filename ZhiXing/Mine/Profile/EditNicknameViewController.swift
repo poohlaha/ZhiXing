@@ -75,7 +75,7 @@ final class EditNicknameViewController: UIViewController {
         saveButton.setTitle("保存", for: .normal)
         saveButton.setTitleColor(.white, for: .normal)
         saveButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
-        saveButton.backgroundColor = .systemBlue
+        saveButton.backgroundColor = AppTheme.primaryColor
         saveButton.layer.cornerRadius = 12
         saveButton.translatesAutoresizingMaskIntoConstraints = false
         saveButton.addTarget(

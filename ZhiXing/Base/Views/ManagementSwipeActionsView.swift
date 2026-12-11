@@ -56,7 +56,7 @@ final class ManagementSwipeActionsView: UIView {
         configureButton(
             editButton,
             title: "修改",
-            backgroundColor: .systemBlue,
+            backgroundColor: AppTheme.primaryColor,
             action: #selector(editButtonTapped)
         )
 

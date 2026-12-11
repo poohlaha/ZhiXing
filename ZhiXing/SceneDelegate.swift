@@ -25,6 +25,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // 创建 App 主窗口，并关联当前场景
         let window = UIWindow(windowScene: windowScene)
+        window.tintColor = AppTheme.primaryColor
 
         // 读取用户保存的深色模式设置
         let defaults = UserDefaults.standard

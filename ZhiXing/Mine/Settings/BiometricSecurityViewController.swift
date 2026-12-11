@@ -55,7 +55,7 @@ final class BiometricSecurityViewController: UIViewController {
     /// 生物识别开关
     private lazy var biometricSwitch: UISwitch = {
         let control = UISwitch()
-        control.onTintColor = .systemBlue
+        control.onTintColor = AppTheme.primaryColor
         control.addTarget(
             self,
             action: #selector(biometricSwitchChanged(_:)),

@@ -14,6 +14,7 @@ struct ReadingWindowRecord: Codable {
     let rootURL: String?
     let title: String
     let previewImageData: Data?
+    let addedAt: Date?
 }
 
 /// 阅读窗口本地存储

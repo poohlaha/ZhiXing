@@ -529,12 +529,12 @@ final class WebsiteManagementViewController: UIViewController {
         )
 
         button.setTitleColor(
-            isSelected ? .systemBlue : .secondaryLabel,
+            isSelected ? AppTheme.primaryColor : .secondaryLabel,
             for: .normal
         )
 
         button.backgroundColor = isSelected
-            ? UIColor.systemBlue.withAlphaComponent(0.12)
+            ? AppTheme.primaryColor.withAlphaComponent(0.12)
             : .secondarySystemGroupedBackground
 
         button.layer.cornerRadius = 16
@@ -566,12 +566,12 @@ final class WebsiteManagementViewController: UIViewController {
             )
 
             button.setTitleColor(
-                isSelected ? .systemBlue : .secondaryLabel,
+                isSelected ? AppTheme.primaryColor : .secondaryLabel,
                 for: .normal
             )
 
             button.backgroundColor = isSelected
-                ? UIColor.systemBlue.withAlphaComponent(0.12)
+                ? AppTheme.primaryColor.withAlphaComponent(0.12)
                 : .secondarySystemGroupedBackground
         }
 
@@ -753,7 +753,7 @@ final class WebsiteManagementViewController: UIViewController {
         configuration.image = UIImage(systemName: "plus")
         configuration.imagePlacement = .leading
         configuration.imagePadding = 6
-        configuration.baseBackgroundColor = .systemBlue
+        configuration.baseBackgroundColor = AppTheme.primaryColor
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .medium
 
@@ -1025,7 +1025,7 @@ final class WebsiteManagementViewController: UIViewController {
         configuration.image = UIImage(systemName: "plus")
         configuration.imagePlacement = .leading
         configuration.imagePadding = 8
-        configuration.baseBackgroundColor = .systemBlue
+        configuration.baseBackgroundColor = AppTheme.primaryColor
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .medium
 
@@ -1184,13 +1184,13 @@ private final class ManagementFilterFlowView: UIView {
 
             button.setTitleColor(
                 title == selectedTitle
-                    ? UIColor.systemBlue.withAlphaComponent(0.65)
+                    ? AppTheme.primaryColor.withAlphaComponent(0.65)
                     : .secondaryLabel,
                 for: .normal
             )
 
             button.backgroundColor = title == selectedTitle
-                ? UIColor.systemBlue.withAlphaComponent(0.07)
+                ? AppTheme.primaryColor.withAlphaComponent(0.07)
                 : .secondarySystemGroupedBackground
 
             button.layer.cornerRadius = 12

@@ -300,7 +300,7 @@ final class AddWebsiteViewController: UIViewController {
         titleLabel.textColor = .label
 
         // 设置开关开启时的颜色
-        favoriteSwitch.onTintColor = .systemBlue
+        favoriteSwitch.onTintColor = AppTheme.primaryColor
 
         let row = UIStackView(
             arrangedSubviews: [
@@ -501,7 +501,7 @@ final class AddWebsiteViewController: UIViewController {
             ? "保存网址"
             : "保存修改"
 
-        configuration.baseBackgroundColor = .systemBlue
+        configuration.baseBackgroundColor = AppTheme.primaryColor
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .medium
 

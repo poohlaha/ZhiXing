@@ -445,7 +445,7 @@ extension WebsiteGroupSelectionViewController: UITableViewDataSource {
             ? .checkmark
             : .none
 
-        cell.tintColor = .systemBlue
+        cell.tintColor = AppTheme.primaryColor
         cell.backgroundColor = .secondarySystemGroupedBackground
 
         return cell
@@ -484,7 +484,7 @@ extension WebsiteGroupSelectionViewController: UITableViewDelegate {
             completion(true)
         }
 
-        editAction.backgroundColor = .systemBlue
+        editAction.backgroundColor = AppTheme.primaryColor
 
         // 删除操作
         let deleteAction = UIContextualAction(

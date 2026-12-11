@@ -152,7 +152,7 @@ final class DarkModeSettingsViewController: UIViewController {
 
         // 设置开关
         followSystemSwitch.isOn = isFollowSystem
-        followSystemSwitch.onTintColor = .systemBlue
+        followSystemSwitch.onTintColor = AppTheme.primaryColor
         followSystemSwitch.translatesAutoresizingMaskIntoConstraints = false
 
         // 监听开关变化
@@ -301,7 +301,7 @@ final class DarkModeSettingsViewController: UIViewController {
 
         // 选中图标
         checkmark.image = UIImage(systemName: "checkmark")
-        checkmark.tintColor = .systemBlue
+        checkmark.tintColor = AppTheme.primaryColor
         checkmark.contentMode = .scaleAspectFit
         checkmark.translatesAutoresizingMaskIntoConstraints = false
 

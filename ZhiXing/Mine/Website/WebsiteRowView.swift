@@ -144,7 +144,7 @@ final class WebsiteRowView: UIView {
         // 创建网址图标
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.image = UIImage(systemName: "globe")
-        iconImageView.tintColor = .systemBlue
+        iconImageView.tintColor = AppTheme.primaryColor
         iconImageView.contentMode = .scaleAspectFit
         iconImageView.backgroundColor = .clear
         iconImageView.layer.cornerRadius = 10

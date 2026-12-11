@@ -123,12 +123,7 @@ final class AuthSessionManager {
             UIColor.white.setFill()
             UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
 
-            let iconColor = UIColor(
-                red: 0.43,
-                green: 0.38,
-                blue: 0.58,
-                alpha: 1
-            )
+            let iconColor = AppTheme.primaryColor
             let config = UIImage.SymbolConfiguration(pointSize: 132, weight: .regular)
             if let symbol = UIImage(systemName: "person.fill", withConfiguration: config)?
                 .withTintColor(iconColor, renderingMode: .alwaysOriginal)

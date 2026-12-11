@@ -9,13 +9,18 @@ import UIKit
 
 // MARK: - 公共导航控制器
 
-class CommonNavigationController: UINavigationController, UINavigationControllerDelegate {
+class CommonNavigationController:
+    UINavigationController,
+    UINavigationControllerDelegate,
+    UIGestureRecognizerDelegate
+{
     // MARK: - 生命周期
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
         delegate = self
+        interactivePopGestureRecognizer?.delegate = self
         setupNavigationBarAppearance()
 
         NotificationCenter.default.addObserver(
@@ -28,6 +33,17 @@ class CommonNavigationController: UINavigationController, UINavigationController
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func pushViewController(
+        _ viewController: UIViewController,
+        animated: Bool
+    ) {
+        if animated {
+            interactivePopGestureRecognizer?.isEnabled = false
+        }
+
+        super.pushViewController(viewController, animated: animated)
     }
 
     @objc private func handleFontSizeChanged() {
@@ -53,7 +69,32 @@ class CommonNavigationController: UINavigationController, UINavigationController
         didShow viewController: UIViewController,
         animated _: Bool
     ) {
+        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
         AppFontManager.shared.apply(to: viewController.view)
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizerShouldBegin(
+        _ gestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === interactivePopGestureRecognizer else {
+            return true
+        }
+
+        // 根页面禁止侧滑返回，避免导航栈卡死
+        guard viewControllers.count > 1 else {
+            return false
+        }
+
+        // 阅读窗口恢复页统一通过右上角胶囊关闭，避免误侧滑退出
+        if let webVC = topViewController as? WebViewController,
+           webVC.isRestoredFromReadingWindow
+        {
+            return false
+        }
+
+        return true
     }
 
     // MARK: - 导航栏外观

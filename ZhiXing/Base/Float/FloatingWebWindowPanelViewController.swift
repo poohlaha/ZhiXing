@@ -27,13 +27,17 @@ final class FloatingWebWindowItem {
     /// 保留原来的网页控制器和 WKWebView
     let viewController: WebViewController
 
+    /// 加入阅读窗口的时间（用于按最新优先排序）
+    let addedAt: Date
+
     init(
         id: UUID = UUID(),
         websiteURL: String,
         rootURL: String? = nil,
         title: String,
         previewImage: UIImage?,
-        viewController: WebViewController
+        viewController: WebViewController,
+        addedAt: Date = Date()
     ) {
         self.id = id
         self.websiteURL = websiteURL
@@ -41,6 +45,7 @@ final class FloatingWebWindowItem {
         self.title = title
         self.previewImage = previewImage
         self.viewController = viewController
+        self.addedAt = addedAt
     }
 }
 

@@ -17,7 +17,7 @@ class WebViewController: UIViewController {
     /// 顶部网页加载进度条
     private let progressView: UIProgressView = {
         let view = UIProgressView(progressViewStyle: .bar)
-        view.progressTintColor = .systemBlue
+        view.progressTintColor = AppTheme.primaryColor
         view.trackTintColor = .clear
         view.isHidden = true
         view.translatesAutoresizingMaskIntoConstraints = false

@@ -107,7 +107,7 @@ final class StorageManagementViewController: UIViewController {
     // MARK: - 颜色
 
     /// 图表蓝色
-    private let localStorageColor = UIColor.systemBlue
+    private let localStorageColor = AppTheme.primaryColor
 
     /// 图表橘色
     private let usedStorageColor = UIColor(
@@ -572,7 +572,7 @@ final class StorageManagementViewController: UIViewController {
                 ofSize: 13,
                 weight: .medium
             )
-            clearButton.backgroundColor = .systemBlue
+            clearButton.backgroundColor = AppTheme.primaryColor
             clearButton.layer.cornerRadius = 6
             clearButton.contentEdgeInsets = UIEdgeInsets(
                 top: 6,

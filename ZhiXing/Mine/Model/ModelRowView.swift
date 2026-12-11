@@ -63,7 +63,7 @@ final class ModelRowView: UIView, UIGestureRecognizerDelegate {
         cardContentView.translatesAutoresizingMaskIntoConstraints = false
 
         // 左侧首字母图标徽章
-        badgeContainerView.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
+        badgeContainerView.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.12)
         badgeContainerView.layer.cornerRadius = 10
         badgeContainerView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -74,7 +74,7 @@ final class ModelRowView: UIView, UIGestureRecognizerDelegate {
 
         badgeLabel.text = firstChar
         badgeLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-        badgeLabel.textColor = .systemBlue
+        badgeLabel.textColor = AppTheme.primaryColor
         badgeLabel.textAlignment = .center
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeContainerView.addSubview(badgeLabel)
@@ -89,8 +89,8 @@ final class ModelRowView: UIView, UIGestureRecognizerDelegate {
 
         defaultTagLabel.text = "默认"
         defaultTagLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        defaultTagLabel.textColor = .systemBlue
-        defaultTagLabel.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
+        defaultTagLabel.textColor = AppTheme.primaryColor
+        defaultTagLabel.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.12)
         defaultTagLabel.textAlignment = .center
         defaultTagLabel.layer.cornerRadius = 6
         defaultTagLabel.clipsToBounds = true

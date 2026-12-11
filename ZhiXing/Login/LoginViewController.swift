@@ -266,12 +266,7 @@ final class LoginViewController: UIViewController {
         loginButton.setTitle("登录", for: .normal)
         loginButton.setTitleColor(.white, for: .normal)
         loginButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        loginButton.backgroundColor = UIColor(
-            red: 90 / 255.0,
-            green: 106 / 255.0,
-            blue: 245 / 255.0,
-            alpha: 1
-        )
+        loginButton.backgroundColor = AppTheme.primaryColor
         loginButton.layer.cornerRadius = 12
         loginButton.clipsToBounds = true
         loginButton.translatesAutoresizingMaskIntoConstraints = false
@@ -386,8 +381,7 @@ final class LoginViewController: UIViewController {
         biometricCardView.layer.shadowOffset = CGSize(width: 0, height: 8)
         biometricCardView.translatesAutoresizingMaskIntoConstraints = false
 
-        biometricIconContainer.backgroundColor =
-            UIColor(red: 90 / 255.0, green: 106 / 255.0, blue: 245 / 255.0, alpha: 0.12)
+        biometricIconContainer.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.12)
         biometricIconContainer.layer.cornerRadius = 18
         biometricIconContainer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -398,8 +392,7 @@ final class LoginViewController: UIViewController {
                 weight: .regular
             )
         )
-        biometricIconImageView.tintColor =
-            UIColor(red: 90 / 255.0, green: 106 / 255.0, blue: 245 / 255.0, alpha: 1)
+        biometricIconImageView.tintColor = AppTheme.primaryColor
         biometricIconImageView.contentMode = .scaleAspectFit
         biometricIconImageView.translatesAutoresizingMaskIntoConstraints = false
         biometricIconContainer.addSubview(biometricIconImageView)

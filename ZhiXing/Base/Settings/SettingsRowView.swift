@@ -152,7 +152,7 @@ final class SettingsRowView: UIView {
         // 右侧开关模式
         if showsSwitch {
             // 开启状态颜色与底部 TabBar 选中颜色保持一致
-            switchView.onTintColor = .systemBlue
+            switchView.onTintColor = AppTheme.primaryColor
 
             switchView.translatesAutoresizingMaskIntoConstraints = false
             switchView.addTarget(

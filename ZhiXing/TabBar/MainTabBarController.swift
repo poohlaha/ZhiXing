@@ -517,7 +517,8 @@ final class MainTabBarController: UITabBarController {
                 title: item.title,
                 previewImageData: item.previewImage?.jpegData(
                     compressionQuality: 0.7
-                )
+                ),
+                addedAt: item.addedAt
             )
         }
 
@@ -569,14 +570,15 @@ final class MainTabBarController: UITabBarController {
                 UIImage(data: $0)
             }
 
-            // 重建阅读窗口项目，保留原来的 ID
+            // 重建阅读窗口项目，保留原来的 ID 与添加时间
             let item = FloatingWebWindowItem(
                 id: record.id,
                 websiteURL: record.websiteURL,
                 rootURL: rootURL,
                 title: displayTitle,
                 previewImage: previewImage,
-                viewController: webViewController
+                viewController: webViewController,
+                addedAt: record.addedAt ?? .distantPast
             )
 
             readingWindowItems.append(item)
@@ -586,6 +588,9 @@ final class MainTabBarController: UITabBarController {
                     navigationController
             }
         }
+
+        // 按添加时间倒序排列（最新添加的排在最前面）
+        readingWindowItems.sort { $0.addedAt > $1.addedAt }
 
         // 更新阅读窗口面板
         floatingPanelController.setItems(readingWindowItems)
@@ -620,10 +625,12 @@ final class MainTabBarController: UITabBarController {
             rootURL: viewController.rootWebsiteURL ?? viewController.website.url,
             title: title,
             previewImage: previewImage,
-            viewController: viewController
+            viewController: viewController,
+            addedAt: Date()
         )
 
-        readingWindowItems.append(item)
+        // 新添加的阅读窗口插入到最前面
+        readingWindowItems.insert(item, at: 0)
         readingWindowNavigationControllers[item.id] = navigationController
 
         saveReadingWindows()
@@ -719,7 +726,7 @@ final class MainTabBarController: UITabBarController {
     /// 配置底部 TabBar 外观
     private func setupTabBar() {
         tabBar.backgroundColor = .systemBackground
-        tabBar.tintColor = .systemBlue
+        tabBar.tintColor = AppTheme.primaryColor
         tabBar.unselectedItemTintColor = .secondaryLabel
 
         // 四个 Tab 均匀填满底部宽度
@@ -730,9 +737,9 @@ final class MainTabBarController: UITabBarController {
         appearance.backgroundColor = .systemBackground
         appearance.shadowColor = SettingsStyle.separatorColor
 
-        appearance.stackedLayoutAppearance.selected.iconColor = .systemBlue
+        appearance.stackedLayoutAppearance.selected.iconColor = AppTheme.primaryColor
         appearance.stackedLayoutAppearance.selected.titleTextAttributes = [
-            .foregroundColor: UIColor.systemBlue,
+            .foregroundColor: AppTheme.primaryColor,
         ]
 
         appearance.stackedLayoutAppearance.normal.iconColor = .secondaryLabel

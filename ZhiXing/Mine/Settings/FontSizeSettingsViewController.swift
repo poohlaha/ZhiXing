@@ -119,7 +119,7 @@ final class FontSizeSettingsViewController: UIViewController {
         // 字体大小滑块
         fontSlider.minimumValue = 0
         fontSlider.maximumValue = 4
-        fontSlider.minimumTrackTintColor = .systemBlue
+        fontSlider.minimumTrackTintColor = AppTheme.primaryColor
         fontSlider.maximumTrackTintColor = .systemGray5
         fontSlider.isContinuous = true
 
@@ -153,7 +153,7 @@ final class FontSizeSettingsViewController: UIViewController {
 
         // 当前档位名称
         levelLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        levelLabel.textColor = .systemBlue
+        levelLabel.textColor = AppTheme.primaryColor
         levelLabel.textAlignment = .center
 
         let stackView = UIStackView(
@@ -233,9 +233,9 @@ final class FontSizeSettingsViewController: UIViewController {
         let messageBubble = UIView()
         messageBubble.backgroundColor = UIColor { traitCollection in
             if traitCollection.userInterfaceStyle == .dark {
-                return UIColor.systemBlue.withAlphaComponent(0.25)
+                return AppTheme.primaryColor.withAlphaComponent(0.25)
             } else {
-                return UIColor.systemBlue.withAlphaComponent(0.1)
+                return AppTheme.primaryColor.withAlphaComponent(0.1)
             }
         }
         messageBubble.layer.cornerRadius = 12

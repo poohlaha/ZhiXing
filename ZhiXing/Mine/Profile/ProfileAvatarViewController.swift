@@ -117,7 +117,7 @@ final class ProfileAvatarViewController: UIViewController {
 
     private func setupAvatarPreview() {
         avatarImageView.backgroundColor = .clear
-        avatarImageView.tintColor = .systemBlue
+        avatarImageView.tintColor = AppTheme.primaryColor
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
         avatarImageView.isUserInteractionEnabled = true

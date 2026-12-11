@@ -499,7 +499,7 @@ extension WebsiteTagSelectionViewController: UITableViewDelegate {
             completionHandler(true)
         }
 
-        editAction.backgroundColor = .systemBlue
+        editAction.backgroundColor = AppTheme.primaryColor
 
         let configuration = UISwipeActionsConfiguration(
             actions: [deleteAction, editAction]

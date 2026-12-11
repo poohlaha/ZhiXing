@@ -43,7 +43,7 @@ final class AssistantViewController: UIViewController {
     /// 顶部网页加载进度条
     private let progressView: UIProgressView = {
         let view = UIProgressView(progressViewStyle: .bar)
-        view.progressTintColor = .systemBlue
+        view.progressTintColor = AppTheme.primaryColor
         view.trackTintColor = .clear
         view.isHidden = true
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -257,7 +257,7 @@ final class AssistantViewController: UIViewController {
         addButton.setTitle("去添加模型", for: .normal)
         addButton.setTitleColor(.white, for: .normal)
         addButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        addButton.backgroundColor = .systemBlue
+        addButton.backgroundColor = AppTheme.primaryColor
         addButton.layer.cornerRadius = 10
         addButton.translatesAutoresizingMaskIntoConstraints = false
         addButton.addTarget(
@@ -353,7 +353,7 @@ final class AssistantViewController: UIViewController {
         retryButton.setTitle("重新加载", for: .normal)
         retryButton.setTitleColor(.white, for: .normal)
         retryButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        retryButton.backgroundColor = .systemBlue
+        retryButton.backgroundColor = AppTheme.primaryColor
         retryButton.layer.cornerRadius = 10
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.addTarget(
@@ -581,7 +581,7 @@ final class AssistantViewController: UIViewController {
                 image: UIImage(systemName: "checkmark")
             )
 
-            checkImageView.tintColor = .systemBlue
+            checkImageView.tintColor = AppTheme.primaryColor
             checkImageView.contentMode = .scaleAspectFit
             checkImageView.isHidden = model.id != activeModelID
 

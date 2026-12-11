@@ -101,13 +101,8 @@ final class MineViewController: UIViewController {
     /// 创建顶部区域
     /// 背景从屏幕顶部延伸，覆盖状态栏
     private func setupHeaderView() {
-        // 使用低饱和度薰衣草紫
-        headerView.backgroundColor = UIColor(
-            red: 0.43,
-            green: 0.38,
-            blue: 0.58,
-            alpha: 1
-        )
+        // 使用全局主题主色（低饱和度薰衣草紫）
+        headerView.backgroundColor = AppTheme.primaryColor
 
         headerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerView)
@@ -442,7 +437,7 @@ final class MineViewController: UIViewController {
         let websiteIconImageView = UIImageView(
             image: UIImage(systemName: "folder") // globe
         )
-        websiteIconImageView.tintColor = .systemBlue
+        websiteIconImageView.tintColor = .label
         websiteIconImageView.contentMode = .scaleAspectFit
         websiteIconImageView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -484,7 +479,7 @@ final class MineViewController: UIViewController {
         let modelIconImageView = UIImageView(
             image: UIImage(systemName: "square.stack.3d.up")
         )
-        modelIconImageView.tintColor = .systemBlue
+        modelIconImageView.tintColor = .label
         modelIconImageView.contentMode = .scaleAspectFit
         modelIconImageView.translatesAutoresizingMaskIntoConstraints = false
 

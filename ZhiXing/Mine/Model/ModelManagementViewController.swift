@@ -80,7 +80,7 @@ final class ModelManagementViewController: UIViewController {
         )
         configuration.imagePlacement = .leading
         configuration.imagePadding = 6
-        configuration.baseBackgroundColor = .systemBlue
+        configuration.baseBackgroundColor = AppTheme.primaryColor
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .medium
         configuration.titleTextAttributesTransformer =
