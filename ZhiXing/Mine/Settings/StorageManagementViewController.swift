@@ -166,22 +166,6 @@ final class StorageManagementViewController: UIViewController {
         )
     }
 
-    /// 必要文件目录
-    private var requiredDirectories: [URL] {
-        var directories: [URL] = [
-            Bundle.main.bundleURL,
-        ]
-
-        if let supportURL = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first {
-            directories.append(supportURL)
-        }
-
-        return directories
-    }
-
     // MARK: - 存储数据
 
     /// 当前统计数据
@@ -764,10 +748,14 @@ final class StorageManagementViewController: UIViewController {
 
             var stats = StorageStats()
 
-            // 计算整个 App 沙盒占用
-            stats.appSize = self.directorySize(
+            // 计算整个 App 实际占用（沙盒数据目录 + App 本体 Bundle）
+            let sandboxSize = self.directorySize(
                 at: URL(fileURLWithPath: NSHomeDirectory())
             )
+            let bundleSize = self.directorySize(
+                at: Bundle.main.bundleURL
+            )
+            stats.appSize = sandboxSize + bundleSize
 
             // 计算缓存大小
             for directory in self.cacheDirectories {
@@ -781,10 +769,12 @@ final class StorageManagementViewController: UIViewController {
                 )
             }
 
-            // 计算必要文件大小
-            for directory in self.requiredDirectories {
-                stats.requiredSize += self.directorySize(at: directory)
-            }
+            // 必要文件 = App 总占用 - 缓存 - 通知消息（包含 App 本体、UserDefaults、WebKit、Application Support 等）
+            // 保证三项之和与总占用一致，不会出现子项大于总占用的情况
+            stats.requiredSize = max(
+                0,
+                stats.appSize - stats.cacheSize - stats.notificationSize
+            )
 
             // 获取手机总容量和可用容量
             if let attributes = try? fileManager.attributesOfFileSystem(
