@@ -40,9 +40,18 @@ final class AssistantViewController: UIViewController {
 
     private var webView: WKWebView!
 
-    private let loadingIndicator = UIActivityIndicatorView(
-        style: .medium
-    )
+    /// 顶部网页加载进度条
+    private let progressView: UIProgressView = {
+        let view = UIProgressView(progressViewStyle: .bar)
+        view.progressTintColor = .systemBlue
+        view.trackTintColor = .clear
+        view.isHidden = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
+
+    /// 居中品牌文字扫光过渡视图
+    private let loadingOverlayView = WebLoadingView()
 
     /// 网页加载失败占位视图
     private let errorContainerView = UIView()
@@ -151,6 +160,14 @@ final class AssistantViewController: UIViewController {
         webView.uiDelegate = self
         webView.translatesAutoresizingMaskIntoConstraints = false
 
+        // 监听网页加载进度，驱动顶部进度条
+        webView.addObserver(
+            self,
+            forKeyPath: "estimatedProgress",
+            options: [.new],
+            context: nil
+        )
+
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
@@ -168,19 +185,37 @@ final class AssistantViewController: UIViewController {
             ),
         ])
 
-        // Loading
-        loadingIndicator.hidesWhenStopped = true
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        // 居中品牌扫光过渡视图
+        loadingOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingOverlayView)
 
-        view.addSubview(loadingIndicator)
+        // 顶部加载进度条
+        view.addSubview(progressView)
 
         NSLayoutConstraint.activate([
-            loadingIndicator.centerXAnchor.constraint(
-                equalTo: view.centerXAnchor
+            loadingOverlayView.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor
             ),
-            loadingIndicator.centerYAnchor.constraint(
-                equalTo: view.centerYAnchor
+            loadingOverlayView.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor
             ),
+            loadingOverlayView.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor
+            ),
+            loadingOverlayView.bottomAnchor.constraint(
+                equalTo: view.bottomAnchor
+            ),
+
+            progressView.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor
+            ),
+            progressView.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor
+            ),
+            progressView.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor
+            ),
+            progressView.heightAnchor.constraint(equalToConstant: 2),
         ])
 
         setupErrorView()
@@ -246,7 +281,7 @@ final class AssistantViewController: UIViewController {
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         emptyStateView.addSubview(stackView)
-        view.insertSubview(emptyStateView, belowSubview: loadingIndicator)
+        view.insertSubview(emptyStateView, belowSubview: progressView)
 
         NSLayoutConstraint.activate([
             emptyStateView.topAnchor.constraint(
@@ -280,7 +315,7 @@ final class AssistantViewController: UIViewController {
 
     /// 显示无模型空状态
     private func showEmptyState() {
-        loadingIndicator.stopAnimating()
+        hideLoadingUI(animated: false)
         errorContainerView.isHidden = true
         webView.stopLoading()
         webView.isHidden = true
@@ -342,7 +377,7 @@ final class AssistantViewController: UIViewController {
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         errorContainerView.addSubview(stackView)
-        view.insertSubview(errorContainerView, belowSubview: loadingIndicator)
+        view.insertSubview(errorContainerView, belowSubview: progressView)
 
         NSLayoutConstraint.activate([
             errorContainerView.topAnchor.constraint(
@@ -685,7 +720,7 @@ final class AssistantViewController: UIViewController {
             return
         }
 
-        loadingIndicator.startAnimating()
+        showLoadingUI(showCenterOverlay: true)
 
         let request = URLRequest(
             url: url,
@@ -696,9 +731,74 @@ final class AssistantViewController: UIViewController {
         webView.load(request)
     }
 
+    /// 显示顶部进度条（切换模型时同时显示居中品牌扫光过渡）
+    private func showLoadingUI(showCenterOverlay: Bool) {
+        if showCenterOverlay {
+            view.bringSubviewToFront(loadingOverlayView)
+            loadingOverlayView.startAnimating()
+        }
+
+        view.bringSubviewToFront(progressView)
+        progressView.isHidden = false
+        progressView.alpha = 1
+        progressView.setProgress(0.1, animated: false)
+    }
+
+    /// 隐藏加载 UI
+    private func hideLoadingUI(animated: Bool) {
+        loadingOverlayView.stopAnimating(animated: animated)
+        progressView.isHidden = true
+        progressView.alpha = 0
+        progressView.setProgress(0, animated: false)
+    }
+
+    /// 同步顶部加载进度条
+    private func updateLoadingProgress() {
+        let progress = Float(webView.estimatedProgress)
+
+        if progress >= 1.0 {
+            progressView.setProgress(1.0, animated: true)
+
+            UIView.animate(withDuration: 0.2, delay: 0.15, options: []) {
+                self.progressView.alpha = 0
+            } completion: { _ in
+                if self.webView.estimatedProgress >= 1.0 {
+                    self.progressView.isHidden = true
+                    self.progressView.setProgress(0, animated: false)
+                }
+            }
+        } else {
+            view.bringSubviewToFront(progressView)
+            progressView.isHidden = false
+            progressView.alpha = 1
+            progressView.setProgress(max(progress, 0.1), animated: true)
+        }
+    }
+
+    /// 监听加载进度
+    override func observeValue(
+        forKeyPath keyPath: String?,
+        of object: Any?,
+        change: [NSKeyValueChangeKey: Any]?,
+        context: UnsafeMutableRawPointer?
+    ) {
+        if keyPath == "estimatedProgress" {
+            DispatchQueue.main.async { [weak self] in
+                self?.updateLoadingProgress()
+            }
+        } else {
+            super.observeValue(
+                forKeyPath: keyPath,
+                of: object,
+                change: change,
+                context: context
+            )
+        }
+    }
+
     /// 显示加载失败占位页
     private func showLoadError(message: String) {
-        loadingIndicator.stopAnimating()
+        hideLoadingUI(animated: false)
         webView.isHidden = true
 
         let modelName = selectedModel?.name ?? "模型"
@@ -711,6 +811,7 @@ final class AssistantViewController: UIViewController {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        webView?.removeObserver(self, forKeyPath: "estimatedProgress")
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
@@ -725,7 +826,7 @@ extension AssistantViewController: WKNavigationDelegate {
         didStartProvisionalNavigation _: WKNavigation!
     ) {
         errorContainerView.isHidden = true
-        loadingIndicator.startAnimating()
+        showLoadingUI(showCenterOverlay: webView.isHidden)
     }
 
     func webView(
@@ -739,7 +840,7 @@ extension AssistantViewController: WKNavigationDelegate {
         _: WKWebView,
         didFinish _: WKNavigation!
     ) {
-        loadingIndicator.stopAnimating()
+        loadingOverlayView.stopAnimating(animated: true)
         errorContainerView.isHidden = true
         webView.isHidden = false
     }

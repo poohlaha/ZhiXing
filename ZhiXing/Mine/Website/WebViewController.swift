@@ -14,8 +14,18 @@ class WebViewController: UIViewController {
 
     private var webView: WKWebView!
 
-    /// 小尺寸居中 Loading
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    /// 顶部网页加载进度条
+    private let progressView: UIProgressView = {
+        let view = UIProgressView(progressViewStyle: .bar)
+        view.progressTintColor = .systemBlue
+        view.trackTintColor = .clear
+        view.isHidden = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
+
+    /// 网页初次加载时的居中动态过渡视图
+    private let loadingOverlayView = WebLoadingView()
 
     // 超时控制
     private var timeoutWorkItem: DispatchWorkItem?
@@ -181,9 +191,8 @@ class WebViewController: UIViewController {
             // 停止网页加载
             webView?.stopLoading()
 
-            // 关闭 Loading
-            loadingIndicator.stopAnimating()
-            loadingIndicator.isHidden = true
+            // 关闭顶部加载进度条
+            hideProgressView()
 
             // 关闭当前错误弹窗
             presentedViewController?.dismiss(animated: false)
@@ -226,6 +235,10 @@ class WebViewController: UIViewController {
                 }
 
                 self.setupReadingNavigationBar()
+            }
+        } else if keyPath == "estimatedProgress" {
+            DispatchQueue.main.async { [weak self] in
+                self?.updateLoadingProgress()
             }
         } else {
             super.observeValue(
@@ -857,8 +870,7 @@ class WebViewController: UIViewController {
 
         webView?.stopLoading()
 
-        loadingIndicator.stopAnimating()
-        loadingIndicator.isHidden = true
+        hideProgressView()
 
         hideMoreMenu()
         presentedViewController?.dismiss(animated: false)
@@ -922,8 +934,7 @@ class WebViewController: UIViewController {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
 
-        loadingIndicator.isHidden = false
-        loadingIndicator.startAnimating()
+        showProgressView()
 
         // 刷新后立即禁用刷新操作
         setPageLoading(true)
@@ -974,6 +985,14 @@ class WebViewController: UIViewController {
             context: nil
         )
 
+        // 监听网页加载进度，驱动顶部进度条
+        webView.addObserver(
+            self,
+            forKeyPath: "estimatedProgress",
+            options: [.new],
+            context: nil
+        )
+
         view.addSubview(webView)
         webView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -992,19 +1011,37 @@ class WebViewController: UIViewController {
             ),
         ])
 
-        // 居中 Loading
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        loadingIndicator.hidesWhenStopped = true
+        // 居中动态加载过渡视图
+        loadingOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingOverlayView)
 
-        view.addSubview(loadingIndicator)
+        // 顶部加载进度条
+        view.addSubview(progressView)
 
         NSLayoutConstraint.activate([
-            loadingIndicator.centerXAnchor.constraint(
-                equalTo: view.centerXAnchor
+            loadingOverlayView.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor
             ),
-            loadingIndicator.centerYAnchor.constraint(
-                equalTo: view.centerYAnchor
+            loadingOverlayView.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor
             ),
+            loadingOverlayView.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor
+            ),
+            loadingOverlayView.bottomAnchor.constraint(
+                equalTo: view.bottomAnchor
+            ),
+
+            progressView.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor
+            ),
+            progressView.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor
+            ),
+            progressView.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor
+            ),
+            progressView.heightAnchor.constraint(equalToConstant: 2),
         ])
     }
 
@@ -1051,13 +1088,55 @@ class WebViewController: UIViewController {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
 
-        loadingIndicator.isHidden = false
-        loadingIndicator.startAnimating()
+        showProgressView(showCenterOverlay: true)
 
         // 开始加载后禁用刷新操作
         setPageLoading(true)
 
         webView.load(URLRequest(url: url))
+    }
+
+    /// 显示顶部加载进度条
+    private func showProgressView(showCenterOverlay: Bool = false) {
+        if showCenterOverlay {
+            view.bringSubviewToFront(loadingOverlayView)
+            loadingOverlayView.startAnimating()
+        }
+
+        view.bringSubviewToFront(progressView)
+        progressView.isHidden = false
+        progressView.alpha = 1
+        progressView.setProgress(0.1, animated: false)
+    }
+
+    /// 隐藏顶部加载进度条
+    private func hideProgressView() {
+        loadingOverlayView.stopAnimating(animated: true)
+        progressView.isHidden = true
+        progressView.alpha = 0
+        progressView.setProgress(0, animated: false)
+    }
+
+    /// 同步顶部加载进度条
+    private func updateLoadingProgress() {
+        let progress = Float(webView.estimatedProgress)
+
+        if progress >= 1.0 {
+            progressView.setProgress(1.0, animated: true)
+
+            UIView.animate(withDuration: 0.2, delay: 0.15, options: []) {
+                self.progressView.alpha = 0
+            } completion: { _ in
+                if self.webView.estimatedProgress >= 1.0 {
+                    self.hideProgressView()
+                }
+            }
+        } else {
+            view.bringSubviewToFront(progressView)
+            progressView.isHidden = false
+            progressView.alpha = 1
+            progressView.setProgress(max(progress, 0.1), animated: true)
+        }
     }
 
     // MARK: - 超时控制
@@ -1073,8 +1152,7 @@ class WebViewController: UIViewController {
 
             self.hasTimedOut = true
 
-            self.loadingIndicator.stopAnimating()
-            self.loadingIndicator.isHidden = true
+            self.hideProgressView()
 
             self.webView.stopLoading()
 
@@ -1100,8 +1178,7 @@ class WebViewController: UIViewController {
 
         hasTimedOut = false
 
-        loadingIndicator.stopAnimating()
-        loadingIndicator.isHidden = true
+        hideProgressView()
 
         // 加载结束，恢复刷新操作
         setPageLoading(false)
@@ -1166,6 +1243,7 @@ class WebViewController: UIViewController {
         timeoutWorkItem?.cancel()
         webView?.removeObserver(self, forKeyPath: "title")
         webView?.removeObserver(self, forKeyPath: "canGoBack")
+        webView?.removeObserver(self, forKeyPath: "estimatedProgress")
     }
 }
 
@@ -1178,8 +1256,7 @@ extension WebViewController: WKNavigationDelegate {
     ) {
         print("开始加载网页")
 
-        loadingIndicator.isHidden = false
-        loadingIndicator.startAnimating()
+        showProgressView()
 
         setPageLoading(true)
         startLoadingTimeout()
@@ -1190,14 +1267,14 @@ extension WebViewController: WKNavigationDelegate {
         _ webView: WKWebView,
         didCommit _: WKNavigation!
     ) {
-        print("网页已经开始显示，关闭 Loading")
         if let currentURL = webView.url {
             lastLoadedURL = currentURL
         }
         if isRestoredFromReadingWindow {
             setupReadingNavigationBar()
         }
-        finishLoading()
+        // 页面开始渲染后平滑淡出居中过渡动画，顶部进度条继续走到 100%
+        loadingOverlayView.stopAnimating(animated: true)
     }
 
     /// 页面全部加载完成
