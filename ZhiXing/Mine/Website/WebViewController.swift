@@ -45,11 +45,25 @@ class WebViewController: UIViewController {
     /// 是否正在进入小窗模式
     private var isEnteringFloatingWindow = false
 
+    /// 是否正在截取小窗预览图
+    private var isCapturingFloatingSnapshot = false
+
     /// 是否正在进入阅读窗口
     private var isEnteringReadingWindow = false
 
     /// 是否通过阅读窗口恢复进入
     var isRestoredFromReadingWindow = false
+
+    /// 当前实际浏览的网页地址（优先取 WKWebView 当前 URL，兜底取初始网址）
+    var currentPageURL: String {
+        if let currentURL = webView?.url?.absoluteString,
+           !currentURL.isEmpty
+        {
+            return currentURL
+        }
+
+        return website.url
+    }
 
     /// 阅读窗口模式右上角双按钮胶囊（复用，避免频繁重建）
     private lazy var readingNavigationCapsule: UIView = makeNavigationCapsule()
@@ -494,9 +508,10 @@ class WebViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
 
-                let title = self.webView.title
-                    ?? self.navigationItem.title
-                    ?? "网页"
+                let websiteName = self.website.name.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                )
+                let title = websiteName.isEmpty ? "网页" : websiteName
 
                 let added = mainTabBarController.addReadingWindow(
                     title: title,
@@ -601,16 +616,14 @@ class WebViewController: UIViewController {
     @objc private func enterFloatingWindow() {
         guard !isLeavingPage,
               !isEnteringFloatingWindow,
-              let mainTabBarController = mainTabController,
+              !isCapturingFloatingSnapshot,
+              mainTabController != nil,
               navigationController != nil
         else {
             return
         }
 
-        // 防止重复创建小窗
-        guard !mainTabBarController.hasFloatingWindow else {
-            return
-        }
+        isCapturingFloatingSnapshot = true
 
         // 获取当前网页截图
         let snapshotConfiguration = WKSnapshotConfiguration()
@@ -618,20 +631,21 @@ class WebViewController: UIViewController {
         webView.takeSnapshot(
             with: snapshotConfiguration
         ) { [weak self] image, _ in
-            guard let self = self,
-                  !self.isLeavingPage,
-                  let mainTabBarController = self.mainTabController,
+            guard let self = self else {
+                return
+            }
+
+            self.isCapturingFloatingSnapshot = false
+
+            guard !self.isLeavingPage,
+                  !self.isEnteringFloatingWindow,
+                  self.mainTabController != nil,
                   self.navigationController != nil
             else {
                 return
             }
 
-            // 防止截图期间已经创建了其他浮窗
-            guard !mainTabBarController.hasFloatingWindow else {
-                return
-            }
-
-            // 使用截图显示小窗
+            // 使用截图显示小窗（若已有旧小窗则自动替换）
             self.showFloatingWindow(
                 previewImage: image
             )
@@ -640,7 +654,7 @@ class WebViewController: UIViewController {
 
     /// 显示网页阅读小窗
     private func showFloatingWindow(previewImage: UIImage?) {
-        guard let mainTabBarController = tabBarController as? MainTabBarController,
+        guard let mainTabBarController = mainTabController,
               let currentNavigationController = navigationController
         else {
             return

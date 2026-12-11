@@ -437,9 +437,19 @@ final class MainTabBarController: UITabBarController {
             selectedViewController as? UINavigationController
 
         for record in records {
+            // 优先使用网址管理中配置的名称，避免历史记录残留网页 <title>
+            let configuredName = WebsiteDataStore.shared.websiteItems
+                .first(where: { $0.url == record.websiteURL })?
+                .name
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let displayTitle = (configuredName?.isEmpty == false)
+                ? configuredName!
+                : record.title
+
             // 重建网址模型
             let website = Website(
-                name: record.title,
+                name: displayTitle,
                 url: record.websiteURL
             )
 
@@ -456,7 +466,7 @@ final class MainTabBarController: UITabBarController {
             let item = FloatingWebWindowItem(
                 id: record.id,
                 websiteURL: record.websiteURL,
-                title: record.title,
+                title: displayTitle,
                 previewImage: previewImage,
                 viewController: webViewController
             )
@@ -481,9 +491,11 @@ final class MainTabBarController: UITabBarController {
         viewController: WebViewController,
         from navigationController: UINavigationController
     ) -> Bool {
+        let targetURL = viewController.currentPageURL
+
         // 同一个网址不重复添加
         guard !readingWindowItems.contains(where: {
-            $0.websiteURL == viewController.website.url
+            $0.websiteURL == targetURL
         }) else {
             return false
         }
@@ -496,7 +508,7 @@ final class MainTabBarController: UITabBarController {
         }
 
         let item = FloatingWebWindowItem(
-            websiteURL: viewController.website.url,
+            websiteURL: targetURL,
             title: title,
             previewImage: previewImage,
             viewController: viewController
@@ -738,8 +750,10 @@ final class MainTabBarController: UITabBarController {
         onRestore: @escaping (UINavigationController) -> Void,
         onClose: @escaping () -> Void
     ) {
-        // 如果已经存在小窗，先移除旧小窗
+        // 如果已经存在小窗，先移除并清理旧小窗对应的网页
+        let previousClose = onFloatingWindowClose
         removeFloatingWindow()
+        previousClose?()
 
         view.layoutIfNeeded()
 
@@ -853,12 +867,13 @@ final class MainTabBarController: UITabBarController {
     }
 
     /// 判断网页是否已经加入阅读窗口
-    /// 判断网页是否已经加入阅读窗口
     func containsReadingWindow(
         viewController: WebViewController
     ) -> Bool {
+        let currentURL = viewController.currentPageURL
+
         return readingWindowItems.contains {
-            $0.websiteURL == viewController.website.url
+            $0.viewController === viewController || $0.websiteURL == currentURL
         }
     }
 
@@ -866,8 +881,10 @@ final class MainTabBarController: UITabBarController {
     func removeReadingWindow(
         viewController: WebViewController
     ) {
+        let currentURL = viewController.currentPageURL
+
         guard let index = readingWindowItems.firstIndex(where: {
-            $0.websiteURL == viewController.website.url
+            $0.viewController === viewController || $0.websiteURL == currentURL
         }) else {
             return
         }
@@ -875,6 +892,8 @@ final class MainTabBarController: UITabBarController {
         let item = readingWindowItems.remove(at: index)
 
         readingWindowNavigationControllers.removeValue(forKey: item.id)
+
+        saveReadingWindows()
 
         floatingPanelController.setItems(readingWindowItems)
     }
