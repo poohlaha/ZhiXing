@@ -59,6 +59,12 @@ final class MainTabBarController: UITabBarController {
     /// 阅读窗口面板宽度约束
     private var floatingPanelWidthConstraint: NSLayoutConstraint?
 
+    /// 右侧圆角主页面盖住阅读窗口右边缘的重叠宽度
+    private let floatingPanelOverlapWidth: CGFloat = 20
+
+    /// 打开阅读窗口时右侧滑出的主页面圆角快照容器
+    private var floatingPanelRightPreviewContainer: UIView?
+
     /// 是否已经初始化面板位置
     private var hasConfiguredFloatingPanelPosition = false
 
@@ -75,6 +81,18 @@ final class MainTabBarController: UITabBarController {
 
     /// 阅读窗口面板蒙层
     private let floatingPanelDimmingView = UIView()
+
+    override var prefersStatusBarHidden: Bool {
+        isFloatingPanelVisible
+    }
+
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
+        .fade
+    }
+
+    override var childForStatusBarHidden: UIViewController? {
+        isFloatingPanelVisible ? nil : super.childForStatusBarHidden
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -116,15 +134,17 @@ final class MainTabBarController: UITabBarController {
         bringOverlayViewsToFront()
     }
 
-    /// 保持全局浮窗与阅读窗口面板位于 TabBar 之上
+    /// 保持全局浮窗与阅读窗口面板层级正确
     private func bringOverlayViewsToFront() {
         if !floatingWindowContainer.isHidden {
             view.bringSubviewToFront(floatingWindowContainer)
         }
 
         if isFloatingPanelVisible {
-            view.bringSubviewToFront(floatingPanelDimmingView)
             view.bringSubviewToFront(floatingPanelContainer)
+            if let rightPreview = floatingPanelRightPreviewContainer {
+                view.bringSubviewToFront(rightPreview)
+            }
         }
     }
 
@@ -182,48 +202,56 @@ final class MainTabBarController: UITabBarController {
         // 获取当前 Tab 控制器的根视图
         let rootView = view!
 
-        // 设置蒙层
-        floatingPanelDimmingView.backgroundColor =
-            UIColor.black.withAlphaComponent(0.48)
+        // 设置蒙层（浅色模式压暗白底，深色模式叠加柔和浅灰雾面以区分左右区域）
+        floatingPanelDimmingView.backgroundColor = UIColor { traitCollection in
+            if traitCollection.userInterfaceStyle == .dark {
+                return UIColor(white: 1.0, alpha: 0.16)
+            } else {
+                return UIColor(
+                    red: 39 / 255.0,
+                    green: 37 / 255.0,
+                    blue: 54 / 255.0,
+                    alpha: 0.45
+                )
+            }
+        }
 
         floatingPanelDimmingView.alpha = 0
         floatingPanelDimmingView.isHidden = true
         floatingPanelDimmingView.translatesAutoresizingMaskIntoConstraints = false
 
-        // 设置阅读窗口容器
-        floatingPanelContainer.backgroundColor = .black
+        // 设置阅读窗口容器（参考微信：浅色模式深蓝紫灰 #272536，深色模式暖炭灰 #262626）
+        floatingPanelContainer.backgroundColor = UIColor { traitCollection in
+            if traitCollection.userInterfaceStyle == .dark {
+                return UIColor(
+                    red: 38 / 255.0,
+                    green: 38 / 255.0,
+                    blue: 38 / 255.0,
+                    alpha: 1
+                )
+            } else {
+                return UIColor(
+                    red: 39 / 255.0,
+                    green: 37 / 255.0,
+                    blue: 54 / 255.0,
+                    alpha: 1
+                )
+            }
+        }
         floatingPanelContainer.clipsToBounds = false
         floatingPanelContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        // 两个视图都添加到同一个根视图
-        rootView.addSubview(floatingPanelDimmingView)
         rootView.addSubview(floatingPanelContainer)
 
-        // 蒙层约束
-        NSLayoutConstraint.activate([
-            floatingPanelDimmingView.topAnchor.constraint(
-                equalTo: rootView.topAnchor
-            ),
-            floatingPanelDimmingView.leadingAnchor.constraint(
-                equalTo: rootView.leadingAnchor
-            ),
-            floatingPanelDimmingView.trailingAnchor.constraint(
-                equalTo: rootView.trailingAnchor
-            ),
-            floatingPanelDimmingView.bottomAnchor.constraint(
-                equalTo: rootView.bottomAnchor
-            ),
-        ])
-
-        // 阅读窗口宽度
+        // 阅读窗口可见内容宽度 + 延伸到右侧圆角下方的 20pt 重叠宽度
         let widthConstraint = floatingPanelContainer.widthAnchor.constraint(
             equalTo: rootView.widthAnchor,
-            multiplier: 0.82
+            multiplier: 0.82,
+            constant: floatingPanelOverlapWidth
         )
 
         floatingPanelWidthConstraint = widthConstraint
 
-        // 阅读窗口容器约束
         NSLayoutConstraint.activate([
             floatingPanelContainer.topAnchor.constraint(
                 equalTo: rootView.topAnchor
@@ -236,13 +264,11 @@ final class MainTabBarController: UITabBarController {
             ),
             widthConstraint,
             floatingPanelContainer.widthAnchor.constraint(
-                lessThanOrEqualToConstant: 360
+                lessThanOrEqualToConstant: 360 + floatingPanelOverlapWidth
             ),
         ])
 
-        // 添加阅读窗口面板控制器
-        // addChild(floatingPanelController)
-
+        // 添加阅读窗口面板控制器（内容区域留在左侧可见宽度内，不被右侧圆角遮挡）
         let panelView = floatingPanelController.view!
         panelView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -256,7 +282,8 @@ final class MainTabBarController: UITabBarController {
                 equalTo: floatingPanelContainer.leadingAnchor
             ),
             panelView.trailingAnchor.constraint(
-                equalTo: floatingPanelContainer.trailingAnchor
+                equalTo: floatingPanelContainer.trailingAnchor,
+                constant: -floatingPanelOverlapWidth
             ),
             panelView.bottomAnchor.constraint(
                 equalTo: floatingPanelContainer.bottomAnchor
@@ -327,64 +354,71 @@ final class MainTabBarController: UITabBarController {
         view.layoutIfNeeded()
         configureFloatingPanelPosition()
 
-        let panelWidth = floatingPanelContainer.bounds.width
+        let visiblePanelWidth = max(
+            0,
+            floatingPanelContainer.bounds.width - floatingPanelOverlapWidth
+        )
 
-        guard panelWidth > 0 else {
+        guard visiblePanelWidth > 0 else {
             return
         }
 
-        isFloatingPanelVisible = true
-
-        floatingPanelContainer.isHidden = false
-        floatingPanelDimmingView.isHidden = false
-        floatingPanelDimmingView.alpha = 0
-
-        // 保存当前页面原始位置
-        originalContentTransforms.removeAll()
+        // 先对当前主界面（含导航栏、网页、TabBar）截一张完整快照，用于右侧圆角滑出展示
+        let pageSnapshot = view.snapshotView(afterScreenUpdates: false)
 
         floatingPanelOriginalController = selectedViewController
+        isFloatingPanelVisible = true
 
-        if let currentController = floatingPanelOriginalController {
-            let identifier = ObjectIdentifier(currentController)
-            originalContentTransforms[identifier] = currentController.view.transform
+        // 创建右侧圆角主页面容器（放在阅读窗口上方，盖住阅读窗口最右边 20pt）
+        floatingPanelRightPreviewContainer?.removeFromSuperview()
+
+        let rightPreview = UIView(frame: view.bounds)
+        rightPreview.backgroundColor = .systemBackground
+        rightPreview.layer.cornerRadius = 0
+        rightPreview.layer.maskedCorners = [
+            .layerMinXMinYCorner,
+            .layerMinXMaxYCorner,
+        ]
+        rightPreview.clipsToBounds = true
+
+        if let pageSnapshot {
+            pageSnapshot.frame = rightPreview.bounds
+            pageSnapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            rightPreview.addSubview(pageSnapshot)
         }
 
-        originalTabBarTransform = tabBar.transform
+        floatingPanelDimmingView.removeFromSuperview()
+        floatingPanelDimmingView.translatesAutoresizingMaskIntoConstraints = true
+        floatingPanelDimmingView.frame = rightPreview.bounds
+        floatingPanelDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        floatingPanelDimmingView.isHidden = false
+        floatingPanelDimmingView.alpha = 0
+        rightPreview.addSubview(floatingPanelDimmingView)
 
-        view.bringSubviewToFront(floatingPanelDimmingView)
+        floatingPanelRightPreviewContainer = rightPreview
 
-        // 将面板显示在最前面
-        view.bringSubviewToFront(floatingPanelContainer)
+        floatingPanelContainer.isHidden = false
+        view.addSubview(rightPreview)
+        bringOverlayViewsToFront()
 
         UIView.animate(
             withDuration: 0.32,
             delay: 0,
             options: [.curveEaseOut]
         ) {
+            self.setNeedsStatusBarAppearanceUpdate()
+
             self.floatingPanelDimmingView.alpha = 1
 
-            // 面板从左侧滑入
+            // 阅读窗口从左侧滑入
             self.floatingPanelContainer.transform = .identity
 
-            // 当前显示的页面整体向右移动
-            if let currentController = self.selectedViewController {
-                let identifier = ObjectIdentifier(currentController)
-                let originalTransform =
-                    self.originalContentTransforms[identifier] ?? .identity
-
-                currentController.view.transform = originalTransform.translatedBy(
-                    x: panelWidth,
-                    y: 0
-                )
-            }
-
-            // 底部 TabBar 同步移动
-            /*
-             self.tabBar.transform = self.originalTabBarTransform.translatedBy(
-                 x: panelWidth,
-                 y: 0
-             )
-              */
+            // 右侧主页面圆角卡片滑出，左侧圆角盖在阅读窗口右边缘上方
+            rightPreview.layer.cornerRadius = 20
+            rightPreview.transform = CGAffineTransform(
+                translationX: visiblePanelWidth,
+                y: 0
+            )
         }
     }
 
@@ -396,32 +430,32 @@ final class MainTabBarController: UITabBarController {
 
         isFloatingPanelVisible = false
 
+        let rightPreview = floatingPanelRightPreviewContainer
+
         UIView.animate(
             withDuration: 0.28,
             delay: 0,
             options: [.curveEaseIn]
         ) {
-            // 面板向左收回
+            self.setNeedsStatusBarAppearanceUpdate()
+
             let panelWidth = self.floatingPanelContainer.bounds.width
 
             self.floatingPanelDimmingView.alpha = 0
-
             self.floatingPanelContainer.transform = CGAffineTransform(
                 translationX: -panelWidth,
                 y: 0
             )
 
-            // 当前页面恢复原来的位置
-            if let originalController = self.floatingPanelOriginalController {
-                let identifier = ObjectIdentifier(originalController)
-
-                originalController.view.transform =
-                    self.originalContentTransforms[identifier] ?? .identity
-            }
-
-            // self.tabBar.transform = self.originalTabBarTransform
+            rightPreview?.layer.cornerRadius = 0
+            rightPreview?.transform = .identity
 
         } completion: { _ in
+            rightPreview?.removeFromSuperview()
+            if self.floatingPanelRightPreviewContainer === rightPreview {
+                self.floatingPanelRightPreviewContainer = nil
+            }
+
             self.floatingPanelContainer.isHidden = true
             self.floatingPanelDimmingView.isHidden = true
             self.originalContentTransforms.removeAll()

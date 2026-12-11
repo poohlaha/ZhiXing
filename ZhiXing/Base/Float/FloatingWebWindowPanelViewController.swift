@@ -181,7 +181,23 @@ final class FloatingWebWindowPanelViewController:
 
     /// 设置界面
     private func setupUI() {
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor { traitCollection in
+            if traitCollection.userInterfaceStyle == .dark {
+                return UIColor(
+                    red: 38 / 255.0,
+                    green: 38 / 255.0,
+                    blue: 38 / 255.0,
+                    alpha: 1
+                )
+            } else {
+                return UIColor(
+                    red: 39 / 255.0,
+                    green: 37 / 255.0,
+                    blue: 54 / 255.0,
+                    alpha: 1
+                )
+            }
+        }
 
         // MARK: - 右侧返回按钮
 
@@ -239,7 +255,7 @@ final class FloatingWebWindowPanelViewController:
 
     /// 设置网页窗口网格
     private func setupCollectionView() {
-        collectionView.backgroundColor = .black
+        collectionView.backgroundColor = .clear
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.contentInsetAdjustmentBehavior = .never
@@ -319,8 +335,8 @@ final class FloatingWebWindowPanelViewController:
         // 获取整个 App 窗口的顶部安全区域高度
         let topSafeArea = view.window?.safeAreaInsets.top ?? 0
 
-        // 导航栏放在状态栏下方
-        navigationTopConstraint.constant = topSafeArea + 8
+        // 与系统 44pt 导航栏垂直居中对齐（紧贴顶部安全区域下方）
+        navigationTopConstraint.constant = topSafeArea
 
         // 计算网页卡片尺寸
         guard let layout = collectionView.collectionViewLayout
