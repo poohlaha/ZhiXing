@@ -668,26 +668,38 @@ class WebViewController: UIViewController {
         mainTabBarController.showFloatingWindow(
             title: website.name,
             previewImage: previewImage,
-            onRestore: { [self] in
-                // 点击浮窗：移除浮窗后，恢复原网页
+            onRestore: { [self] targetNavigationController in
+                // 如果网页仍存在于原导航栈且目标导航栈不同，先从原导航栈移除
+                if currentNavigationController !== targetNavigationController {
+                    let sourceControllers = currentNavigationController.viewControllers.filter {
+                        $0 !== self
+                    }
+
+                    if sourceControllers.count != currentNavigationController.viewControllers.count {
+                        currentNavigationController.setViewControllers(
+                            sourceControllers,
+                            animated: false
+                        )
+                    }
+                }
+
+                // 点击浮窗：在当前选中的 Tab 导航栈顶部恢复原网页
                 isEnteringFloatingWindow = false
                 isRestoredFromReadingWindow = true
+                isLeavingPage = false
 
                 hidesBottomBarWhenPushed = true
 
-                var viewControllers = currentNavigationController.viewControllers
+                var viewControllers = targetNavigationController.viewControllers
+                viewControllers.removeAll { $0 === self }
+                viewControllers.append(self)
 
-                if !viewControllers.contains(where: { $0 === self }) {
-                    viewControllers.append(self)
-                }
-
-                currentNavigationController.setViewControllers(
+                targetNavigationController.setViewControllers(
                     viewControllers,
                     animated: false
                 )
 
-                // 注意：这里绝对不设置 selectedViewController
-                currentNavigationController.setNavigationBarHidden(
+                targetNavigationController.setNavigationBarHidden(
                     false,
                     animated: false
                 )

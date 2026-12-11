@@ -38,11 +38,8 @@ final class MainTabBarController: UITabBarController {
     /// 当前悬浮小窗
     private var floatingWindowView: FloatingWebWindowView?
 
-    /// 记录创建悬浮小窗时所在的 Tab
-    private weak var floatingWindowOriginalTabController: UIViewController?
-
     /// 恢复网页阅读回调
-    private var onFloatingWindowRestore: (() -> Void)?
+    private var onFloatingWindowRestore: ((UINavigationController) -> Void)?
 
     /// 关闭网页小窗回调
     private var onFloatingWindowClose: (() -> Void)?
@@ -90,6 +87,25 @@ final class MainTabBarController: UITabBarController {
 
         // 恢复本地保存的阅读窗口
         restoreSavedReadingWindows()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+
+        // 切换 Tab 或从隐藏 TabBar 的页面返回时，确保浮窗和阅读窗口面板始终在 TabBar 上方
+        bringOverlayViewsToFront()
+    }
+
+    /// 保持全局浮窗与阅读窗口面板位于 TabBar 之上
+    private func bringOverlayViewsToFront() {
+        if !floatingWindowContainer.isHidden {
+            view.bringSubviewToFront(floatingWindowContainer)
+        }
+
+        if isFloatingPanelVisible {
+            view.bringSubviewToFront(floatingPanelDimmingView)
+            view.bringSubviewToFront(floatingPanelContainer)
+        }
     }
 
     // MARK: - 首页阅读窗口入口
@@ -719,14 +735,11 @@ final class MainTabBarController: UITabBarController {
     func showFloatingWindow(
         title: String,
         previewImage: UIImage?,
-        onRestore: @escaping () -> Void,
+        onRestore: @escaping (UINavigationController) -> Void,
         onClose: @escaping () -> Void
     ) {
         // 如果已经存在小窗，先移除旧小窗
         removeFloatingWindow()
-
-        // 记录创建小窗时所在的 Tab
-        floatingWindowOriginalTabController = selectedViewController
 
         view.layoutIfNeeded()
 
@@ -738,61 +751,59 @@ final class MainTabBarController: UITabBarController {
             previewImage: previewImage
         )
 
-        // 点击浮窗：切回网页原来所属的 Tab，再恢复网页
+        // 点击浮窗：在当前选中的 Tab 导航栈内恢复网页，避免关闭后切回原 Tab
         windowView.onRestoreTapped = { [weak self] in
-            guard let self = self else {
+            guard let self = self,
+                  let targetNavigationController =
+                  self.selectedViewController as? UINavigationController
+            else {
                 return
             }
-
-            // 先保存原来的 Tab 控制器
-            let originalTabController = self.floatingWindowOriginalTabController
 
             // 移除浮窗
             self.hideFloatingWindow()
 
-            // 切回创建浮窗时所在的 Tab
-            if let originalTabController = originalTabController {
-                self.selectedViewController = originalTabController
-            }
-
-            // 恢复原网页
-            onRestore()
+            // 在当前 Tab 恢复原网页
+            onRestore(targetNavigationController)
         }
 
         // 设置小窗关闭回调
         windowView.onCloseTapped = { [weak self] in
             guard let self = self else { return }
 
-            // 记录关闭前用户当前所在的 Tab
-            let currentIndex = self.selectedIndex
-
             // 移除浮窗
             self.hideFloatingWindow()
 
             // 执行网页关闭清理
             onClose()
-
-            // 恢复关闭前的 Tab，避免关闭操作影响当前页面
-            self.selectedIndex = currentIndex
         }
 
-        // 添加到全局容器
+        // 添加到全局容器（使用 frame 定位，避免返回 TabBar 页面触发重新布局时将拖动后的位置重置）
+        let windowWidth: CGFloat = 160
+        let windowHeight: CGFloat = 240
+        let tabBarHeight = max(
+            tabBar.bounds.height,
+            view.safeAreaInsets.bottom + 49
+        )
+
+        let originX = max(
+            16,
+            floatingWindowContainer.bounds.width - windowWidth - 16
+        )
+        let originY = max(
+            view.safeAreaInsets.top + 16,
+            floatingWindowContainer.bounds.height - tabBarHeight - windowHeight - 16
+        )
+
+        windowView.translatesAutoresizingMaskIntoConstraints = true
+        windowView.frame = CGRect(
+            x: originX,
+            y: originY,
+            width: windowWidth,
+            height: windowHeight
+        )
+
         floatingWindowContainer.addSubview(windowView)
-
-        windowView.translatesAutoresizingMaskIntoConstraints = false
-
-        NSLayoutConstraint.activate([
-            windowView.trailingAnchor.constraint(
-                equalTo: floatingWindowContainer.trailingAnchor,
-                constant: -16
-            ),
-            windowView.bottomAnchor.constraint(
-                equalTo: floatingWindowContainer.bottomAnchor,
-                constant: -20
-            ),
-            windowView.widthAnchor.constraint(equalToConstant: 160),
-            windowView.heightAnchor.constraint(equalToConstant: 240),
-        ])
 
         floatingWindowView = windowView
 
@@ -802,8 +813,8 @@ final class MainTabBarController: UITabBarController {
         // 显示容器
         floatingWindowContainer.isHidden = false
 
-        // 确保小窗显示在当前 Tab 页面内容上方
-        view.bringSubviewToFront(floatingWindowContainer)
+        // 确保小窗显示在 TabBar 和当前 Tab 页面内容上方
+        bringOverlayViewsToFront()
 
         // 添加出现动画
         windowView.alpha = 0
