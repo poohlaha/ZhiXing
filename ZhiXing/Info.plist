@@ -4,6 +4,12 @@
 <dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>使用 Face ID 快速登录并保护您的隐私安全</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄并更换您的个人头像</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从手机相册选择并更换您的个人头像</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将个人头像保存到您的手机相册</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -62,6 +62,17 @@ final class MineViewController: UIViewController {
 
         // 创建页面布局
         setupUI()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateProfileInfo),
+            name: AuthSessionManager.profileDidChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     // MARK: - 页面初始化
@@ -169,13 +180,11 @@ final class MineViewController: UIViewController {
 
     /// 创建头像、昵称和个人资料箭头
     private func setupProfileView() {
-        // 默认用户头像
-        avatarImageView.image = UIImage(
-            systemName: "person.circle.fill"
-        )
+        // 默认用户头像（圆角矩形）
         avatarImageView.tintColor = .white
         avatarImageView.backgroundColor = .clear
-        avatarImageView.contentMode = .scaleAspectFit
+        avatarImageView.layer.cornerRadius = 14
+        avatarImageView.clipsToBounds = true
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
 
         // 用户昵称
@@ -261,14 +270,37 @@ final class MineViewController: UIViewController {
             ),
         ])
 
+        // 点击个人资料整行（头像 / 昵称 / 右侧箭头）进入个人资料页
+        let profileTapButton = UIButton(type: .custom)
+        profileTapButton.backgroundColor = .clear
+        profileTapButton.translatesAutoresizingMaskIntoConstraints = false
+        profileTapButton.addTarget(
+            self,
+            action: #selector(openProfile),
+            for: .touchUpInside
+        )
+        headerView.addSubview(profileTapButton)
+
+        NSLayoutConstraint.activate([
+            profileTapButton.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
+            profileTapButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
+            profileTapButton.topAnchor.constraint(equalTo: avatarImageView.topAnchor, constant: -8),
+            profileTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: 8),
+        ])
+
         updateProfileInfo()
     }
 
-    /// 刷新顶部昵称与脱敏手机号
-    private func updateProfileInfo() {
-        nicknameLabel.text = AuthSessionManager.shared.displayNickname
+    /// 刷新顶部头像、昵称与脱敏手机号
+    @objc private func updateProfileInfo() {
+        let session = AuthSessionManager.shared
 
-        let maskedPhone = AuthSessionManager.shared.maskedPhoneNumber
+        avatarImageView.image = session.avatarImage ?? AuthSessionManager.defaultAvatarImage
+        avatarImageView.contentMode = .scaleAspectFill
+
+        nicknameLabel.text = session.displayNickname
+
+        let maskedPhone = session.maskedPhoneNumber
         phoneLabel.text = maskedPhone
         phoneLabel.isHidden = maskedPhone.isEmpty
     }
@@ -636,10 +668,22 @@ final class MineViewController: UIViewController {
         )
     }
 
-    /// 页面即将显示时隐藏系统导航栏
+    /// 打开个人资料页面
+    @objc private func openProfile() {
+        let profileVC = ProfileViewController()
+        profileVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            profileVC,
+            animated: true
+        )
+    }
+
+    /// 页面即将显示时隐藏系统导航栏并刷新个人资料
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        updateProfileInfo()
     }
 }

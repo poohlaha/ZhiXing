@@ -7,6 +7,7 @@
 
 import Foundation
 import LocalAuthentication
+import UIKit
 
 /// 支持的生物识别类型
 enum AppBiometricType {
@@ -44,6 +45,9 @@ final class AuthSessionManager {
 
     /// 退出登录通知
     static let didLogoutNotification = Notification.Name("AppUserDidLogout")
+
+    /// 个人资料（头像或昵称）变更通知
+    static let profileDidChangeNotification = Notification.Name("AppUserProfileDidChange")
 
     private let loggedInKey = "appUserLoggedIn"
     private let phoneNumberKey = "appUserPhoneNumber"
@@ -89,6 +93,87 @@ final class AuthSessionManager {
         let generated = Self.generateRandomNickname()
         nickname = generated
         return generated
+    }
+
+    /// 更新用户昵称并通知刷新
+    func updateNickname(_ newNickname: String) {
+        nickname = newNickname.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        NotificationCenter.default.post(
+            name: Self.profileDidChangeNotification,
+            object: self
+        )
+    }
+
+    // MARK: - 本地头像存储
+
+    private var avatarFileURL: URL? {
+        FileManager.default.urls(
+            for: .documentDirectory,
+            in: .userDomainMask
+        ).first?.appendingPathComponent("user_avatar.jpg")
+    }
+
+    /// 全 App 统一的默认头像（白底 + 薰衣草紫人形图标，确保在我的、个人资料和全屏预览中完全一致）
+    static let defaultAvatarImage: UIImage = {
+        let size = CGSize(width: 240, height: 240)
+        let renderer = UIGraphicsImageRenderer(size: size)
+
+        return renderer.image { _ in
+            UIColor.white.setFill()
+            UIBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
+
+            let iconColor = UIColor(
+                red: 0.43,
+                green: 0.38,
+                blue: 0.58,
+                alpha: 1
+            )
+            let config = UIImage.SymbolConfiguration(pointSize: 132, weight: .regular)
+            if let symbol = UIImage(systemName: "person.fill", withConfiguration: config)?
+                .withTintColor(iconColor, renderingMode: .alwaysOriginal)
+            {
+                let symbolSize = symbol.size
+                let origin = CGPoint(
+                    x: (size.width - symbolSize.width) / 2,
+                    y: (size.height - symbolSize.height) / 2 + 8
+                )
+                symbol.draw(in: CGRect(origin: origin, size: symbolSize))
+            }
+        }
+    }()
+
+    /// 读取本地保存的用户头像
+    var avatarImage: UIImage? {
+        guard let url = avatarFileURL,
+              let data = try? Data(contentsOf: url)
+        else {
+            return nil
+        }
+
+        return UIImage(data: data)
+    }
+
+    /// 保存用户自定义头像到本地沙盒并通知刷新
+    @discardableResult
+    func saveAvatar(_ image: UIImage) -> Bool {
+        guard let url = avatarFileURL,
+              let data = image.jpegData(compressionQuality: 0.85)
+        else {
+            return false
+        }
+
+        do {
+            try data.write(to: url, options: .atomic)
+            NotificationCenter.default.post(
+                name: Self.profileDidChangeNotification,
+                object: self
+            )
+            return true
+        } catch {
+            print("保存头像失败：\(error)")
+            return false
+        }
     }
 
     /// 脱敏手机号（例如 138****8000）
