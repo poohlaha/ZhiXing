@@ -35,7 +35,9 @@ final class HomeViewController: UIViewController {
     // MARK: - 模块 1：今日问候卡片
 
     private let heroCardView = HeroGradientCardView()
+    private let heroWeatherAtmosphereView = WeatherAtmosphereView()
     private let heroDateLabel = UILabel()
+    private let heroWeatherButton = UIButton(type: .system)
     private let heroGreetingLabel = UILabel()
     private let heroSubtitleLabel = UILabel()
     private let heroStatValueLabel = UILabel()
@@ -103,6 +105,13 @@ final class HomeViewController: UIViewController {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         reloadAllSections()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateHeroWeatherPill()
+        }
     }
 
     deinit {
@@ -232,6 +241,19 @@ final class HomeViewController: UIViewController {
             ]
         )
 
+        // 天气动态效果层（有天气数据时随晴/雨/雪/夜展示对应动画）
+        heroWeatherAtmosphereView.isCompactCard = true
+        heroWeatherAtmosphereView.isHidden = true
+        heroWeatherAtmosphereView.translatesAutoresizingMaskIntoConstraints = false
+        heroCardView.addSubview(heroWeatherAtmosphereView)
+
+        NSLayoutConstraint.activate([
+            heroWeatherAtmosphereView.topAnchor.constraint(equalTo: heroCardView.topAnchor),
+            heroWeatherAtmosphereView.leadingAnchor.constraint(equalTo: heroCardView.leadingAnchor),
+            heroWeatherAtmosphereView.trailingAnchor.constraint(equalTo: heroCardView.trailingAnchor),
+            heroWeatherAtmosphereView.bottomAnchor.constraint(equalTo: heroCardView.bottomAnchor),
+        ])
+
         // 右上角柔和装饰圆
         let decorCircle = UIView()
         decorCircle.backgroundColor = UIColor.white.withAlphaComponent(0.08)
@@ -243,6 +265,15 @@ final class HomeViewController: UIViewController {
         heroDateLabel.font = .systemFont(ofSize: 12, weight: .medium)
         heroDateLabel.textColor = UIColor.white.withAlphaComponent(0.84)
         heroDateLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        heroWeatherButton.setTitle("⛅ 查看天气 ›", for: .normal)
+        heroWeatherButton.setTitleColor(.white, for: .normal)
+        heroWeatherButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .medium)
+        heroWeatherButton.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        heroWeatherButton.layer.cornerRadius = 11
+        heroWeatherButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9)
+        heroWeatherButton.addTarget(self, action: #selector(openWeatherTapped), for: .touchUpInside)
+        heroWeatherButton.translatesAutoresizingMaskIntoConstraints = false
 
         heroGreetingLabel.font = .systemFont(ofSize: 20, weight: .bold)
         heroGreetingLabel.textColor = .white
@@ -276,6 +307,7 @@ final class HomeViewController: UIViewController {
         statBox.addSubview(statCaptionLabel)
 
         heroCardView.addSubview(heroDateLabel)
+        heroCardView.addSubview(heroWeatherButton)
         heroCardView.addSubview(heroGreetingLabel)
         heroCardView.addSubview(heroSubtitleLabel)
         heroCardView.addSubview(statBox)
@@ -286,11 +318,15 @@ final class HomeViewController: UIViewController {
             decorCircle.trailingAnchor.constraint(equalTo: heroCardView.trailingAnchor, constant: 28),
             decorCircle.topAnchor.constraint(equalTo: heroCardView.topAnchor, constant: -42),
 
-            heroDateLabel.topAnchor.constraint(equalTo: heroCardView.topAnchor, constant: 16),
+            heroDateLabel.topAnchor.constraint(equalTo: heroCardView.topAnchor, constant: 15),
             heroDateLabel.leadingAnchor.constraint(equalTo: heroCardView.leadingAnchor, constant: 18),
-            heroDateLabel.trailingAnchor.constraint(lessThanOrEqualTo: statBox.leadingAnchor, constant: -12),
+            heroDateLabel.trailingAnchor.constraint(lessThanOrEqualTo: heroWeatherButton.leadingAnchor, constant: -8),
 
-            heroGreetingLabel.topAnchor.constraint(equalTo: heroDateLabel.bottomAnchor, constant: 4),
+            heroWeatherButton.trailingAnchor.constraint(equalTo: heroCardView.trailingAnchor, constant: -16),
+            heroWeatherButton.centerYAnchor.constraint(equalTo: heroDateLabel.centerYAnchor),
+            heroWeatherButton.heightAnchor.constraint(equalToConstant: 22),
+
+            heroGreetingLabel.topAnchor.constraint(equalTo: heroDateLabel.bottomAnchor, constant: 10),
             heroGreetingLabel.leadingAnchor.constraint(equalTo: heroDateLabel.leadingAnchor),
             heroGreetingLabel.trailingAnchor.constraint(lessThanOrEqualTo: statBox.leadingAnchor, constant: -12),
 
@@ -299,8 +335,9 @@ final class HomeViewController: UIViewController {
             heroSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statBox.leadingAnchor, constant: -12),
             heroSubtitleLabel.bottomAnchor.constraint(equalTo: heroCardView.bottomAnchor, constant: -16),
 
-            statBox.centerYAnchor.constraint(equalTo: heroCardView.centerYAnchor),
+            statBox.topAnchor.constraint(equalTo: heroWeatherButton.bottomAnchor, constant: 8),
             statBox.trailingAnchor.constraint(equalTo: heroCardView.trailingAnchor, constant: -16),
+            statBox.bottomAnchor.constraint(lessThanOrEqualTo: heroCardView.bottomAnchor, constant: -14),
             statBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 74),
 
             heroStatValueLabel.topAnchor.constraint(equalTo: statBox.topAnchor, constant: 10),
@@ -769,6 +806,13 @@ final class HomeViewController: UIViewController {
             name: AppMessageDataStore.didChangeNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateHeroWeatherPill),
+            name: WeatherDataStore.didChangeNotification,
+            object: nil
+        )
     }
 
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
@@ -830,6 +874,62 @@ final class HomeViewController: UIViewController {
 
         let nickname = AuthSessionManager.shared.nickname
         heroGreetingLabel.text = nickname.isEmpty ? greetingPrefix : "\(greetingPrefix)，\(nickname)"
+        updateHeroWeatherPill()
+        refreshHeroWeatherIfStale()
+    }
+
+    @objc private func updateHeroWeatherPill() {
+        if let city = WeatherDataStore.shared.activeCity() {
+            if let snapshot = WeatherDataStore.shared.cachedSnapshot(for: city.id) {
+                let locPrefix = snapshot.city.isCurrentLocation ? "📍 " : ""
+                heroWeatherButton.setTitle("\(locPrefix)\(snapshot.city.name) · \(snapshot.conditionText) ›", for: .normal)
+
+                let subtitle = NSMutableAttributedString(
+                    string: "\(snapshot.temperature)°",
+                    attributes: [
+                        .font: UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .bold),
+                        .foregroundColor: UIColor.white,
+                    ]
+                )
+                subtitle.append(
+                    NSAttributedString(
+                        string: "  最高 \(snapshot.highTemp)° / 最低 \(snapshot.lowTemp)° · 体感 \(snapshot.apparentTemperature)°",
+                        attributes: [
+                            .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+                            .foregroundColor: UIColor.white.withAlphaComponent(0.88),
+                        ]
+                    )
+                )
+                heroSubtitleLabel.attributedText = subtitle
+
+                heroWeatherAtmosphereView.isHidden = false
+                heroWeatherAtmosphereView.update(
+                    weatherCode: snapshot.weatherCode,
+                    isDay: snapshot.isDay,
+                    isDark: traitCollection.userInterfaceStyle == .dark
+                )
+            } else {
+                heroWeatherButton.setTitle("\(city.name) · 天气 ›", for: .normal)
+                heroSubtitleLabel.attributedText = nil
+                heroSubtitleLabel.text = "知行合一，让信息触手可及"
+                heroWeatherAtmosphereView.isHidden = true
+            }
+        } else {
+            heroWeatherButton.setTitle("⛅ 查看天气 ›", for: .normal)
+            heroSubtitleLabel.attributedText = nil
+            heroSubtitleLabel.text = "知行合一，让信息触手可及"
+            heroWeatherAtmosphereView.isHidden = true
+        }
+    }
+
+    private func refreshHeroWeatherIfStale() {
+        guard let city = WeatherDataStore.shared.activeCity() else { return }
+        if let cached = WeatherDataStore.shared.cachedSnapshot(for: city.id),
+           Date().timeIntervalSince(cached.updatedAt) < 1800
+        {
+            return
+        }
+        WeatherAPIService.shared.fetchWeather(for: city) { _ in }
     }
 
     private func reloadFavoritesSection() {
@@ -1321,6 +1421,12 @@ final class HomeViewController: UIViewController {
 
     @objc private func dismissKeyboard() {
         view.endEditing(true)
+    }
+
+    @objc private func openWeatherTapped() {
+        let vc = WeatherViewController()
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
     }
 
     @objc private func openMessageCenterTapped() {

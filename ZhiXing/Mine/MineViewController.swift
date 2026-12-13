@@ -486,10 +486,16 @@ final class MineViewController: UIViewController {
             action: #selector(openSplitScreen)
         )
 
+        let weatherButton = makeCommonEntryButton(
+            symbolName: "cloud.sun",
+            title: "天气",
+            action: #selector(openWeather)
+        )
+
         let row2StackView = UIStackView(
             arrangedSubviews: [
                 splitScreenButton,
-                UIView(),
+                weatherButton,
                 UIView(),
                 UIView(),
             ]
@@ -674,6 +680,17 @@ final class MineViewController: UIViewController {
 
         navigationController?.pushViewController(
             websiteManagementVC,
+            animated: true
+        )
+    }
+
+    /// 打开天气页面
+    @objc private func openWeather() {
+        let weatherVC = WeatherViewController()
+        weatherVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            weatherVC,
             animated: true
         )
     }
