@@ -142,7 +142,7 @@ final class HomeViewController: UIViewController {
         // 3. 快捷新建按钮
         let addButton = UIButton(type: .system)
         addButton.setImage(UIImage(systemName: "plus", withConfiguration: symbolConfig), for: .normal)
-        addButton.tintColor = AppTheme.primaryColor
+        addButton.tintColor = .label
         addButton.contentHorizontalAlignment = .trailing
         addButton.accessibilityLabel = "快捷新建"
         addButton.addTarget(self, action: #selector(quickAddMenuTapped), for: .touchUpInside)

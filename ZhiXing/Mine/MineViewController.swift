@@ -678,9 +678,15 @@ final class MineViewController: UIViewController {
         )
     }
 
-    /// 打开分屏工作台页面（从下向上弹出）
+    /// 打开分屏工作台页面（传统 Push 方式进入，保留公共返回按钮）
     @objc private func openSplitScreen() {
-        SplitScreenViewController.present(from: self)
+        let splitVC = SplitScreenViewController(presentationMode: .pushedStandard)
+        splitVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            splitVC,
+            animated: true
+        )
     }
 
     /// 打开我的待办页面

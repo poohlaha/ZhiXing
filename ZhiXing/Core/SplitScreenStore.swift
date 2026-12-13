@@ -94,41 +94,159 @@ struct SplitScreenState: Codable {
     static let maxRatio: Double = 0.75
 }
 
-/// 分屏工作台本地状态管理（记忆上次双窗内容源与分屏比例）
+/// 单个分屏工作台方案
+struct SplitWorkspaceItem: Codable, Identifiable {
+    let id: UUID
+    var name: String
+    var state: SplitScreenState
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        state: SplitScreenState,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.updatedAt = updatedAt
+    }
+}
+
+/// 分屏工作台本地状态管理（支持多组预设方案、记忆当前激活方案与比例）
 final class SplitScreenStore {
     static let shared = SplitScreenStore()
 
-    private let storageKey = "appSplitScreenState"
+    static let maxWorkspaceCount = 8
+
+    private let legacyStorageKey = "appSplitScreenState"
+    private let workspacesKey = "appSplitScreenWorkspaces"
+    private let activeWorkspaceIdKey = "appSplitScreenActiveWorkspaceId"
 
     private init() {}
 
-    func loadState() -> SplitScreenState {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode(SplitScreenState.self, from: data)
+    /// 读取全部工作台方案（保证至少存在 1 组默认方案）
+    func loadWorkspaces() -> [SplitWorkspaceItem] {
+        if let data = UserDefaults.standard.data(forKey: workspacesKey),
+           let decoded = try? JSONDecoder().decode([SplitWorkspaceItem].self, from: data),
+           !decoded.isEmpty
         {
-            let clamped = min(max(decoded.splitRatio, SplitScreenState.minRatio), SplitScreenState.maxRatio)
-            return SplitScreenState(
-                primarySource: decoded.primarySource,
-                secondarySource: decoded.secondarySource,
-                splitRatio: clamped
-            )
+            return decoded.map { normalizedWorkspace($0) }
         }
 
-        return SplitScreenState(
+        // 平滑迁移旧版单分屏状态
+        let initialState = loadLegacyState() ?? SplitScreenState(
             primarySource: defaultPrimarySource(),
             secondarySource: defaultSecondarySource(),
             splitRatio: 0.5
         )
+        let first = SplitWorkspaceItem(name: "工作台 1", state: initialState)
+        persistWorkspaces([first])
+        setActiveWorkspaceId(first.id)
+        return [first]
     }
 
+    /// 获取当前激活的工作台方案
+    func activeWorkspace() -> SplitWorkspaceItem {
+        let workspaces = loadWorkspaces()
+        if let activeIdString = UserDefaults.standard.string(forKey: activeWorkspaceIdKey),
+           let activeId = UUID(uuidString: activeIdString),
+           let matched = workspaces.first(where: { $0.id == activeId })
+        {
+            return matched
+        }
+        let first = workspaces[0]
+        setActiveWorkspaceId(first.id)
+        return first
+    }
+
+    /// 切换当前激活方案
+    func setActiveWorkspaceId(_ id: UUID) {
+        UserDefaults.standard.set(id.uuidString, forKey: activeWorkspaceIdKey)
+    }
+
+    /// 兼容旧调用：读取当前激活方案状态
+    func loadState() -> SplitScreenState {
+        activeWorkspace().state
+    }
+
+    /// 兼容旧调用：保存当前激活方案状态
     func saveState(_ state: SplitScreenState) {
-        let normalized = SplitScreenState(
-            primarySource: state.primarySource,
-            secondarySource: state.secondarySource,
-            splitRatio: min(max(state.splitRatio, SplitScreenState.minRatio), SplitScreenState.maxRatio)
+        var workspace = activeWorkspace()
+        workspace.state = normalizedState(state)
+        workspace.updatedAt = Date()
+        updateWorkspace(workspace)
+    }
+
+    /// 更新指定工作台方案
+    func updateWorkspace(_ updated: SplitWorkspaceItem) {
+        var workspaces = loadWorkspaces()
+        if let index = workspaces.firstIndex(where: { $0.id == updated.id }) {
+            workspaces[index] = normalizedWorkspace(updated)
+        } else {
+            workspaces.append(normalizedWorkspace(updated))
+        }
+        persistWorkspaces(workspaces)
+    }
+
+    /// 新建工作台方案（未超上限时创建并设为当前激活）
+    @discardableResult
+    func createWorkspace(
+        name: String? = nil,
+        state: SplitScreenState? = nil
+    ) -> SplitWorkspaceItem? {
+        var workspaces = loadWorkspaces()
+        guard workspaces.count < Self.maxWorkspaceCount else {
+            return nil
+        }
+
+        let resolvedName: String
+        if let custom = name?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            resolvedName = custom
+        } else {
+            resolvedName = nextDefaultWorkspaceName(existing: workspaces)
+        }
+
+        let resolvedState = normalizedState(
+            state ?? SplitScreenState(
+                primarySource: defaultPrimarySource(),
+                secondarySource: defaultSecondarySource(),
+                splitRatio: 0.5
+            )
         )
-        guard let data = try? JSONEncoder().encode(normalized) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        let newItem = SplitWorkspaceItem(name: resolvedName, state: resolvedState)
+        workspaces.append(newItem)
+        persistWorkspaces(workspaces)
+        setActiveWorkspaceId(newItem.id)
+        return newItem
+    }
+
+    /// 重命名指定工作台
+    func renameWorkspace(id: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var workspaces = loadWorkspaces()
+        guard let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[index].name = trimmed
+        workspaces[index].updatedAt = Date()
+        persistWorkspaces(workspaces)
+    }
+
+    /// 删除指定工作台（至少保留 1 组）
+    @discardableResult
+    func deleteWorkspace(id: UUID) -> Bool {
+        var workspaces = loadWorkspaces()
+        guard workspaces.count > 1 else { return false }
+        workspaces.removeAll { $0.id == id }
+        persistWorkspaces(workspaces)
+
+        if UserDefaults.standard.string(forKey: activeWorkspaceIdKey) == id.uuidString,
+           let fallback = workspaces.first
+        {
+            setActiveWorkspaceId(fallback.id)
+        }
+        return true
     }
 
     /// 默认 AI 助手源（优先取默认模型，兜底取今日待办）
@@ -146,5 +264,47 @@ final class SplitScreenStore {
             return .web(title: site.name, url: site.url)
         }
         return .todayTodo
+    }
+
+    // MARK: - 私有辅助
+
+    private func loadLegacyState() -> SplitScreenState? {
+        guard let data = UserDefaults.standard.data(forKey: legacyStorageKey),
+              let decoded = try? JSONDecoder().decode(SplitScreenState.self, from: data)
+        else {
+            return nil
+        }
+        return normalizedState(decoded)
+    }
+
+    private func normalizedState(_ state: SplitScreenState) -> SplitScreenState {
+        SplitScreenState(
+            primarySource: state.primarySource,
+            secondarySource: state.secondarySource,
+            splitRatio: min(max(state.splitRatio, SplitScreenState.minRatio), SplitScreenState.maxRatio)
+        )
+    }
+
+    private func normalizedWorkspace(_ item: SplitWorkspaceItem) -> SplitWorkspaceItem {
+        SplitWorkspaceItem(
+            id: item.id,
+            name: item.name,
+            state: normalizedState(item.state),
+            updatedAt: item.updatedAt
+        )
+    }
+
+    private func nextDefaultWorkspaceName(existing: [SplitWorkspaceItem]) -> String {
+        let existingNames = Set(existing.map(\.name))
+        var num = 1
+        while existingNames.contains("工作台 \(num)") {
+            num += 1
+        }
+        return "工作台 \(num)"
+    }
+
+    private func persistWorkspaces(_ items: [SplitWorkspaceItem]) {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        UserDefaults.standard.set(data, forKey: workspacesKey)
     }
 }

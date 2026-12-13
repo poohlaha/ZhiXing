@@ -14,6 +14,13 @@ import WebKit
 /// - 支持 网页 / AI 模型 / 今日待办 任意组合、一键互换、单窗全屏、记忆上次状态
 /// - 全面适配浅色与深色模式
 final class SplitScreenViewController: UIViewController {
+    enum PresentationMode {
+        /// 传统 Push 进入（左侧返回箭头 + 右侧普通 ··· 按钮）
+        case pushedStandard
+        /// 从下向上全屏弹出（无返回箭头 + 右上角阅读同款胶囊）
+        case modalCapsule
+    }
+
     private enum PaneSlot {
         case primary
         case secondary
@@ -21,14 +28,17 @@ final class SplitScreenViewController: UIViewController {
 
     // MARK: - 状态
 
+    private let presentationMode: PresentationMode
+    private var currentWorkspace: SplitWorkspaceItem
     private var state: SplitScreenState
     private var maximizedSlot: PaneSlot?
     private var isLandscapeLayout = false
     private var didRequestLandscapeByButton = false
     private var dragStartRatio: Double = 0.5
 
-    // MARK: - 导航栏胶囊
+    // MARK: - 导航栏胶囊与标题切换按钮
 
+    private let workspaceTitleButton = UIButton(type: .system)
     private var capsuleView: UIView?
     private var moreCapsuleButton: UIButton?
 
@@ -55,20 +65,26 @@ final class SplitScreenViewController: UIViewController {
     ) {
         let splitVC = SplitScreenViewController(
             initialPrimary: initialPrimary,
-            initialSecondary: initialSecondary
+            initialSecondary: initialSecondary,
+            presentationMode: .modalCapsule
         )
         let nav = CommonNavigationController(rootViewController: splitVC)
         nav.modalPresentationStyle = .fullScreen
-        presenter.present(nav, animated: true)
+        nav.modalTransitionStyle = .coverVertical
+        let host = presenter.tabBarController ?? presenter
+        host.present(nav, animated: true)
     }
 
     // MARK: - 初始化
 
     init(
         initialPrimary: SplitPaneSource? = nil,
-        initialSecondary: SplitPaneSource? = nil
+        initialSecondary: SplitPaneSource? = nil,
+        presentationMode: PresentationMode = .pushedStandard
     ) {
-        var saved = SplitScreenStore.shared.loadState()
+        self.presentationMode = presentationMode
+        var workspace = SplitScreenStore.shared.activeWorkspace()
+        var saved = workspace.state
         if let initialPrimary {
             saved.primarySource = initialPrimary
             if let initialSecondary {
@@ -79,6 +95,8 @@ final class SplitScreenViewController: UIViewController {
         } else if let initialSecondary {
             saved.secondarySource = initialSecondary
         }
+        workspace.state = saved
+        currentWorkspace = workspace
         state = saved
         super.init(nibName: nil, bundle: nil)
     }
@@ -100,7 +118,13 @@ final class SplitScreenViewController: UIViewController {
 
         primaryPane.configure(source: state.primarySource)
         secondaryPane.configure(source: state.secondarySource)
-        SplitScreenStore.shared.saveState(state)
+        persistCurrentWorkspace()
+    }
+
+    private func persistCurrentWorkspace() {
+        currentWorkspace.state = state
+        currentWorkspace.updatedAt = Date()
+        SplitScreenStore.shared.updateWorkspace(currentWorkspace)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -154,18 +178,117 @@ final class SplitScreenViewController: UIViewController {
         }
     }
 
-    // MARK: - 导航栏（无返回按钮 + 右上角阅读同款胶囊）
+    // MARK: - 导航栏（支持传统 Push 与模态胶囊两种模式）
 
     private func setupNavigationBar() {
         navigationItem.largeTitleDisplayMode = .never
-        let capsule = makeNavigationCapsule()
-        capsuleView = capsule
 
-        setupCustomNavigationBar(
-            title: "分屏工作台",
-            showsBackButton: false,
-            rightCustomView: capsule
+        switch presentationMode {
+        case .modalCapsule:
+            let capsule = makeNavigationCapsule()
+            capsuleView = capsule
+            setupCustomNavigationBar(
+                title: currentWorkspace.name,
+                showsBackButton: false,
+                rightCustomView: capsule
+            )
+
+        case .pushedStandard:
+            capsuleView = nil
+            moreCapsuleButton = nil
+            setupCustomNavigationBar(
+                title: currentWorkspace.name,
+                showsBackButton: true,
+                rightActions: [
+                    NavigationAction(
+                        imageName: "ellipsis",
+                        accessibilityLabel: "更多操作",
+                        action: { [weak self] in
+                            self?.moreCapsuleMenuTapped()
+                        }
+                    ),
+                ]
+            )
+        }
+
+        workspaceTitleButton.setTitleColor(.label, for: .normal)
+        workspaceTitleButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        workspaceTitleButton.addTarget(self, action: #selector(openWorkspaceListTapped), for: .touchUpInside)
+        updateWorkspaceTitleButton()
+        navigationItem.titleView = workspaceTitleButton
+    }
+
+    private func updateWorkspaceTitleButton() {
+        workspaceTitleButton.setTitle("\(currentWorkspace.name) ▾", for: .normal)
+        workspaceTitleButton.sizeToFit()
+    }
+
+    @objc private func openWorkspaceListTapped() {
+        let listVC = SplitWorkspaceListViewController(activeWorkspaceId: currentWorkspace.id)
+        listVC.onSelectWorkspace = { [weak self] selected in
+            self?.applyWorkspace(selected)
+        }
+        listVC.onWorkspacesChanged = { [weak self] active in
+            guard let self else { return }
+            if active.id != self.currentWorkspace.id {
+                self.applyWorkspace(active)
+            } else {
+                self.currentWorkspace = active
+                self.updateWorkspaceTitleButton()
+            }
+        }
+
+        let nav = UINavigationController(rootViewController: listVC)
+        if #available(iOS 15.0, *), let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
+    }
+
+    private func saveAsNewWorkspaceTapped() {
+        let existingCount = SplitScreenStore.shared.loadWorkspaces().count
+        guard existingCount < SplitScreenStore.maxWorkspaceCount else {
+            let alert = UIAlertController(
+                title: "分屏方案已达上限",
+                message: "最多可保存 \(SplitScreenStore.maxWorkspaceCount) 组分屏方案，可先在方案列表中左滑删除旧方案。",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "知道了", style: .default))
+            present(alert, animated: true)
+            return
+        }
+
+        let alert = UIAlertController(
+            title: "保存为新分屏方案",
+            message: "将当前两个窗口组合与比例另存为一组新方案",
+            preferredStyle: .alert
         )
+        alert.addTextField { textField in
+            textField.placeholder = "例如：查资料、写代码、双 AI 对比"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(
+            UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+                guard let self else { return }
+                let name = alert.textFields?.first?.text
+                if let created = SplitScreenStore.shared.createWorkspace(name: name, state: self.state) {
+                    self.currentWorkspace = created
+                    self.updateWorkspaceTitleButton()
+                }
+            }
+        )
+        present(alert, animated: true)
+    }
+
+    private func applyWorkspace(_ workspace: SplitWorkspaceItem) {
+        currentWorkspace = workspace
+        state = workspace.state
+        maximizedSlot = nil
+        updateWorkspaceTitleButton()
+        primaryPane.configure(source: state.primarySource)
+        secondaryPane.configure(source: state.secondarySource)
+        rebuildSplitLayout()
     }
 
     /// 创建右上角双按钮胶囊（与阅读窗口页样式完全一致）
@@ -234,6 +357,16 @@ final class SplitScreenViewController: UIViewController {
 
     @objc private func moreCapsuleMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(
+            UIAlertAction(title: "保存为新分屏方案", style: .default) { [weak self] _ in
+                self?.saveAsNewWorkspaceTapped()
+            }
+        )
+        sheet.addAction(
+            UIAlertAction(title: "切换 / 管理分屏方案", style: .default) { [weak self] _ in
+                self?.openWorkspaceListTapped()
+            }
+        )
         let swapTitle = isLandscapeLayout ? "左右窗口互换" : "上下窗口互换"
         sheet.addAction(
             UIAlertAction(title: swapTitle, style: .default) { [weak self] _ in
@@ -253,9 +386,13 @@ final class SplitScreenViewController: UIViewController {
         )
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
 
-        if let popover = sheet.popoverPresentationController, let source = moreCapsuleButton {
-            popover.sourceView = source
-            popover.sourceRect = source.bounds
+        if let popover = sheet.popoverPresentationController {
+            if let source = moreCapsuleButton {
+                popover.sourceView = source
+                popover.sourceRect = source.bounds
+            } else {
+                popover.barButtonItem = navigationItem.rightBarButtonItem
+            }
         }
         present(sheet, animated: true)
     }
@@ -470,7 +607,7 @@ final class SplitScreenViewController: UIViewController {
             state.splitRatio = nextRatio
             updatePrimarySizeConstant()
         case .ended, .cancelled:
-            SplitScreenStore.shared.saveState(state)
+            persistCurrentWorkspace()
         default:
             break
         }
@@ -482,7 +619,7 @@ final class SplitScreenViewController: UIViewController {
         if let slot = maximizedSlot {
             maximizedSlot = (slot == .primary) ? .secondary : .primary
         }
-        SplitScreenStore.shared.saveState(state)
+        persistCurrentWorkspace()
         UIView.animate(withDuration: 0.22) {
             self.rebuildSplitLayout()
             self.view.layoutIfNeeded()
@@ -513,7 +650,7 @@ final class SplitScreenViewController: UIViewController {
     @objc private func resetRatioTapped() {
         maximizedSlot = nil
         state.splitRatio = 0.5
-        SplitScreenStore.shared.saveState(state)
+        persistCurrentWorkspace()
         UIView.animate(withDuration: 0.22) {
             self.rebuildSplitLayout()
             self.view.layoutIfNeeded()
@@ -551,7 +688,7 @@ final class SplitScreenViewController: UIViewController {
                 self.state.secondarySource = source
                 self.secondaryPane.configure(source: source)
             }
-            SplitScreenStore.shared.saveState(self.state)
+            self.persistCurrentWorkspace()
         }
 
         let nav = UINavigationController(rootViewController: picker)
