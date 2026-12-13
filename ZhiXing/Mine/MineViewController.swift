@@ -17,6 +17,9 @@ final class MineViewController: UIViewController {
     /// 该区域固定在页面顶部，不参与滚动
     private let headerView = UIView()
 
+    /// 顶部皮肤背景层（支持纯色、渐变、内置壁纸与自定义相册图片）
+    private let headerSkinBackdropView = MineHeaderSkinBackdropView()
+
     /// 用户头像
     private let avatarImageView = UIImageView()
 
@@ -89,6 +92,13 @@ final class MineViewController: UIViewController {
             name: AppMessageDataStore.didChangeNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateHeaderSkin),
+            name: MineHeaderSkinManager.didChangeNotification,
+            object: nil
+        )
     }
 
     deinit {
@@ -121,11 +131,15 @@ final class MineViewController: UIViewController {
     /// 创建顶部区域
     /// 背景从屏幕顶部延伸，覆盖状态栏
     private func setupHeaderView() {
-        // 使用全局主题主色（低饱和度薰衣草紫）
+        // 使用全局主题主色作为默认底色，并叠加可自定义的皮肤背景层
         headerView.backgroundColor = AppTheme.primaryColor
+        headerView.clipsToBounds = true
 
         headerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerView)
+
+        headerSkinBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        headerView.addSubview(headerSkinBackdropView)
 
         NSLayoutConstraint.activate([
             // 顶部背景延伸到屏幕最上方
@@ -140,7 +154,19 @@ final class MineViewController: UIViewController {
             headerView.trailingAnchor.constraint(
                 equalTo: view.trailingAnchor
             ),
+
+            headerSkinBackdropView.topAnchor.constraint(equalTo: headerView.topAnchor),
+            headerSkinBackdropView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
+            headerSkinBackdropView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
+            headerSkinBackdropView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
         ])
+
+        updateHeaderSkin()
+    }
+
+    /// 刷新顶部皮肤背景
+    @objc private func updateHeaderSkin() {
+        headerSkinBackdropView.apply(skin: MineHeaderSkinManager.shared.currentSkin())
     }
 
     /// 创建右上角消息通知按钮（左侧）与设置按钮（右侧）
@@ -787,6 +813,7 @@ final class MineViewController: UIViewController {
 
         navigationController?.setNavigationBarHidden(true, animated: animated)
         TodoNotificationManager.shared.syncDeliveredNotifications()
+        updateHeaderSkin()
         updateProfileInfo()
         updateTodoBadge()
         updateMessageUnreadDot()

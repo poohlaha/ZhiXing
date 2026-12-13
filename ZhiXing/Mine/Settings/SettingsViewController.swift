@@ -197,7 +197,11 @@ final class SettingsViewController: UIViewController {
             )
 
         case "皮肤中心":
-            print("点击了皮肤中心")
+            let skinVC = SkinCenterViewController()
+            navigationController?.pushViewController(
+                skinVC,
+                animated: true
+            )
 
         case "通用设置":
             // 打开通用设置页面
