@@ -29,6 +29,12 @@ final class MineViewController: UIViewController {
     /// 个人资料右侧箭头
     private let profileArrow = UIImageView()
 
+    /// 右上角消息通知按钮（位于设置按钮左侧）
+    private let messageButton = UIButton(type: .system)
+
+    /// 消息未读红点
+    private let messageUnreadDotView = UIView()
+
     /// 右上角设置按钮
     private let settingButton = UIButton(type: .system)
 
@@ -42,11 +48,8 @@ final class MineViewController: UIViewController {
     /// 滚动视图内部内容容器
     private let scrollContentView = UIView()
 
-    /// 我的常用白色卡片
-    private let commonCardView = UIView()
-
-    /// 我的常用标题
-    private let commonTitleLabel = UILabel()
+    /// 功能分组卡片纵向容器
+    private let cardsStackView = UIStackView()
 
     /// 我的待办未完成数量角标
     private let todoBadgeLabel = UILabel()
@@ -79,6 +82,13 @@ final class MineViewController: UIViewController {
             name: HomeTodoDataStore.didChangeNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateMessageUnreadDot),
+            name: AppMessageDataStore.didChangeNotification,
+            object: nil
+        )
     }
 
     deinit {
@@ -103,7 +113,7 @@ final class MineViewController: UIViewController {
         setupProfileView()
         setupContentContainer()
         setupScrollView()
-        setupCommonCard()
+        setupFunctionCards()
     }
 
     // MARK: - 顶部个人资料区域
@@ -133,17 +143,44 @@ final class MineViewController: UIViewController {
         ])
     }
 
-    /// 创建右上角设置按钮
+    /// 创建右上角消息通知按钮（左侧）与设置按钮（右侧）
     private func setupSettingButton() {
-        // 使用系统齿轮图标
+        // 1. 设置按钮（最右侧）
         settingButton.setImage(
             UIImage(systemName: "gearshape"),
             for: .normal
         )
-
         settingButton.tintColor = .white
+        settingButton.accessibilityLabel = "设置"
         settingButton.translatesAutoresizingMaskIntoConstraints = false
+        settingButton.addTarget(
+            self,
+            action: #selector(openSettings),
+            for: .touchUpInside
+        )
 
+        // 2. 消息通知按钮（位于设置按钮左侧，带未读红点）
+        messageButton.setImage(
+            UIImage(systemName: "bell"),
+            for: .normal
+        )
+        messageButton.tintColor = .white
+        messageButton.accessibilityLabel = "消息中心"
+        messageButton.translatesAutoresizingMaskIntoConstraints = false
+        messageButton.addTarget(
+            self,
+            action: #selector(openMessageCenter),
+            for: .touchUpInside
+        )
+
+        messageUnreadDotView.backgroundColor = .systemRed
+        messageUnreadDotView.layer.cornerRadius = 4
+        messageUnreadDotView.isUserInteractionEnabled = false
+        messageUnreadDotView.isHidden = true
+        messageUnreadDotView.translatesAutoresizingMaskIntoConstraints = false
+        messageButton.addSubview(messageUnreadDotView)
+
+        headerView.addSubview(messageButton)
         headerView.addSubview(settingButton)
 
         NSLayoutConstraint.activate([
@@ -152,28 +189,29 @@ final class MineViewController: UIViewController {
                 equalTo: view.safeAreaLayoutGuide.topAnchor,
                 constant: 4
             ),
-
-            // 设置按钮靠右
             settingButton.trailingAnchor.constraint(
                 equalTo: headerView.trailingAnchor,
                 constant: -16
             ),
+            settingButton.widthAnchor.constraint(equalToConstant: 44),
+            settingButton.heightAnchor.constraint(equalToConstant: 44),
 
-            // 扩大按钮点击区域
-            settingButton.widthAnchor.constraint(
-                equalToConstant: 44
+            // 消息按钮紧靠设置按钮左侧
+            messageButton.centerYAnchor.constraint(equalTo: settingButton.centerYAnchor),
+            messageButton.trailingAnchor.constraint(
+                equalTo: settingButton.leadingAnchor,
+                constant: -2
             ),
-            settingButton.heightAnchor.constraint(
-                equalToConstant: 44
-            ),
+            messageButton.widthAnchor.constraint(equalToConstant: 44),
+            messageButton.heightAnchor.constraint(equalToConstant: 44),
+
+            messageUnreadDotView.topAnchor.constraint(equalTo: messageButton.topAnchor, constant: 10),
+            messageUnreadDotView.trailingAnchor.constraint(equalTo: messageButton.trailingAnchor, constant: -10),
+            messageUnreadDotView.widthAnchor.constraint(equalToConstant: 8),
+            messageUnreadDotView.heightAnchor.constraint(equalToConstant: 8),
         ])
 
-        // 点击设置按钮进入设置页面
-        settingButton.addTarget(
-            self,
-            action: #selector(openSettings),
-            for: .touchUpInside
-        )
+        updateMessageUnreadDot()
     }
 
     // MARK: - 个人资料区域
@@ -292,7 +330,8 @@ final class MineViewController: UIViewController {
             profileTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: 6),
         ])
 
-        // 确保设置按钮层级始终在最上方，不被个人资料点击层拦截
+        // 确保顶部按钮层级始终在最上方，不被个人资料点击层拦截
+        headerView.bringSubviewToFront(messageButton)
         headerView.bringSubviewToFront(settingButton)
 
         updateProfileInfo()
@@ -412,29 +451,16 @@ final class MineViewController: UIViewController {
         ])
     }
 
-    // MARK: - 我的常用卡片
+    // MARK: - 功能分组卡片（数据管理 / 效率工具）
 
-    /// 创建我的常用白色大卡片
-    /// 展示我的常用标题和常用功能入口（网址管理、模型管理、扫一扫、我的待办）
-    private func setupCommonCard() {
-        // 设置我的常用卡片背景，自动适配深色模式
-        commonCardView.backgroundColor = SettingsStyle.cardBackgroundColor
-        commonCardView.layer.cornerRadius = 18
-        commonCardView.clipsToBounds = true
-        commonCardView.translatesAutoresizingMaskIntoConstraints = false
-
-        scrollContentView.addSubview(commonCardView)
-
-        // 我的常用标题
-        commonTitleLabel.text = "我的常用"
-        commonTitleLabel.textColor = .label
-        commonTitleLabel.font = .systemFont(
-            ofSize: 17,
-            weight: .semibold
-        )
-        commonTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        commonCardView.addSubview(commonTitleLabel)
+    /// 创建功能分组卡片
+    /// - 数据管理：网址管理、模型管理
+    /// - 效率工具：我的待办、分屏工作台、扫一扫、天气
+    private func setupFunctionCards() {
+        cardsStackView.axis = .vertical
+        cardsStackView.spacing = 14
+        cardsStackView.translatesAutoresizingMaskIntoConstraints = false
+        scrollContentView.addSubview(cardsStackView)
 
         let websiteButton = makeCommonEntryButton(
             symbolName: "folder",
@@ -446,15 +472,26 @@ final class MineViewController: UIViewController {
             title: "模型管理",
             action: #selector(openModelManagement)
         )
+
+        let todoButton = makeCommonEntryButton(
+            symbolName: "checklist",
+            title: "我的待办",
+            action: #selector(openMyTodos)
+        )
+        let splitScreenButton = makeCommonEntryButton(
+            symbolName: "rectangle.split.1x2",
+            title: "分屏工作台",
+            action: #selector(openSplitScreen)
+        )
         let scanButton = makeCommonEntryButton(
             symbolName: "qrcode.viewfinder",
             title: "扫一扫",
             action: #selector(openQRScanner)
         )
-        let todoButton = makeCommonEntryButton(
-            symbolName: "checklist",
-            title: "我的待办",
-            action: #selector(openMyTodos)
+        let weatherButton = makeCommonEntryButton(
+            symbolName: "cloud.sun",
+            title: "天气",
+            action: #selector(openWeather)
         )
 
         // 我的待办未完成角标
@@ -468,107 +505,43 @@ final class MineViewController: UIViewController {
         todoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
         todoButton.addSubview(todoBadgeLabel)
 
-        let row1StackView = UIStackView(
-            arrangedSubviews: [
-                websiteButton,
-                modelButton,
-                scanButton,
-                todoButton,
-            ]
+        let dataCard = makeSectionCard(
+            title: "数据管理",
+            buttons: [websiteButton, modelButton]
         )
-        row1StackView.axis = .horizontal
-        row1StackView.distribution = .fillEqually
-        row1StackView.spacing = 8
-
-        let splitScreenButton = makeCommonEntryButton(
-            symbolName: "rectangle.split.1x2",
-            title: "分屏工作台",
-            action: #selector(openSplitScreen)
+        let toolsCard = makeSectionCard(
+            title: "效率工具",
+            buttons: [todoButton, splitScreenButton, scanButton, weatherButton]
         )
 
-        let weatherButton = makeCommonEntryButton(
-            symbolName: "cloud.sun",
-            title: "天气",
-            action: #selector(openWeather)
-        )
-
-        let row2StackView = UIStackView(
-            arrangedSubviews: [
-                splitScreenButton,
-                weatherButton,
-                UIView(),
-                UIView(),
-            ]
-        )
-        row2StackView.axis = .horizontal
-        row2StackView.distribution = .fillEqually
-        row2StackView.spacing = 8
-
-        let entriesStackView = UIStackView(arrangedSubviews: [row1StackView, row2StackView])
-        entriesStackView.axis = .vertical
-        entriesStackView.spacing = 12
-        entriesStackView.translatesAutoresizingMaskIntoConstraints = false
-        commonCardView.addSubview(entriesStackView)
+        cardsStackView.addArrangedSubview(dataCard)
+        cardsStackView.addArrangedSubview(toolsCard)
 
         NSLayoutConstraint.activate([
-            // 卡片距离浅色背景左右各 16pt
-            commonCardView.topAnchor.constraint(
+            cardsStackView.topAnchor.constraint(
                 equalTo: scrollContentView.topAnchor,
                 constant: 20
             ),
-            commonCardView.leadingAnchor.constraint(
+            cardsStackView.leadingAnchor.constraint(
                 equalTo: scrollContentView.leadingAnchor,
                 constant: 16
             ),
-            commonCardView.trailingAnchor.constraint(
+            cardsStackView.trailingAnchor.constraint(
                 equalTo: scrollContentView.trailingAnchor,
                 constant: -16
             ),
-
-            // 我的常用标题位置
-            commonTitleLabel.topAnchor.constraint(
-                equalTo: commonCardView.topAnchor,
-                constant: 18
-            ),
-            commonTitleLabel.leadingAnchor.constraint(
-                equalTo: commonCardView.leadingAnchor,
-                constant: 18
-            ),
-
-            // 4 列网格入口（两行）
-            entriesStackView.topAnchor.constraint(
-                equalTo: commonTitleLabel.bottomAnchor,
-                constant: 14
-            ),
-            entriesStackView.leadingAnchor.constraint(
-                equalTo: commonCardView.leadingAnchor,
-                constant: 12
-            ),
-            entriesStackView.trailingAnchor.constraint(
-                equalTo: commonCardView.trailingAnchor,
-                constant: -12
-            ),
-            row1StackView.heightAnchor.constraint(equalToConstant: 66),
-            row2StackView.heightAnchor.constraint(equalToConstant: 66),
-            entriesStackView.bottomAnchor.constraint(
-                equalTo: commonCardView.bottomAnchor,
-                constant: -18
+            cardsStackView.bottomAnchor.constraint(
+                lessThanOrEqualTo: scrollContentView.bottomAnchor,
+                constant: -20
             ),
 
             todoBadgeLabel.topAnchor.constraint(equalTo: todoButton.topAnchor, constant: 2),
             todoBadgeLabel.centerXAnchor.constraint(equalTo: todoButton.centerXAnchor, constant: 18),
             todoBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
             todoBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
-
-            // 内容容器底部留白
-            commonCardView.bottomAnchor.constraint(
-                lessThanOrEqualTo: scrollContentView.bottomAnchor,
-                constant: -20
-            ),
         ])
 
-        // 确保滚动内容至少延伸到卡片底部
-        let contentBottomConstraint = commonCardView.bottomAnchor.constraint(
+        let contentBottomConstraint = cardsStackView.bottomAnchor.constraint(
             equalTo: scrollContentView.bottomAnchor,
             constant: -20
         )
@@ -576,6 +549,57 @@ final class MineViewController: UIViewController {
         contentBottomConstraint.isActive = true
 
         updateTodoBadge()
+    }
+
+    private func makeSectionCard(title: String, buttons: [UIButton]) -> UIView {
+        let cardView = UIView()
+        cardView.backgroundColor = SettingsStyle.cardBackgroundColor
+        cardView.layer.cornerRadius = 18
+        cardView.clipsToBounds = true
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.textColor = .label
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(titleLabel)
+
+        let entriesStackView = UIStackView()
+        entriesStackView.axis = .vertical
+        entriesStackView.spacing = 12
+        entriesStackView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(entriesStackView)
+
+        let columns = 4
+        var index = 0
+        while index < buttons.count {
+            let end = min(index + columns, buttons.count)
+            var rowViews: [UIView] = Array(buttons[index ..< end])
+            while rowViews.count < columns {
+                rowViews.append(UIView())
+            }
+            let rowStack = UIStackView(arrangedSubviews: rowViews)
+            rowStack.axis = .horizontal
+            rowStack.distribution = .fillEqually
+            rowStack.spacing = 8
+            rowStack.heightAnchor.constraint(equalToConstant: 66).isActive = true
+            entriesStackView.addArrangedSubview(rowStack)
+            index = end
+        }
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 18),
+            titleLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 18),
+            titleLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -18),
+
+            entriesStackView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 14),
+            entriesStackView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            entriesStackView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+            entriesStackView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -18),
+        ])
+
+        return cardView
     }
 
     private func makeCommonEntryButton(
@@ -717,6 +741,22 @@ final class MineViewController: UIViewController {
         )
     }
 
+    /// 刷新消息中心未读红点
+    @objc private func updateMessageUnreadDot() {
+        messageUnreadDotView.isHidden = AppMessageDataStore.shared.unreadCount() == 0
+    }
+
+    /// 打开消息中心页面
+    @objc private func openMessageCenter() {
+        let messageVC = MessageCenterViewController()
+        messageVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            messageVC,
+            animated: true
+        )
+    }
+
     /// 打开设置页面
     @objc private func openSettings() {
         let settingsVC = SettingsViewController()
@@ -746,7 +786,9 @@ final class MineViewController: UIViewController {
         super.viewWillAppear(animated)
 
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        TodoNotificationManager.shared.syncDeliveredNotifications()
         updateProfileInfo()
         updateTodoBadge()
+        updateMessageUnreadDot()
     }
 }

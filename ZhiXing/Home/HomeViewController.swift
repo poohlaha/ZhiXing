@@ -27,7 +27,6 @@ final class HomeViewController: UIViewController {
 
     // MARK: - 滚动与主容器
 
-    private let messageUnreadDotView = UIView()
     private var quickAddNavButton: UIButton?
     private let scrollView = UIScrollView()
     private let contentStackView = UIStackView()
@@ -125,22 +124,7 @@ final class HomeViewController: UIViewController {
 
         let symbolConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
 
-        // 1. 消息按钮（带未读红点）
-        let messageButton = UIButton(type: .system)
-        messageButton.setImage(UIImage(systemName: "bell", withConfiguration: symbolConfig), for: .normal)
-        messageButton.tintColor = .label
-        messageButton.accessibilityLabel = "消息中心"
-        messageButton.addTarget(self, action: #selector(openMessageCenterTapped), for: .touchUpInside)
-        messageButton.translatesAutoresizingMaskIntoConstraints = false
-
-        messageUnreadDotView.backgroundColor = .systemRed
-        messageUnreadDotView.layer.cornerRadius = 4
-        messageUnreadDotView.isUserInteractionEnabled = false
-        messageUnreadDotView.isHidden = true
-        messageUnreadDotView.translatesAutoresizingMaskIntoConstraints = false
-        messageButton.addSubview(messageUnreadDotView)
-
-        // 2. 扫一扫按钮（位于 + 号左侧）
+        // 1. 扫一扫按钮（位于 + 号左侧）
         let scanButton = UIButton(type: .system)
         scanButton.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: symbolConfig), for: .normal)
         scanButton.tintColor = .label
@@ -148,7 +132,7 @@ final class HomeViewController: UIViewController {
         scanButton.addTarget(self, action: #selector(openQRScannerTapped), for: .touchUpInside)
         scanButton.translatesAutoresizingMaskIntoConstraints = false
 
-        // 3. 快捷新建按钮
+        // 2. 快捷新建按钮
         let addButton = UIButton(type: .system)
         addButton.setImage(UIImage(systemName: "plus", withConfiguration: symbolConfig), for: .normal)
         addButton.tintColor = .label
@@ -158,21 +142,13 @@ final class HomeViewController: UIViewController {
         addButton.translatesAutoresizingMaskIntoConstraints = false
         quickAddNavButton = addButton
 
-        let rightStack = UIStackView(arrangedSubviews: [messageButton, scanButton, addButton])
+        let rightStack = UIStackView(arrangedSubviews: [scanButton, addButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = 4
         rightStack.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            messageButton.widthAnchor.constraint(equalToConstant: 32),
-            messageButton.heightAnchor.constraint(equalToConstant: 36),
-
-            messageUnreadDotView.topAnchor.constraint(equalTo: messageButton.topAnchor, constant: 6),
-            messageUnreadDotView.trailingAnchor.constraint(equalTo: messageButton.trailingAnchor, constant: -4),
-            messageUnreadDotView.widthAnchor.constraint(equalToConstant: 8),
-            messageUnreadDotView.heightAnchor.constraint(equalToConstant: 8),
-
             scanButton.widthAnchor.constraint(equalToConstant: 32),
             scanButton.heightAnchor.constraint(equalToConstant: 36),
 
@@ -181,7 +157,6 @@ final class HomeViewController: UIViewController {
         ])
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: rightStack)
-        updateMessageUnreadDot()
     }
 
     // MARK: - 主滚动骨架
@@ -802,13 +777,6 @@ final class HomeViewController: UIViewController {
 
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(updateMessageUnreadDot),
-            name: AppMessageDataStore.didChangeNotification,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
             selector: #selector(updateHeroWeatherPill),
             name: WeatherDataStore.didChangeNotification,
             object: nil
@@ -836,10 +804,6 @@ final class HomeViewController: UIViewController {
         }
     }
 
-    @objc private func updateMessageUnreadDot() {
-        messageUnreadDotView.isHidden = AppMessageDataStore.shared.unreadCount() == 0
-    }
-
     // MARK: - 数据刷新
 
     private func reloadAllSections() {
@@ -849,7 +813,6 @@ final class HomeViewController: UIViewController {
         reloadTodoSection()
         reloadAISection()
         reloadReadingSection()
-        updateMessageUnreadDot()
     }
 
     private func updateHeroSection() {
@@ -1429,12 +1392,6 @@ final class HomeViewController: UIViewController {
         navigationController?.pushViewController(vc, animated: true)
     }
 
-    @objc private func openMessageCenterTapped() {
-        let vc = MessageCenterViewController()
-        vc.hidesBottomBarWhenPushed = true
-        navigationController?.pushViewController(vc, animated: true)
-    }
-
     @objc private func openQRScannerTapped() {
         openQRScannerFromHome()
     }
@@ -1445,6 +1402,7 @@ final class HomeViewController: UIViewController {
 
     @objc private func quickAddMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.view.tintColor = .label
         sheet.addAction(
             UIAlertAction(title: "分屏工作台", style: .default) { [weak self] _ in
                 self?.openSplitScreenWorkspace()
