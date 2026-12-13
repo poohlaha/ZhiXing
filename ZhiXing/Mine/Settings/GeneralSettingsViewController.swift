@@ -179,13 +179,13 @@ final class GeneralSettingsViewController: UIViewController {
             return nil
         }
 
-        // 根据系统返回的生物识别类型设置名称和图标
+        // 根据系统返回的生物识别类型设置图标，标题统一为「生物识别」
         switch context.biometryType {
         case .faceID:
-            return ("Face ID 安全", "faceid")
+            return ("生物识别", "faceid")
 
         case .touchID:
-            return ("指纹安全", "touchid")
+            return ("生物识别", "touchid")
 
         case .none:
             return nil

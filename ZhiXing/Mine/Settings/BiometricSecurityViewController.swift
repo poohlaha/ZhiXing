@@ -94,7 +94,7 @@ final class BiometricSecurityViewController: UIViewController {
 
     /// 设置导航栏
     private func setupNavigationBar() {
-        setupCustomNavigationBar(title: "生物识别安全")
+        setupCustomNavigationBar(title: "生物识别")
     }
 
     // MARK: - 页面布局
