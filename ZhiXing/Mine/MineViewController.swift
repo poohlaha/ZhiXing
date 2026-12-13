@@ -468,7 +468,7 @@ final class MineViewController: UIViewController {
         todoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
         todoButton.addSubview(todoBadgeLabel)
 
-        let entriesStackView = UIStackView(
+        let row1StackView = UIStackView(
             arrangedSubviews: [
                 websiteButton,
                 modelButton,
@@ -476,9 +476,31 @@ final class MineViewController: UIViewController {
                 todoButton,
             ]
         )
-        entriesStackView.axis = .horizontal
-        entriesStackView.distribution = .fillEqually
-        entriesStackView.spacing = 8
+        row1StackView.axis = .horizontal
+        row1StackView.distribution = .fillEqually
+        row1StackView.spacing = 8
+
+        let splitScreenButton = makeCommonEntryButton(
+            symbolName: "rectangle.split.1x2",
+            title: "分屏工作台",
+            action: #selector(openSplitScreen)
+        )
+
+        let row2StackView = UIStackView(
+            arrangedSubviews: [
+                splitScreenButton,
+                UIView(),
+                UIView(),
+                UIView(),
+            ]
+        )
+        row2StackView.axis = .horizontal
+        row2StackView.distribution = .fillEqually
+        row2StackView.spacing = 8
+
+        let entriesStackView = UIStackView(arrangedSubviews: [row1StackView, row2StackView])
+        entriesStackView.axis = .vertical
+        entriesStackView.spacing = 12
         entriesStackView.translatesAutoresizingMaskIntoConstraints = false
         commonCardView.addSubview(entriesStackView)
 
@@ -507,7 +529,7 @@ final class MineViewController: UIViewController {
                 constant: 18
             ),
 
-            // 4 列等分入口行
+            // 4 列网格入口（两行）
             entriesStackView.topAnchor.constraint(
                 equalTo: commonTitleLabel.bottomAnchor,
                 constant: 14
@@ -520,7 +542,8 @@ final class MineViewController: UIViewController {
                 equalTo: commonCardView.trailingAnchor,
                 constant: -12
             ),
-            entriesStackView.heightAnchor.constraint(equalToConstant: 66),
+            row1StackView.heightAnchor.constraint(equalToConstant: 66),
+            row2StackView.heightAnchor.constraint(equalToConstant: 66),
             entriesStackView.bottomAnchor.constraint(
                 equalTo: commonCardView.bottomAnchor,
                 constant: -18
@@ -653,6 +676,11 @@ final class MineViewController: UIViewController {
             websiteManagementVC,
             animated: true
         )
+    }
+
+    /// 打开分屏工作台页面（从下向上弹出）
+    @objc private func openSplitScreen() {
+        SplitScreenViewController.present(from: self)
     }
 
     /// 打开我的待办页面

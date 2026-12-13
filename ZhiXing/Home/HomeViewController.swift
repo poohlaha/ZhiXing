@@ -1333,8 +1333,17 @@ final class HomeViewController: UIViewController {
         openQRScannerFromHome()
     }
 
+    private func openSplitScreenWorkspace() {
+        SplitScreenViewController.present(from: self)
+    }
+
     @objc private func quickAddMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(
+            UIAlertAction(title: "分屏工作台", style: .default) { [weak self] _ in
+                self?.openSplitScreenWorkspace()
+            }
+        )
         sheet.addAction(
             UIAlertAction(title: "快速记一条待办", style: .default) { [weak self] _ in
                 self?.todoInputField.becomeFirstResponder()

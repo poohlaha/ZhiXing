@@ -475,6 +475,13 @@ class WebViewController: UIViewController {
             action: #selector(addToReadingWindowTapped)
         )
 
+        // 分屏浏览
+        let splitScreenButton = makeMenuButton(
+            title: "分屏浏览",
+            imageName: "rectangle.split.1x2",
+            action: #selector(openSplitScreenMenuTapped)
+        )
+
         // 刷新按钮
         let refreshButton = makeMenuButton(
             title: "刷新",
@@ -493,6 +500,7 @@ class WebViewController: UIViewController {
             arrangedSubviews: [
                 floatingWindowButton,
                 readingWindowButton,
+                splitScreenButton,
                 refreshButton,
                 clearCacheButton,
             ]
@@ -536,6 +544,7 @@ class WebViewController: UIViewController {
             clearCacheButton.heightAnchor.constraint(equalToConstant: 42),
             floatingWindowButton.heightAnchor.constraint(equalToConstant: 42),
             readingWindowButton.heightAnchor.constraint(equalToConstant: 42),
+            splitScreenButton.heightAnchor.constraint(equalToConstant: 42),
         ])
 
         menuBackdrop = backdrop
@@ -571,6 +580,17 @@ class WebViewController: UIViewController {
             : "添加到阅读窗口"
 
         readingWindowMenuButton?.configuration = configuration
+    }
+
+    /// 点击分屏浏览（从下向上弹出分屏工作台，当前网页作为上/左屏，下/右屏默认打开 AI 助手）
+    @objc private func openSplitScreenMenuTapped() {
+        hideMoreMenu()
+        let currentTitle = webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (currentTitle?.isEmpty == false) ? currentTitle! : (website?.name ?? "网页")
+        SplitScreenViewController.present(
+            from: self,
+            initialPrimary: .web(title: title, url: currentPageURL)
+        )
     }
 
     /// 点击添加到浮窗
