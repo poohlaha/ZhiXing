@@ -70,7 +70,7 @@ final class FeedbackViewController: UIViewController {
         historyButton.setTitle("记录", for: .normal)
         historyButton.setTitleColor(AppTheme.primaryColor, for: .normal)
         historyButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        historyButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 0)
+        historyButton.applyContentInsets(UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 0))
         historyButton.addTarget(self, action: #selector(openHistoryTapped), for: .touchUpInside)
 
         setupCustomNavigationBar(
@@ -415,7 +415,7 @@ final class FeedbackViewController: UIViewController {
         button.tag = tag
         button.setTitle(title, for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
-        button.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
+        button.applyContentInsets(UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14))
         button.layer.cornerRadius = 16
         button.layer.borderWidth = 1
         button.addTarget(self, action: #selector(categoryChipTapped(_:)), for: .touchUpInside)

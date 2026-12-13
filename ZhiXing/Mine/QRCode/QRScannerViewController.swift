@@ -321,7 +321,7 @@ final class QRScannerViewController: UIViewController {
         statusActionButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         statusActionButton.backgroundColor = AppTheme.primaryColor
         statusActionButton.layer.cornerRadius = 10
-        statusActionButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+        statusActionButton.applyContentInsets(UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20))
         statusActionButton.addTarget(self, action: #selector(openSystemSettingsTapped), for: .touchUpInside)
         statusActionButton.translatesAutoresizingMaskIntoConstraints = false
 

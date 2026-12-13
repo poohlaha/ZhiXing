@@ -1492,7 +1492,7 @@ final class MarketService {
         }
 
         session.dataTask(with: makeRequest(url: url, referer: "https://fund.eastmoney.com/")) { [weak self] data, _, _ in
-            guard let self, let data,
+            guard let data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let datas = root["Datas"] as? [[String: Any]]
             else {

@@ -409,7 +409,7 @@ final class MarketStockDetailViewController: UIViewController {
             addBtn.setTitleColor(.white, for: .normal)
             addBtn.backgroundColor = MarketTheme.primaryColor
             addBtn.layer.cornerRadius = 14
-            addBtn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
+            addBtn.applyContentInsets(UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12))
             addBtn.addTarget(self, action: #selector(promptEditHolding), for: .touchUpInside)
             head.addArrangedSubview(t)
             head.addArrangedSubview(UIView())

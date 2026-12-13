@@ -705,7 +705,7 @@ final class MarketFundDetailViewController: UIViewController {
 
         quotaRemindButton.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .semibold)
         quotaRemindButton.layer.cornerRadius = 12
-        quotaRemindButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        quotaRemindButton.applyContentInsets(UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10))
         quotaRemindButton.addTarget(self, action: #selector(quotaRemindTapped), for: .touchUpInside)
 
         let head = UIStackView(arrangedSubviews: [titleLbl, quotaRemindButton, UIView()])
@@ -738,7 +738,7 @@ final class MarketFundDetailViewController: UIViewController {
         let enabled = MarketStore.shared.isQuotaRemindEnabled(for: bundle.quote.id)
         quotaRemindButton.setTitle(enabled ? "✓ 已开提醒" : "🔔 变动提醒", for: .normal)
         quotaRemindButton.backgroundColor = enabled ? MarketTheme.primarySoftBackground : MarketTheme.softFill
-        quotaRemindButton.setTitleColor(enabled ? MarketTheme.primaryColor : .secondaryLabel, for: .normal)
+        quotaRemindButton.applyForegroundColor(enabled ? MarketTheme.primaryColor : .secondaryLabel)
     }
 
     @objc private func quotaRemindTapped() {
@@ -1078,7 +1078,7 @@ final class MarketFundDetailViewController: UIViewController {
         toggleBtn.setTitle(holdingsExpanded ? "收起重仓股票 ⌃" : "展开前10大重仓股票 ⌄", for: .normal)
         toggleBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
         toggleBtn.setTitleColor(.secondaryLabel, for: .normal)
-        toggleBtn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 0, bottom: 2, right: 0)
+        toggleBtn.applyContentInsets(UIEdgeInsets(top: 8, left: 0, bottom: 2, right: 0))
         toggleBtn.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.holdingsExpanded.toggle()

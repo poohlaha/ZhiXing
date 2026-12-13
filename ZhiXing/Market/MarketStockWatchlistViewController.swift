@@ -587,7 +587,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             b.contentHorizontalAlignment = .leading
             b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .medium)
             b.tintColor = .label
-            b.contentEdgeInsets = UIEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
+            b.applyContentInsets(UIEdgeInsets(top: 11, left: 14, bottom: 11, right: 14))
             b.tag = 4400 + idx
             b.addAction(UIAction { [weak self] _ in
                 MarketStore.shared.stockWatchViewMode = idx
@@ -911,7 +911,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             b.backgroundColor = on ? .label : MarketTheme.softFill
             b.setTitleColor(on ? .systemBackground : .secondaryLabel, for: .normal)
             b.layer.cornerRadius = 12
-            b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+            b.applyContentInsets(UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10))
             b.addAction(UIAction { [weak self] _ in
                 self?.filterKey = key
                 self?.renderFilterBar()
@@ -1226,7 +1226,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         btn.setTitleColor(.white, for: .normal)
         btn.backgroundColor = MarketTheme.primaryColor
         btn.layer.cornerRadius = 20
-        btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 24, bottom: 10, right: 24)
+        btn.applyContentInsets(UIEdgeInsets(top: 10, left: 24, bottom: 10, right: 24))
         btn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [icon, t, sub, btn])

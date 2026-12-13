@@ -175,7 +175,7 @@ final class MarketHomeViewController: UIViewController {
         watchBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
         watchBtn.backgroundColor = MarketTheme.primarySoftBackground
         watchBtn.layer.cornerRadius = 13
-        watchBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+        watchBtn.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         watchBtn.addTarget(self, action: #selector(openWatchlist), for: .touchUpInside)
 
         let searchBtn = UIButton(type: .system)
@@ -320,7 +320,7 @@ final class MarketHomeViewController: UIViewController {
             b.setTitle(region.rawValue, for: .normal)
             b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
             b.layer.cornerRadius = 16
-            b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+            b.applyContentInsets(UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16))
             b.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
                 self.selectedRegion = region
@@ -562,7 +562,7 @@ final class MarketHomeViewController: UIViewController {
             let on = r == selectedRegion
             let b = regionButtons[i]
             b.backgroundColor = on ? activeBg : MarketTheme.softFill
-            b.setTitleColor(on ? activeFg : .secondaryLabel, for: .normal)
+            b.applyForegroundColor(on ? activeFg : .secondaryLabel)
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
         sessionStatusLabel.text = firstIdx?.statusText ?? "已收盘"
@@ -898,7 +898,7 @@ final class MarketHomeViewController: UIViewController {
                 chip.layer.borderWidth = 1
                 chip.layer.borderColor = MarketTheme.changeColor(for: sec.changePercent).withAlphaComponent(0.5).cgColor
                 chip.layer.cornerRadius = 6
-                chip.contentEdgeInsets = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+                chip.applyContentInsets(UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
                 chip.addAction(UIAction { [weak self] _ in self?.pushVC(MarketSectorDetailViewController(sector: sec)) }, for: .touchUpInside)
                 chipsRow.addArrangedSubview(chip)
             }
@@ -1117,9 +1117,9 @@ final class MarketHomeViewController: UIViewController {
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
             b.backgroundColor = on ? activeBg : MarketTheme.softFill
-            b.setTitleColor(on ? activeFg : .secondaryLabel, for: .normal)
+            b.applyForegroundColor(on ? activeFg : .secondaryLabel)
             b.layer.cornerRadius = 14
-            b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+            b.applyContentInsets(UIEdgeInsets(top: 4, left: 12, bottom: 4, right: 12))
             b.addAction(UIAction { _ in onSelect(i) }, for: .touchUpInside)
             stack.addArrangedSubview(b)
         }

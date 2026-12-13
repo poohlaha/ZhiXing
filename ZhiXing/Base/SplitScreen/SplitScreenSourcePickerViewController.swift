@@ -82,7 +82,7 @@ final class SplitScreenSourcePickerViewController: UIViewController {
         urlGoButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
         urlGoButton.backgroundColor = AppTheme.primaryColor
         urlGoButton.layer.cornerRadius = 8
-        urlGoButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        urlGoButton.applyContentInsets(UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12))
         urlGoButton.addTarget(self, action: #selector(openEnteredURL), for: .touchUpInside)
         urlGoButton.translatesAutoresizingMaskIntoConstraints = false
 

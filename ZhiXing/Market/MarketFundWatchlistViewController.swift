@@ -580,7 +580,7 @@ final class MarketFundWatchlistViewController: UIViewController {
             btn.setTitleColor(.white, for: .normal)
             btn.backgroundColor = MarketTheme.primaryColor
             btn.layer.cornerRadius = 20
-            btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 24, bottom: 10, right: 24)
+            btn.applyContentInsets(UIEdgeInsets(top: 10, left: 24, bottom: 10, right: 24))
             btn.addTarget(self, action: #selector(openFundSearch), for: .touchUpInside)
 
             let s = UIStackView(arrangedSubviews: [icon, t, sub, btn])
@@ -911,7 +911,7 @@ final class MarketFundSearchViewController: UIViewController {
             b.setTitleColor(.label, for: .normal)
             b.backgroundColor = MarketTheme.cardBackground
             b.layer.cornerRadius = 14
-            b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 11)
+            b.applyContentInsets(UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 11))
             b.addAction(UIAction { [weak self] _ in
                 self?.searchBar.text = w
                 self?.performSearch(w)
@@ -924,7 +924,7 @@ final class MarketFundSearchViewController: UIViewController {
             toggle.tintColor = .secondaryLabel
             toggle.backgroundColor = MarketTheme.cardBackground
             toggle.layer.cornerRadius = 14
-            toggle.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            toggle.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             toggle.addAction(UIAction { [weak self] _ in
                 self?.historyExpanded.toggle()
                 self?.rebuildHistory()
@@ -1188,7 +1188,7 @@ extension MarketFundSearchViewController: UITableViewDataSource, UITableViewDele
         btn.setTitleColor(watched ? .secondaryLabel : .white, for: .normal)
         btn.backgroundColor = watched ? MarketTheme.softFill : MarketTheme.primaryColor
         btn.layer.cornerRadius = 14
-        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11)
+        btn.applyContentInsets(UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11))
         btn.sizeToFit()
         btn.addAction(UIAction { [weak self] _ in
             MarketStore.shared.toggleWatch(item)
@@ -1953,7 +1953,7 @@ final class MarketFundWatchlistAlertViewController: UIViewController {
         batchApplyBtn.setTitleColor(.white, for: .normal)
         batchApplyBtn.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.35)
         batchApplyBtn.layer.cornerRadius = 21
-        batchApplyBtn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 26, bottom: 10, right: 26)
+        batchApplyBtn.applyContentInsets(UIEdgeInsets(top: 10, left: 26, bottom: 10, right: 26))
         batchApplyBtn.addTarget(self, action: #selector(applyBatchTapped), for: .touchUpInside)
 
         let bfRow = UIStackView(arrangedSubviews: [selectAllBtn, UIView(), batchApplyBtn])

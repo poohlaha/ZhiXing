@@ -316,7 +316,7 @@ final class MarketWatchlistViewController: UIViewController {
         portEyeBtn.setTitleColor(.white, for: .normal)
         portEyeBtn.backgroundColor = UIColor.white.withAlphaComponent(0.2)
         portEyeBtn.layer.cornerRadius = 10
-        portEyeBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
+        portEyeBtn.applyContentInsets(UIEdgeInsets(top: 2, left: 8, bottom: 2, right: 8))
         portEyeBtn.addTarget(self, action: #selector(toggleHideAmounts), for: .touchUpInside)
 
         topRow.addArrangedSubview(cap)
@@ -390,7 +390,7 @@ final class MarketWatchlistViewController: UIViewController {
         addBtn.setTitleColor(.white, for: .normal)
         addBtn.backgroundColor = MarketTheme.primaryColor
         addBtn.layer.cornerRadius = 20
-        addBtn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 22, bottom: 10, right: 22)
+        addBtn.applyContentInsets(UIEdgeInsets(top: 10, left: 22, bottom: 10, right: 22))
         addBtn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [icon, titleLbl, subLbl, addBtn])
@@ -680,7 +680,7 @@ final class MarketSearchViewController: UIViewController {
             btn.setTitleColor(.label, for: .normal)
             btn.backgroundColor = MarketTheme.cardBackground
             btn.layer.cornerRadius = 15
-            btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+            btn.applyContentInsets(UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
             btn.addAction(UIAction { [weak self] _ in
                 self?.searchBar.text = word
                 self?.performSearch(word)
@@ -698,7 +698,7 @@ final class MarketSearchViewController: UIViewController {
             toggleBtn.tintColor = .secondaryLabel
             toggleBtn.backgroundColor = MarketTheme.cardBackground
             toggleBtn.layer.cornerRadius = 15
-            toggleBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            toggleBtn.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             toggleBtn.addTarget(self, action: #selector(toggleHistoryExpand), for: .touchUpInside)
             historyChipsContainer.addSubview(toggleBtn)
         }
@@ -1022,7 +1022,7 @@ extension MarketSearchViewController: UITableViewDataSource, UITableViewDelegate
         btn.setTitleColor(watched ? .secondaryLabel : .white, for: .normal)
         btn.backgroundColor = watched ? MarketTheme.softFill : MarketTheme.primaryColor
         btn.layer.cornerRadius = 14
-        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11)
+        btn.applyContentInsets(UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11))
         btn.sizeToFit()
         btn.addAction(UIAction { [weak self] _ in
             MarketStore.shared.toggleWatch(item)

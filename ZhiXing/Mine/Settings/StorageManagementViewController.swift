@@ -426,18 +426,15 @@ final class StorageManagementViewController: UIViewController {
 
         let localRatio: CGFloat
         let usedRatio: CGFloat
-        let availableRatio: CGFloat
 
         if totalSize > 0 {
             localRatio = CGFloat(appSize) / CGFloat(totalSize)
             usedRatio = CGFloat(
                 max(0, totalSize - freeSize)
             ) / CGFloat(totalSize)
-            availableRatio = CGFloat(freeSize) / CGFloat(totalSize)
         } else {
             localRatio = 0.02
             usedRatio = 0.58
-            availableRatio = 0.40
         }
 
         // 本机占用至少保留少量显示宽度
@@ -574,12 +571,12 @@ final class StorageManagementViewController: UIViewController {
             )
             clearButton.backgroundColor = AppTheme.primaryColor
             clearButton.layer.cornerRadius = 6
-            clearButton.contentEdgeInsets = UIEdgeInsets(
+            clearButton.applyContentInsets(UIEdgeInsets(
                 top: 6,
                 left: 16,
                 bottom: 6,
                 right: 16
-            )
+            ))
 
             clearButton.addAction(
                 UIAction { _ in

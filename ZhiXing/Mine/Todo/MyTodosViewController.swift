@@ -331,7 +331,7 @@ final class MyTodosViewController: UIViewController {
         clearDateButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .medium)
         clearDateButton.backgroundColor = TodoSemanticColors.primarySoftBackground
         clearDateButton.layer.cornerRadius = 10
-        clearDateButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+        clearDateButton.applyContentInsets(UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
         clearDateButton.isHidden = true
         clearDateButton.addTarget(self, action: #selector(clearDateFilterTapped), for: .touchUpInside)
         clearDateButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1207,7 +1207,7 @@ private final class MyTodoTableViewCell: UITableViewCell {
         moveTodayButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .medium)
         moveTodayButton.backgroundColor = TodoSemanticColors.primarySoftBackground
         moveTodayButton.layer.cornerRadius = 7
-        moveTodayButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        moveTodayButton.applyContentInsets(UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8))
         moveTodayButton.addTarget(self, action: #selector(moveTodayTapped), for: .touchUpInside)
         moveTodayButton.translatesAutoresizingMaskIntoConstraints = false
 

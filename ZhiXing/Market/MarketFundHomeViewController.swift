@@ -61,7 +61,7 @@ final class MarketFundHomeViewController: UIViewController {
         watchBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
         watchBtn.backgroundColor = MarketTheme.primaryColor.withAlphaComponent(0.12)
         watchBtn.layer.cornerRadius = 13
-        watchBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        watchBtn.applyContentInsets(UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10))
         watchBtn.addTarget(self, action: #selector(openWatchlist), for: .touchUpInside)
 
         let searchBtn = UIButton(type: .system)

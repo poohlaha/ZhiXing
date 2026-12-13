@@ -774,7 +774,7 @@ private final class SplitPaneView: UIView, WKNavigationDelegate {
         switchButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .medium)
         switchButton.backgroundColor = TodoSemanticColors.primarySoftBackground
         switchButton.layer.cornerRadius = 6
-        switchButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
+        switchButton.applyContentInsets(UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7))
         switchButton.addTarget(self, action: #selector(switchTapped), for: .touchUpInside)
         switchButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -922,7 +922,7 @@ private final class SplitPaneView: UIView, WKNavigationDelegate {
         retryBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         retryBtn.backgroundColor = AppTheme.primaryColor
         retryBtn.layer.cornerRadius = 8
-        retryBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+        retryBtn.applyContentInsets(UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16))
         retryBtn.addTarget(self, action: #selector(reloadTapped), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [icon, errorMessageLabel, retryBtn])
@@ -1185,7 +1185,7 @@ private final class SplitTodayTodoPanelView: UIView, UITextFieldDelegate {
         addButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
         addButton.backgroundColor = AppTheme.primaryColor
         addButton.layer.cornerRadius = 8
-        addButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        addButton.applyContentInsets(UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12))
         addButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
         addButton.translatesAutoresizingMaskIntoConstraints = false
 

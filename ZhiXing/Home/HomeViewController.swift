@@ -246,7 +246,7 @@ final class HomeViewController: UIViewController {
         heroWeatherButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .medium)
         heroWeatherButton.backgroundColor = UIColor.white.withAlphaComponent(0.18)
         heroWeatherButton.layer.cornerRadius = 11
-        heroWeatherButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9)
+        heroWeatherButton.applyContentInsets(UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9))
         heroWeatherButton.addTarget(self, action: #selector(openWeatherTapped), for: .touchUpInside)
         heroWeatherButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -538,7 +538,7 @@ final class HomeViewController: UIViewController {
         todoAddButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
         todoAddButton.backgroundColor = AppTheme.primaryColor
         todoAddButton.layer.cornerRadius = 8
-        todoAddButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        todoAddButton.applyContentInsets(UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14))
         todoAddButton.addTarget(self, action: #selector(addTodoTapped), for: .touchUpInside)
         todoAddButton.translatesAutoresizingMaskIntoConstraints = false
 

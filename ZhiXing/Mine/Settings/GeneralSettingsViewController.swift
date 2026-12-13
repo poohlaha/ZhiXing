@@ -190,8 +190,8 @@ final class GeneralSettingsViewController: UIViewController {
         case .none:
             return nil
 
-        @unknown default:
-            return nil
+        default:
+            return ("生物识别", "faceid")
         }
     }
 

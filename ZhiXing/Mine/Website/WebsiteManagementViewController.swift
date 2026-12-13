@@ -538,12 +538,12 @@ final class WebsiteManagementViewController: UIViewController {
             : .secondarySystemGroupedBackground
 
         button.layer.cornerRadius = 16
-        button.contentEdgeInsets = UIEdgeInsets(
+        button.applyContentInsets(UIEdgeInsets(
             top: 8,
             left: 10,
             bottom: 8,
             right: 10
-        )
+        ))
 
         return button
     }
@@ -1195,12 +1195,12 @@ private final class ManagementFilterFlowView: UIView {
 
             button.layer.cornerRadius = 12
 
-            button.contentEdgeInsets = UIEdgeInsets(
+            button.applyContentInsets(UIEdgeInsets(
                 top: 7,
                 left: 13,
                 bottom: 7,
                 right: 13
-            )
+            ))
 
             button.addAction(
                 UIAction { [weak self] _ in
@@ -1334,9 +1334,6 @@ extension WebsiteManagementViewController: UIDocumentPickerDelegate {
                 showImportError(message: "不支持此备份文件版本")
                 return
             }
-
-            // 当前没有任何数据时，直接导入
-            let store = WebsiteDataStore.shared
 
             // 判断当前是否有网址
             let hasExistingWebsites = !WebsiteDataStore.shared.websiteItems.isEmpty

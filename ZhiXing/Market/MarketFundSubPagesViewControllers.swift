@@ -1434,7 +1434,7 @@ final class FundManagerDetailViewController: UIViewController {
             watchBtn.setTitleColor(watched ? .secondaryLabel : .white, for: .normal)
             watchBtn.backgroundColor = watched ? MarketTheme.softFill : MarketTheme.primaryColor
             watchBtn.layer.cornerRadius = 16
-            watchBtn.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
+            watchBtn.applyContentInsets(UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14))
             watchBtn.addAction(UIAction { [weak self] _ in
                 MarketStore.shared.toggleWatch(item.quote)
                 self?.renderManagedFunds()
@@ -1543,7 +1543,7 @@ final class FundCompareSelectViewController: UIViewController {
         startButton.setTitleColor(.white, for: .normal)
         startButton.backgroundColor = MarketTheme.primaryColor
         startButton.layer.cornerRadius = 21
-        startButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 28, bottom: 10, right: 28)
+        startButton.applyContentInsets(UIEdgeInsets(top: 10, left: 28, bottom: 10, right: 28))
         startButton.addTarget(self, action: #selector(startCompareTapped), for: .touchUpInside)
 
         let actionRow = UIStackView(arrangedSubviews: [leftInfo, UIView(), startButton])
@@ -1609,7 +1609,7 @@ final class FundCompareSelectViewController: UIViewController {
             chip.setTitleColor(.label, for: .normal)
             chip.backgroundColor = MarketTheme.softFill
             chip.layer.cornerRadius = 10
-            chip.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            chip.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             chip.addAction(UIAction { [weak self] _ in
                 self?.selectedFunds.removeAll { $0.id == f.id }
                 self?.reloadList()
