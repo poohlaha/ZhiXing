@@ -27,6 +27,8 @@ final class HomeViewController: UIViewController {
 
     // MARK: - 滚动与主容器
 
+    private let messageUnreadDotView = UIView()
+    private var quickAddNavButton: UIButton?
     private let scrollView = UIScrollView()
     private let contentStackView = UIStackView()
 
@@ -54,8 +56,13 @@ final class HomeViewController: UIViewController {
 
     private let todoCardView = UIView()
     private let todoClearButton = UIButton(type: .system)
+    private let todoAllButton = UIButton(type: .system)
+    private let todoBodyStackView = UIStackView()
+    private let todoOverdueBanner = UIControl()
+    private let todoOverdueLabel = UILabel()
     private let todoListStackView = UIStackView()
     private let todoInputField = UITextField()
+    private let todoScheduleButton = UIButton(type: .system)
     private let todoAddButton = UIButton(type: .system)
 
     // MARK: - 模块 5：AI 快捷直达
@@ -107,18 +114,65 @@ final class HomeViewController: UIViewController {
     private func setupNavigationBar() {
         navigationItem.title = AppConfig.appName
 
-        let addButton = UIBarButtonItem(
-            image: UIImage(
-                systemName: "plus",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-            ),
-            style: .plain,
-            target: self,
-            action: #selector(quickAddMenuTapped)
-        )
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+
+        // 1. 消息按钮（带未读红点）
+        let messageButton = UIButton(type: .system)
+        messageButton.setImage(UIImage(systemName: "bell", withConfiguration: symbolConfig), for: .normal)
+        messageButton.tintColor = .label
+        messageButton.accessibilityLabel = "消息中心"
+        messageButton.addTarget(self, action: #selector(openMessageCenterTapped), for: .touchUpInside)
+        messageButton.translatesAutoresizingMaskIntoConstraints = false
+
+        messageUnreadDotView.backgroundColor = .systemRed
+        messageUnreadDotView.layer.cornerRadius = 4
+        messageUnreadDotView.isUserInteractionEnabled = false
+        messageUnreadDotView.isHidden = true
+        messageUnreadDotView.translatesAutoresizingMaskIntoConstraints = false
+        messageButton.addSubview(messageUnreadDotView)
+
+        // 2. 扫一扫按钮（位于 + 号左侧）
+        let scanButton = UIButton(type: .system)
+        scanButton.setImage(UIImage(systemName: "qrcode.viewfinder", withConfiguration: symbolConfig), for: .normal)
+        scanButton.tintColor = .label
+        scanButton.accessibilityLabel = "扫一扫"
+        scanButton.addTarget(self, action: #selector(openQRScannerTapped), for: .touchUpInside)
+        scanButton.translatesAutoresizingMaskIntoConstraints = false
+
+        // 3. 快捷新建按钮
+        let addButton = UIButton(type: .system)
+        addButton.setImage(UIImage(systemName: "plus", withConfiguration: symbolConfig), for: .normal)
         addButton.tintColor = AppTheme.primaryColor
+        addButton.contentHorizontalAlignment = .trailing
         addButton.accessibilityLabel = "快捷新建"
-        navigationItem.rightBarButtonItem = addButton
+        addButton.addTarget(self, action: #selector(quickAddMenuTapped), for: .touchUpInside)
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        quickAddNavButton = addButton
+
+        let rightStack = UIStackView(arrangedSubviews: [messageButton, scanButton, addButton])
+        rightStack.axis = .horizontal
+        rightStack.alignment = .center
+        rightStack.spacing = 4
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            messageButton.widthAnchor.constraint(equalToConstant: 32),
+            messageButton.heightAnchor.constraint(equalToConstant: 36),
+
+            messageUnreadDotView.topAnchor.constraint(equalTo: messageButton.topAnchor, constant: 6),
+            messageUnreadDotView.trailingAnchor.constraint(equalTo: messageButton.trailingAnchor, constant: -4),
+            messageUnreadDotView.widthAnchor.constraint(equalToConstant: 8),
+            messageUnreadDotView.heightAnchor.constraint(equalToConstant: 8),
+
+            scanButton.widthAnchor.constraint(equalToConstant: 32),
+            scanButton.heightAnchor.constraint(equalToConstant: 36),
+
+            addButton.widthAnchor.constraint(equalToConstant: 30),
+            addButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: rightStack)
+        updateMessageUnreadDot()
     }
 
     // MARK: - 主滚动骨架
@@ -377,18 +431,64 @@ final class HomeViewController: UIViewController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         todoClearButton.setTitle("清理已完成", for: .normal)
-        todoClearButton.setTitleColor(AppTheme.primaryColor, for: .normal)
+        todoClearButton.setTitleColor(.secondaryLabel, for: .normal)
         todoClearButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
         todoClearButton.addTarget(self, action: #selector(clearCompletedTodosTapped), for: .touchUpInside)
         todoClearButton.translatesAutoresizingMaskIntoConstraints = false
 
+        todoAllButton.setTitle("全部 ›", for: .normal)
+        todoAllButton.setTitleColor(AppTheme.primaryColor, for: .normal)
+        todoAllButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        todoAllButton.addTarget(self, action: #selector(openAllTodosTapped), for: .touchUpInside)
+        todoAllButton.translatesAutoresizingMaskIntoConstraints = false
+
         header.addSubview(iconView)
         header.addSubview(titleLabel)
         header.addSubview(todoClearButton)
+        header.addSubview(todoAllButton)
+
+        // 历史未完成提醒条（深浅色自适应）
+        todoOverdueBanner.backgroundColor = TodoSemanticColors.overdueBadgeBackground
+        todoOverdueBanner.layer.cornerRadius = 8
+        todoOverdueBanner.isHidden = true
+        todoOverdueBanner.addTarget(self, action: #selector(openOverdueTodosTapped), for: .touchUpInside)
+        todoOverdueBanner.translatesAutoresizingMaskIntoConstraints = false
+
+        todoOverdueLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        todoOverdueLabel.textColor = TodoSemanticColors.overdueBadgeText
+        todoOverdueLabel.isUserInteractionEnabled = false
+        todoOverdueLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let overdueActionLabel = UILabel()
+        overdueActionLabel.text = "去处理 ›"
+        overdueActionLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        overdueActionLabel.textColor = TodoSemanticColors.overdueBadgeText
+        overdueActionLabel.isUserInteractionEnabled = false
+        overdueActionLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        todoOverdueBanner.addSubview(todoOverdueLabel)
+        todoOverdueBanner.addSubview(overdueActionLabel)
+
+        NSLayoutConstraint.activate([
+            todoOverdueBanner.heightAnchor.constraint(equalToConstant: 32),
+
+            todoOverdueLabel.leadingAnchor.constraint(equalTo: todoOverdueBanner.leadingAnchor, constant: 10),
+            todoOverdueLabel.centerYAnchor.constraint(equalTo: todoOverdueBanner.centerYAnchor),
+            todoOverdueLabel.trailingAnchor.constraint(lessThanOrEqualTo: overdueActionLabel.leadingAnchor, constant: -8),
+
+            overdueActionLabel.trailingAnchor.constraint(equalTo: todoOverdueBanner.trailingAnchor, constant: -10),
+            overdueActionLabel.centerYAnchor.constraint(equalTo: todoOverdueBanner.centerYAnchor),
+        ])
 
         todoListStackView.axis = .vertical
         todoListStackView.spacing = 0
         todoListStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        todoBodyStackView.axis = .vertical
+        todoBodyStackView.spacing = 6
+        todoBodyStackView.translatesAutoresizingMaskIntoConstraints = false
+        todoBodyStackView.addArrangedSubview(todoOverdueBanner)
+        todoBodyStackView.addArrangedSubview(todoListStackView)
 
         let addDivider = UIView()
         addDivider.backgroundColor = SettingsStyle.separatorColor
@@ -407,6 +507,20 @@ final class HomeViewController: UIViewController {
         todoInputField.translatesAutoresizingMaskIntoConstraints = false
         inputBackground.addSubview(todoInputField)
 
+        todoScheduleButton.setImage(
+            UIImage(
+                systemName: "clock",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            ),
+            for: .normal
+        )
+        todoScheduleButton.tintColor = AppTheme.primaryColor
+        todoScheduleButton.backgroundColor = .tertiarySystemGroupedBackground
+        todoScheduleButton.layer.cornerRadius = 8
+        todoScheduleButton.accessibilityLabel = "设置时间与重复"
+        todoScheduleButton.addTarget(self, action: #selector(openTodoEditorFromHomeTapped), for: .touchUpInside)
+        todoScheduleButton.translatesAutoresizingMaskIntoConstraints = false
+
         todoAddButton.setTitle("添加", for: .normal)
         todoAddButton.setTitleColor(.white, for: .normal)
         todoAddButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -417,9 +531,10 @@ final class HomeViewController: UIViewController {
         todoAddButton.translatesAutoresizingMaskIntoConstraints = false
 
         todoCardView.addSubview(header)
-        todoCardView.addSubview(todoListStackView)
+        todoCardView.addSubview(todoBodyStackView)
         todoCardView.addSubview(addDivider)
         todoCardView.addSubview(inputBackground)
+        todoCardView.addSubview(todoScheduleButton)
         todoCardView.addSubview(todoAddButton)
 
         NSLayoutConstraint.activate([
@@ -436,14 +551,17 @@ final class HomeViewController: UIViewController {
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            todoClearButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            todoAllButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            todoAllButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            todoClearButton.trailingAnchor.constraint(equalTo: todoAllButton.leadingAnchor, constant: -10),
             todoClearButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            todoListStackView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-            todoListStackView.leadingAnchor.constraint(equalTo: todoCardView.leadingAnchor, constant: 14),
-            todoListStackView.trailingAnchor.constraint(equalTo: todoCardView.trailingAnchor, constant: -14),
+            todoBodyStackView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            todoBodyStackView.leadingAnchor.constraint(equalTo: todoCardView.leadingAnchor, constant: 14),
+            todoBodyStackView.trailingAnchor.constraint(equalTo: todoCardView.trailingAnchor, constant: -14),
 
-            addDivider.topAnchor.constraint(equalTo: todoListStackView.bottomAnchor, constant: 8),
+            addDivider.topAnchor.constraint(equalTo: todoBodyStackView.bottomAnchor, constant: 8),
             addDivider.leadingAnchor.constraint(equalTo: todoCardView.leadingAnchor, constant: 14),
             addDivider.trailingAnchor.constraint(equalTo: todoCardView.trailingAnchor, constant: -14),
             addDivider.heightAnchor.constraint(equalToConstant: 0.5),
@@ -458,7 +576,12 @@ final class HomeViewController: UIViewController {
             todoInputField.topAnchor.constraint(equalTo: inputBackground.topAnchor),
             todoInputField.bottomAnchor.constraint(equalTo: inputBackground.bottomAnchor),
 
-            todoAddButton.leadingAnchor.constraint(equalTo: inputBackground.trailingAnchor, constant: 8),
+            todoScheduleButton.leadingAnchor.constraint(equalTo: inputBackground.trailingAnchor, constant: 6),
+            todoScheduleButton.centerYAnchor.constraint(equalTo: inputBackground.centerYAnchor),
+            todoScheduleButton.widthAnchor.constraint(equalToConstant: 36),
+            todoScheduleButton.heightAnchor.constraint(equalToConstant: 36),
+
+            todoAddButton.leadingAnchor.constraint(equalTo: todoScheduleButton.trailingAnchor, constant: 6),
             todoAddButton.trailingAnchor.constraint(equalTo: todoCardView.trailingAnchor, constant: -14),
             todoAddButton.centerYAnchor.constraint(equalTo: inputBackground.centerYAnchor),
             todoAddButton.heightAnchor.constraint(equalToConstant: 36),
@@ -618,6 +741,34 @@ final class HomeViewController: UIViewController {
             name: AIModelDataStore.didChangeNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDayOrForegroundChange),
+            name: HomeTodoDataStore.didChangeNotification,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDayOrForegroundChange),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDayOrForegroundChange),
+            name: .NSCalendarDayChanged,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateMessageUnreadDot),
+            name: AppMessageDataStore.didChangeNotification,
+            object: nil
+        )
     }
 
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
@@ -634,14 +785,27 @@ final class HomeViewController: UIViewController {
         reloadAllSections()
     }
 
+    @objc private func handleDayOrForegroundChange() {
+        TodoNotificationManager.shared.syncDeliveredNotifications()
+        DispatchQueue.main.async { [weak self] in
+            self?.reloadAllSections()
+        }
+    }
+
+    @objc private func updateMessageUnreadDot() {
+        messageUnreadDotView.isHidden = AppMessageDataStore.shared.unreadCount() == 0
+    }
+
     // MARK: - 数据刷新
 
     private func reloadAllSections() {
+        TodoNotificationManager.shared.syncDeliveredNotifications()
         updateHeroSection()
         reloadFavoritesSection()
         reloadTodoSection()
         reloadAISection()
         reloadReadingSection()
+        updateMessageUnreadDot()
     }
 
     private func updateHeroSection() {
@@ -713,10 +877,18 @@ final class HomeViewController: UIViewController {
     }
 
     private func reloadTodoSection() {
-        todoItems = HomeTodoDataStore.shared.loadItems()
-        let completedCount = todoItems.filter { $0.isCompleted }.count
+        let today = Date()
+        todoItems = HomeTodoDataStore.shared.loadTodayItems(on: today)
+        let completedCount = todoItems.filter { $0.isCompleted(on: today) }.count
+        let clearableCompletedCount = todoItems.filter { $0.repeatRule == .none && $0.isCompleted }.count
         heroStatValueLabel.text = "\(completedCount)/\(todoItems.count)"
-        todoClearButton.isHidden = completedCount == 0
+        todoClearButton.isHidden = clearableCompletedCount == 0
+
+        let overdueCount = HomeTodoDataStore.shared.overdueCount(before: today)
+        todoOverdueBanner.isHidden = overdueCount == 0
+        if overdueCount > 0 {
+            todoOverdueLabel.text = "有 \(overdueCount) 条昨日及更早未完成"
+        }
 
         clearArrangedSubviews(todoListStackView)
 
@@ -732,7 +904,7 @@ final class HomeViewController: UIViewController {
         }
 
         for (index, item) in todoItems.enumerated() {
-            let row = makeTodoRowView(item: item, index: index)
+            let row = makeTodoRowView(item: item, index: index, today: today)
             todoListStackView.addArrangedSubview(row)
 
             if index < todoItems.count - 1 {
@@ -1055,15 +1227,16 @@ final class HomeViewController: UIViewController {
         return tile
     }
 
-    private func makeTodoRowView(item: HomeTodoItem, index: Int) -> UIView {
+    private func makeTodoRowView(item: HomeTodoItem, index: Int, today: Date) -> UIView {
+        let isCompleted = item.isCompleted(on: today)
         let row = UIView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
         let toggleButton = UIButton(type: .system)
         toggleButton.tag = index
-        let symbolName = item.isCompleted ? "checkmark.circle.fill" : "circle"
+        let symbolName = isCompleted ? "checkmark.circle.fill" : "circle"
         toggleButton.setImage(UIImage(systemName: symbolName), for: .normal)
-        toggleButton.tintColor = item.isCompleted ? AppTheme.primaryColor : .tertiaryLabel
+        toggleButton.tintColor = isCompleted ? AppTheme.primaryColor : .tertiaryLabel
         toggleButton.addTarget(self, action: #selector(toggleTodoTapped(_:)), for: .touchUpInside)
         toggleButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1074,7 +1247,7 @@ final class HomeViewController: UIViewController {
         titleButton.addTarget(self, action: #selector(toggleTodoTapped(_:)), for: .touchUpInside)
         titleButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let attributes: [NSAttributedString.Key: Any] = item.isCompleted
+        let attributes: [NSAttributedString.Key: Any] = isCompleted
             ? [
                 .font: UIFont.systemFont(ofSize: 14),
                 .foregroundColor: UIColor.secondaryLabel,
@@ -1084,10 +1257,24 @@ final class HomeViewController: UIViewController {
                 .font: UIFont.systemFont(ofSize: 14),
                 .foregroundColor: UIColor.label,
             ]
-        titleButton.setAttributedTitle(
-            NSAttributedString(string: item.title, attributes: attributes),
-            for: .normal
-        )
+
+        let combinedTitle = NSMutableAttributedString(string: item.title, attributes: attributes)
+        var metaParts: [String] = []
+        if !item.isAllDay {
+            metaParts.append(item.timeDisplayText)
+        }
+        if let repeatText = item.repeatRule.shortDisplayText {
+            metaParts.append("↻ \(repeatText)")
+        }
+        if !metaParts.isEmpty {
+            let metaText = "  " + metaParts.joined(separator: " · ")
+            let metaAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: isCompleted ? UIColor.tertiaryLabel : AppTheme.primaryColor,
+            ]
+            combinedTitle.append(NSAttributedString(string: metaText, attributes: metaAttrs))
+        }
+        titleButton.setAttributedTitle(combinedTitle, for: .normal)
 
         let deleteButton = UIButton(type: .system)
         deleteButton.tag = index
@@ -1136,13 +1323,18 @@ final class HomeViewController: UIViewController {
         view.endEditing(true)
     }
 
+    @objc private func openMessageCenterTapped() {
+        let vc = MessageCenterViewController()
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    @objc private func openQRScannerTapped() {
+        openQRScannerFromHome()
+    }
+
     @objc private func quickAddMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(
-            UIAlertAction(title: "扫一扫", style: .default) { [weak self] _ in
-                self?.openQRScannerFromHome()
-            }
-        )
         sheet.addAction(
             UIAlertAction(title: "快速记一条待办", style: .default) { [weak self] _ in
                 self?.todoInputField.becomeFirstResponder()
@@ -1161,7 +1353,12 @@ final class HomeViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
 
         if let popover = sheet.popoverPresentationController {
-            popover.barButtonItem = navigationItem.rightBarButtonItem
+            if let source = quickAddNavButton {
+                popover.sourceView = source
+                popover.sourceRect = source.bounds
+            } else {
+                popover.barButtonItem = navigationItem.rightBarButtonItem
+            }
         }
         present(sheet, animated: true)
     }
@@ -1243,9 +1440,33 @@ final class HomeViewController: UIViewController {
         reloadTodoSection()
     }
 
+    @objc private func openTodoEditorFromHomeTapped() {
+        let prefill = todoInputField.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        dismissKeyboard()
+
+        let editor = TodoEditorViewController(
+            editingItem: nil,
+            initialTitle: (prefill?.isEmpty == false) ? prefill : nil,
+            initialDate: Date(),
+            initialIsAllDay: false
+        )
+        editor.onSaved = { [weak self] in
+            self?.todoInputField.text = ""
+            self?.reloadTodoSection()
+        }
+
+        let nav = UINavigationController(rootViewController: editor)
+        if #available(iOS 15.0, *), let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.selectedDetentIdentifier = .large
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
+    }
+
     @objc private func toggleTodoTapped(_ sender: UIButton) {
         guard todoItems.indices.contains(sender.tag) else { return }
-        HomeTodoDataStore.shared.toggleItem(id: todoItems[sender.tag].id)
+        HomeTodoDataStore.shared.toggleItem(id: todoItems[sender.tag].id, on: Date())
         reloadTodoSection()
     }
 
@@ -1256,8 +1477,21 @@ final class HomeViewController: UIViewController {
     }
 
     @objc private func clearCompletedTodosTapped() {
-        HomeTodoDataStore.shared.clearCompleted()
+        HomeTodoDataStore.shared.clearCompletedToday()
         reloadTodoSection()
+    }
+
+    @objc private func openAllTodosTapped() {
+        let vc = MyTodosViewController()
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    @objc private func openOverdueTodosTapped() {
+        let vc = MyTodosViewController()
+        vc.initialFilter = .pending
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
     }
 
     private func openWebsiteInApp(name: String, url: String) {

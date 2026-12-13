@@ -190,7 +190,11 @@ final class SettingsViewController: UIViewController {
     private func handleGeneralSettingTap(_ title: String) {
         switch title {
         case "新消息通知":
-            print("点击了新消息通知")
+            let notificationVC = NotificationSettingsViewController()
+            navigationController?.pushViewController(
+                notificationVC,
+                animated: true
+            )
 
         case "皮肤中心":
             print("点击了皮肤中心")

@@ -48,6 +48,9 @@ final class MineViewController: UIViewController {
     /// 我的常用标题
     private let commonTitleLabel = UILabel()
 
+    /// 我的待办未完成数量角标
+    private let todoBadgeLabel = UILabel()
+
     // MARK: - 生命周期
 
     /// 页面加载完成后调用
@@ -67,6 +70,13 @@ final class MineViewController: UIViewController {
             self,
             selector: #selector(updateProfileInfo),
             name: AuthSessionManager.profileDidChangeNotification,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateTodoBadge),
+            name: HomeTodoDataStore.didChangeNotification,
             object: nil
         )
     }
@@ -120,11 +130,6 @@ final class MineViewController: UIViewController {
             headerView.trailingAnchor.constraint(
                 equalTo: view.trailingAnchor
             ),
-
-            // 顶部区域固定高度
-            headerView.heightAnchor.constraint(
-                equalToConstant: 210
-            ),
         ])
     }
 
@@ -142,24 +147,24 @@ final class MineViewController: UIViewController {
         headerView.addSubview(settingButton)
 
         NSLayoutConstraint.activate([
-            // 设置按钮放在第一行
+            // 设置按钮放在顶部第一行，与下方个人资料区留出充足间距
             settingButton.topAnchor.constraint(
                 equalTo: view.safeAreaLayoutGuide.topAnchor,
-                constant: 8
+                constant: 4
             ),
 
             // 设置按钮靠右
             settingButton.trailingAnchor.constraint(
                 equalTo: headerView.trailingAnchor,
-                constant: -24
+                constant: -16
             ),
 
             // 扩大按钮点击区域
             settingButton.widthAnchor.constraint(
-                equalToConstant: 48
+                equalToConstant: 44
             ),
             settingButton.heightAnchor.constraint(
-                equalToConstant: 48
+                equalToConstant: 44
             ),
         ])
 
@@ -220,7 +225,11 @@ final class MineViewController: UIViewController {
         headerView.addSubview(profileArrow)
 
         NSLayoutConstraint.activate([
-            // 头像位置和尺寸
+            // 头像位于设置行下方，避免与设置按钮热区重叠
+            avatarImageView.topAnchor.constraint(
+                equalTo: settingButton.bottomAnchor,
+                constant: 14
+            ),
             avatarImageView.leadingAnchor.constraint(
                 equalTo: headerView.leadingAnchor,
                 constant: 22
@@ -279,9 +288,12 @@ final class MineViewController: UIViewController {
         NSLayoutConstraint.activate([
             profileTapButton.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
             profileTapButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
-            profileTapButton.topAnchor.constraint(equalTo: avatarImageView.topAnchor, constant: -8),
-            profileTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: 8),
+            profileTapButton.topAnchor.constraint(equalTo: avatarImageView.topAnchor, constant: -4),
+            profileTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: 6),
         ])
+
+        // 确保设置按钮层级始终在最上方，不被个人资料点击层拦截
+        headerView.bringSubviewToFront(settingButton)
 
         updateProfileInfo()
     }
@@ -403,7 +415,7 @@ final class MineViewController: UIViewController {
     // MARK: - 我的常用卡片
 
     /// 创建我的常用白色大卡片
-    /// 展示我的常用标题和网址管理入口
+    /// 展示我的常用标题和常用功能入口（网址管理、模型管理、扫一扫、我的待办）
     private func setupCommonCard() {
         // 设置我的常用卡片背景，自动适配深色模式
         commonCardView.backgroundColor = SettingsStyle.cardBackgroundColor
@@ -424,126 +436,51 @@ final class MineViewController: UIViewController {
 
         commonCardView.addSubview(commonTitleLabel)
 
-        // 网址管理入口按钮
-        let websiteManagementButton = UIButton(type: .custom)
-        websiteManagementButton.translatesAutoresizingMaskIntoConstraints = false
-        websiteManagementButton.addTarget(
-            self,
-            action: #selector(openWebsiteManagement),
-            for: .touchUpInside
+        let websiteButton = makeCommonEntryButton(
+            symbolName: "folder",
+            title: "网址管理",
+            action: #selector(openWebsiteManagement)
+        )
+        let modelButton = makeCommonEntryButton(
+            symbolName: "square.stack.3d.up",
+            title: "模型管理",
+            action: #selector(openModelManagement)
+        )
+        let scanButton = makeCommonEntryButton(
+            symbolName: "qrcode.viewfinder",
+            title: "扫一扫",
+            action: #selector(openQRScanner)
+        )
+        let todoButton = makeCommonEntryButton(
+            symbolName: "checklist",
+            title: "我的待办",
+            action: #selector(openMyTodos)
         )
 
-        // 网址管理图标
-        let websiteIconImageView = UIImageView(
-            image: UIImage(systemName: "folder") // globe
-        )
-        websiteIconImageView.tintColor = .label
-        websiteIconImageView.contentMode = .scaleAspectFit
-        websiteIconImageView.translatesAutoresizingMaskIntoConstraints = false
+        // 我的待办未完成角标
+        todoBadgeLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .bold)
+        todoBadgeLabel.textColor = .white
+        todoBadgeLabel.backgroundColor = .systemRed
+        todoBadgeLabel.textAlignment = .center
+        todoBadgeLabel.layer.cornerRadius = 9
+        todoBadgeLabel.clipsToBounds = true
+        todoBadgeLabel.isHidden = true
+        todoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        todoButton.addSubview(todoBadgeLabel)
 
-        // 网址管理名称
-        let websiteTitleLabel = UILabel()
-        websiteTitleLabel.text = "网址管理"
-        websiteTitleLabel.font = .systemFont(ofSize: 13)
-        websiteTitleLabel.textColor = .label
-        websiteTitleLabel.textAlignment = .center
-        websiteTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        // 图标和文字纵向排列
-        let websiteStackView = UIStackView(
+        let entriesStackView = UIStackView(
             arrangedSubviews: [
-                websiteIconImageView,
-                websiteTitleLabel,
+                websiteButton,
+                modelButton,
+                scanButton,
+                todoButton,
             ]
         )
-        websiteStackView.axis = .vertical
-        websiteStackView.alignment = .center
-        websiteStackView.spacing = 4
-        websiteStackView.isUserInteractionEnabled = false
-        websiteStackView.translatesAutoresizingMaskIntoConstraints = false
-
-        websiteManagementButton.addSubview(websiteStackView)
-        commonCardView.addSubview(websiteManagementButton)
-
-        // 模型管理入口按钮
-        let modelManagementButton = UIButton(type: .custom)
-        modelManagementButton.translatesAutoresizingMaskIntoConstraints = false
-
-        modelManagementButton.addTarget(
-            self,
-            action: #selector(openModelManagement),
-            for: .touchUpInside
-        )
-
-        // 模型管理图标
-        let modelIconImageView = UIImageView(
-            image: UIImage(systemName: "square.stack.3d.up")
-        )
-        modelIconImageView.tintColor = .label
-        modelIconImageView.contentMode = .scaleAspectFit
-        modelIconImageView.translatesAutoresizingMaskIntoConstraints = false
-
-        // 模型管理名称
-        let modelTitleLabel = UILabel()
-        modelTitleLabel.text = "模型管理"
-        modelTitleLabel.font = .systemFont(ofSize: 13)
-        modelTitleLabel.textColor = .label
-        modelTitleLabel.textAlignment = .center
-        modelTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        // 图标和文字纵向排列
-        let modelStackView = UIStackView(
-            arrangedSubviews: [
-                modelIconImageView,
-                modelTitleLabel,
-            ]
-        )
-        modelStackView.axis = .vertical
-        modelStackView.alignment = .center
-        modelStackView.spacing = 4
-        modelStackView.isUserInteractionEnabled = false
-        modelStackView.translatesAutoresizingMaskIntoConstraints = false
-
-        modelManagementButton.addSubview(modelStackView)
-        commonCardView.addSubview(modelManagementButton)
-
-        // 扫一扫入口按钮
-        let scanButton = UIButton(type: .custom)
-        scanButton.translatesAutoresizingMaskIntoConstraints = false
-        scanButton.addTarget(
-            self,
-            action: #selector(openQRScanner),
-            for: .touchUpInside
-        )
-
-        let scanIconImageView = UIImageView(
-            image: UIImage(systemName: "qrcode.viewfinder")
-        )
-        scanIconImageView.tintColor = .label
-        scanIconImageView.contentMode = .scaleAspectFit
-        scanIconImageView.translatesAutoresizingMaskIntoConstraints = false
-
-        let scanTitleLabel = UILabel()
-        scanTitleLabel.text = "扫一扫"
-        scanTitleLabel.font = .systemFont(ofSize: 13)
-        scanTitleLabel.textColor = .label
-        scanTitleLabel.textAlignment = .center
-        scanTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let scanStackView = UIStackView(
-            arrangedSubviews: [
-                scanIconImageView,
-                scanTitleLabel,
-            ]
-        )
-        scanStackView.axis = .vertical
-        scanStackView.alignment = .center
-        scanStackView.spacing = 4
-        scanStackView.isUserInteractionEnabled = false
-        scanStackView.translatesAutoresizingMaskIntoConstraints = false
-
-        scanButton.addSubview(scanStackView)
-        commonCardView.addSubview(scanButton)
+        entriesStackView.axis = .horizontal
+        entriesStackView.distribution = .fillEqually
+        entriesStackView.spacing = 8
+        entriesStackView.translatesAutoresizingMaskIntoConstraints = false
+        commonCardView.addSubview(entriesStackView)
 
         NSLayoutConstraint.activate([
             // 卡片距离浅色背景左右各 16pt
@@ -560,11 +497,6 @@ final class MineViewController: UIViewController {
                 constant: -16
             ),
 
-            // 卡片高度
-            commonCardView.heightAnchor.constraint(
-                equalToConstant: 160
-            ),
-
             // 我的常用标题位置
             commonTitleLabel.topAnchor.constraint(
                 equalTo: commonCardView.topAnchor,
@@ -575,103 +507,29 @@ final class MineViewController: UIViewController {
                 constant: 18
             ),
 
-            // 网址管理按钮位置
-            websiteManagementButton.topAnchor.constraint(
+            // 4 列等分入口行
+            entriesStackView.topAnchor.constraint(
                 equalTo: commonTitleLabel.bottomAnchor,
+                constant: 14
+            ),
+            entriesStackView.leadingAnchor.constraint(
+                equalTo: commonCardView.leadingAnchor,
                 constant: 12
             ),
-            websiteManagementButton.leadingAnchor.constraint(
-                equalTo: commonCardView.leadingAnchor,
-                constant: 18
+            entriesStackView.trailingAnchor.constraint(
+                equalTo: commonCardView.trailingAnchor,
+                constant: -12
             ),
-            websiteManagementButton.widthAnchor.constraint(
-                equalToConstant: 60
-            ),
-            websiteManagementButton.heightAnchor.constraint(
-                equalToConstant: 60
-            ),
-
-            // 模型管理按钮位置
-            modelManagementButton.topAnchor.constraint(
-                equalTo: websiteManagementButton.topAnchor
-            ),
-            modelManagementButton.leadingAnchor.constraint(
-                equalTo: websiteManagementButton.trailingAnchor,
-                constant: 24
-            ),
-            modelManagementButton.widthAnchor.constraint(
-                equalToConstant: 60
-            ),
-            modelManagementButton.heightAnchor.constraint(
-                equalToConstant: 60
+            entriesStackView.heightAnchor.constraint(equalToConstant: 66),
+            entriesStackView.bottomAnchor.constraint(
+                equalTo: commonCardView.bottomAnchor,
+                constant: -18
             ),
 
-            // 模型管理图标和文字居中
-            modelStackView.centerXAnchor.constraint(
-                equalTo: modelManagementButton.centerXAnchor
-            ),
-            modelStackView.centerYAnchor.constraint(
-                equalTo: modelManagementButton.centerYAnchor
-            ),
-
-            // 模型管理图标尺寸
-            modelIconImageView.widthAnchor.constraint(
-                equalToConstant: 28
-            ),
-            modelIconImageView.heightAnchor.constraint(
-                equalToConstant: 28
-            ),
-
-            // 扫一扫按钮位置
-            scanButton.topAnchor.constraint(
-                equalTo: modelManagementButton.topAnchor
-            ),
-            scanButton.leadingAnchor.constraint(
-                equalTo: modelManagementButton.trailingAnchor,
-                constant: 24
-            ),
-            scanButton.widthAnchor.constraint(
-                equalToConstant: 60
-            ),
-            scanButton.heightAnchor.constraint(
-                equalToConstant: 60
-            ),
-
-            scanStackView.centerXAnchor.constraint(
-                equalTo: scanButton.centerXAnchor
-            ),
-            scanStackView.centerYAnchor.constraint(
-                equalTo: scanButton.centerYAnchor
-            ),
-
-            scanIconImageView.widthAnchor.constraint(
-                equalToConstant: 28
-            ),
-            scanIconImageView.heightAnchor.constraint(
-                equalToConstant: 28
-            ),
-
-            // 图标和文字紧凑排列，并在按钮中居中
-            websiteStackView.centerXAnchor.constraint(
-                equalTo: websiteManagementButton.centerXAnchor
-            ),
-            websiteStackView.centerYAnchor.constraint(
-                equalTo: websiteManagementButton.centerYAnchor
-            ),
-            websiteStackView.leadingAnchor.constraint(
-                greaterThanOrEqualTo: websiteManagementButton.leadingAnchor
-            ),
-            websiteStackView.trailingAnchor.constraint(
-                lessThanOrEqualTo: websiteManagementButton.trailingAnchor
-            ),
-
-            // 图标尺寸
-            websiteIconImageView.widthAnchor.constraint(
-                equalToConstant: 28
-            ),
-            websiteIconImageView.heightAnchor.constraint(
-                equalToConstant: 28
-            ),
+            todoBadgeLabel.topAnchor.constraint(equalTo: todoButton.topAnchor, constant: 2),
+            todoBadgeLabel.centerXAnchor.constraint(equalTo: todoButton.centerXAnchor, constant: 18),
+            todoBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
+            todoBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
 
             // 内容容器底部留白
             commonCardView.bottomAnchor.constraint(
@@ -687,6 +545,59 @@ final class MineViewController: UIViewController {
         )
         contentBottomConstraint.priority = .defaultHigh
         contentBottomConstraint.isActive = true
+
+        updateTodoBadge()
+    }
+
+    private func makeCommonEntryButton(
+        symbolName: String,
+        title: String,
+        action: Selector
+    ) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: action, for: .touchUpInside)
+
+        let iconImageView = UIImageView(image: UIImage(systemName: symbolName))
+        iconImageView.tintColor = .label
+        iconImageView.contentMode = .scaleAspectFit
+        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 13)
+        titleLabel.textColor = .label
+        titleLabel.textAlignment = .center
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let stackView = UIStackView(arrangedSubviews: [iconImageView, titleLabel])
+        stackView.axis = .vertical
+        stackView.alignment = .center
+        stackView.spacing = 6
+        stackView.isUserInteractionEnabled = false
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+
+        button.addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            stackView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            stackView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            iconImageView.widthAnchor.constraint(equalToConstant: 28),
+            iconImageView.heightAnchor.constraint(equalToConstant: 28),
+        ])
+
+        return button
+    }
+
+    /// 刷新「我的待办」未完成角标
+    @objc private func updateTodoBadge() {
+        let count = HomeTodoDataStore.shared.pendingCount()
+        if count > 0 {
+            todoBadgeLabel.text = count > 99 ? " 99+ " : " \(count) "
+            todoBadgeLabel.isHidden = false
+        } else {
+            todoBadgeLabel.isHidden = true
+        }
     }
 
     // MARK: - 页面跳转
@@ -744,6 +655,17 @@ final class MineViewController: UIViewController {
         )
     }
 
+    /// 打开我的待办页面
+    @objc private func openMyTodos() {
+        let myTodosVC = MyTodosViewController()
+        myTodosVC.hidesBottomBarWhenPushed = true
+
+        navigationController?.pushViewController(
+            myTodosVC,
+            animated: true
+        )
+    }
+
     /// 打开设置页面
     @objc private func openSettings() {
         let settingsVC = SettingsViewController()
@@ -774,5 +696,6 @@ final class MineViewController: UIViewController {
 
         navigationController?.setNavigationBarHidden(true, animated: animated)
         updateProfileInfo()
+        updateTodoBadge()
     }
 }
