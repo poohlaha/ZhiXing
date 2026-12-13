@@ -133,6 +133,53 @@ enum MarketRegion: String, Codable {
         }
     }
 
+    /// 判断当前是否处于该市场的实时交易时段（用于自动轮询刷新，休市自动停止省电）
+    func isTradingNow(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        switch self {
+        case .cnSH, .cnSZ, .fund:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            // 09:15–11:32（含集合竞价）或 13:00–15:05
+            return (mins >= 555 && mins <= 692) || (mins >= 780 && mins <= 905)
+
+        case .hk:
+            let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            // 09:00–12:02 或 13:00–16:10
+            return (mins >= 540 && mins <= 722) || (mins >= 780 && mins <= 970)
+
+        case .us:
+            let tz = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -5 * 3600)!
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            // 美东 04:00–20:00（覆盖盘前、盘中与盘后）
+            return mins >= 240 && mins <= 1200
+
+        case .jp:
+            let tz = TimeZone(identifier: "Asia/Tokyo") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 905)
+
+        case .commodity:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            return weekday >= 2 && weekday <= 6
+        }
+    }
+
     /// 自动根据当前当地时间（含美东时区自动夏令时）生成交易/收盘状态文案
     func currentSessionStatusText(now: Date = Date()) -> String {
         switch self {

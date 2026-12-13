@@ -195,14 +195,14 @@ final class MainTabBarController: UITabBarController {
 
     // MARK: - 首页阅读窗口入口
 
-    /// 设置首页、AI 助手、行情的阅读窗口按钮
+    /// 设置首页、AI 助手、股票、基金的阅读窗口按钮
     private func setupFloatingWindowNavigationButton() {
-        // 只给前三个 Tab 添加入口，「我的」不添加
+        // 给前四个 Tab 添加入口，「我的」不添加
         guard let controllers = viewControllers else {
             return
         }
 
-        for tabController in controllers.prefix(3) {
+        for tabController in controllers.prefix(4) {
             guard
                 let navigationController = tabController as? UINavigationController,
                 let rootViewController = navigationController.viewControllers.first
@@ -803,15 +803,26 @@ final class MainTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: "sparkles")
         )
 
-        // 行情
-        let marketViewController = MarketHomeViewController()
-        let market = CommonNavigationController(
-            rootViewController: marketViewController
+        // 股票
+        let stockViewController = MarketHomeViewController()
+        let stock = CommonNavigationController(
+            rootViewController: stockViewController
         )
-        market.tabBarItem = UITabBarItem(
-            title: "行情",
+        stock.tabBarItem = UITabBarItem(
+            title: "股票",
             image: UIImage(systemName: "chart.line.uptrend.xyaxis"),
             selectedImage: UIImage(systemName: "chart.line.uptrend.xyaxis")
+        )
+
+        // 基金
+        let fundViewController = MarketFundHomeViewController()
+        let fund = CommonNavigationController(
+            rootViewController: fundViewController
+        )
+        fund.tabBarItem = UITabBarItem(
+            title: "基金",
+            image: UIImage(systemName: "chart.pie"),
+            selectedImage: UIImage(systemName: "chart.pie.fill")
         )
 
         // 我的
@@ -827,11 +838,12 @@ final class MainTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: "person.crop.circle.fill")
         )
 
-        // 设置 Tab 顺序
+        // 设置 Tab 顺序（5 Tab：首页 / AI助手 / 股票 / 基金 / 我的）
         viewControllers = [
             home,
             assistant,
-            market,
+            stock,
+            fund,
             mine,
         ]
 

@@ -95,7 +95,7 @@ final class MarketSectorDetailViewController: UIViewController {
         stack.addArrangedSubview(hero)
 
         let secLbl = UILabel()
-        secLbl.text = "板块成分股（点击看 K 线详情）"
+        secLbl.text = "板块成分股"
         secLbl.font = .systemFont(ofSize: 14.5, weight: .bold)
         stack.addArrangedSubview(secLbl)
 
@@ -465,7 +465,7 @@ final class MarketCapitalFlowViewController: UIViewController {
         historyCard.isHidden = true
 
         let heatTitle = UILabel()
-        heatTitle.text = "板块资金热力图（点击方块看板块资金）"
+        heatTitle.text = "板块资金热力图"
         heatTitle.font = .systemFont(ofSize: 14.5, weight: .bold)
         stack.addArrangedSubview(heatTitle)
         stack.addArrangedSubview(heatSeg)
@@ -909,7 +909,7 @@ final class MarketLimitUpViewController: UIViewController {
         stack.addArrangedSubview(card)
 
         let secTitle = UILabel()
-        secTitle.text = "昨日涨停股今日表现（点击看 K 线）"
+        secTitle.text = "昨日涨停股今日表现"
         secTitle.font = .systemFont(ofSize: 14.5, weight: .bold)
         stack.addArrangedSubview(secTitle)
 

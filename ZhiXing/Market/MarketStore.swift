@@ -20,6 +20,14 @@ final class MarketStore {
     private let greenUpKey = "ZhiXing.Market.isGreenUp.v1"
     private let quotaRemindKey = "ZhiXing.Market.quotaRemindCodes.v1"
     private let recentFundsKey = "ZhiXing.Market.recentFundIds.v1"
+    private let searchHistoryKey = "ZhiXing.Market.searchHistory.v1"
+    private let stockGroupsKey = "ZhiXing.Market.stockGroups.v1"
+    private let stockViewModeKey = "ZhiXing.Market.stockWatchViewMode.v1"
+    private let stockColumnsKey = "ZhiXing.Market.stockWatchColumns.v1"
+    private let fundSearchHistoryKey = "ZhiXing.Market.fundSearchHistory.v1"
+    private let fundBrowseRecordsKey = "ZhiXing.Market.fundBrowseRecords.v1"
+    private let fundReminderSettingsKey = "ZhiXing.Market.fundReminderSettings.v1"
+    private let fundWatchMetaKey = "ZhiXing.Market.fundWatchMeta.v1"
 
     private let defaults = UserDefaults.standard
 
@@ -99,6 +107,9 @@ final class MarketStore {
             return false
         } else {
             list.insert(quote, at: 0)
+            if quote.kind == .fund {
+                recordFundWatchMeta(id: quote.id, nav: quote.price)
+            }
             watchlist = list
             return true
         }
@@ -218,7 +229,311 @@ final class MarketStore {
         recentFundIds = list
     }
 
+    // MARK: - 基金浏览记录（按日期分组）、基金搜索历史、基金提醒设置、加自选净值记录
+
+    var fundBrowseRecords: [FundBrowseRecord] {
+        get {
+            guard let data = defaults.data(forKey: fundBrowseRecordsKey),
+                  let items = try? JSONDecoder().decode([FundBrowseRecord].self, from: data)
+            else { return [] }
+            return items
+        }
+        set {
+            if let data = try? JSONEncoder().encode(Array(newValue.prefix(40))) {
+                defaults.set(data, forKey: fundBrowseRecordsKey)
+            }
+            notifyChange()
+        }
+    }
+
+    func recordFundBrowse(_ quote: MarketQuote) {
+        recordRecentFund(id: quote.id)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy-MM-dd EEE"
+        let dateStr = fmt.string(from: Date())
+        var list = fundBrowseRecords
+        list.removeAll { $0.id == quote.id && $0.dateString == dateStr }
+        list.insert(FundBrowseRecord(id: quote.id, code: quote.code, name: quote.name, dateString: dateStr), at: 0)
+        fundBrowseRecords = list
+    }
+
+    var fundSearchHistory: [String] {
+        get { defaults.stringArray(forKey: fundSearchHistoryKey) ?? [] }
+        set { defaults.set(Array(newValue.prefix(20)), forKey: fundSearchHistoryKey) }
+    }
+
+    func addFundSearchHistory(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = fundSearchHistory
+        list.removeAll { $0 == trimmed }
+        list.insert(trimmed, at: 0)
+        fundSearchHistory = list
+    }
+
+    func clearFundSearchHistory() {
+        fundSearchHistory = []
+    }
+
+    var fundWatchMeta: [String: FundWatchMeta] {
+        get {
+            guard let data = defaults.data(forKey: fundWatchMetaKey),
+                  let map = try? JSONDecoder().decode([String: FundWatchMeta].self, from: data)
+            else { return [:] }
+            return map
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: fundWatchMetaKey)
+            }
+        }
+    }
+
+    private func recordFundWatchMeta(id: String, nav: Double) {
+        var map = fundWatchMeta
+        if map[id] == nil {
+            map[id] = FundWatchMeta(addedAt: Date(), addedNav: nav)
+            fundWatchMeta = map
+        }
+    }
+
+    var fundReminderSettings: FundReminderSettings {
+        get {
+            guard let data = defaults.data(forKey: fundReminderSettingsKey),
+                  let s = try? JSONDecoder().decode(FundReminderSettings.self, from: data)
+            else { return FundReminderSettings() }
+            return s
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: fundReminderSettingsKey)
+            }
+            notifyChange()
+        }
+    }
+
+    // MARK: - 搜索历史（本地持久化，最多保留 20 条）
+
+    var searchHistory: [String] {
+        get { defaults.stringArray(forKey: searchHistoryKey) ?? [] }
+        set { defaults.set(Array(newValue.prefix(20)), forKey: searchHistoryKey) }
+    }
+
+    func addSearchHistory(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = searchHistory
+        list.removeAll { $0 == trimmed }
+        list.insert(trimmed, at: 0)
+        searchHistory = list
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+    }
+
+    // MARK: - 股票自选分组、视图模式与自定义列字段
+
+    static let defaultStockGroups: [StockWatchGroup] = [
+        StockWatchGroup(id: "all", name: "全部", isSystem: true, stockIds: []),
+        StockWatchGroup(id: "cn", name: "沪深京", isSystem: true, stockIds: []),
+        StockWatchGroup(id: "hk", name: "港股", isSystem: true, stockIds: []),
+        StockWatchGroup(id: "us", name: "美股", isSystem: true, stockIds: []),
+        StockWatchGroup(id: "hold", name: "持仓", isSystem: true, stockIds: []),
+    ]
+
+    static let defaultStockColumns: [StockWatchColumnConfig] = [
+        StockWatchColumnConfig(key: "price", title: "最新价", isLocked: true, isEnabled: true),
+        StockWatchColumnConfig(key: "pct", title: "涨跌幅", isLocked: true, isEnabled: true),
+        StockWatchColumnConfig(key: "chg", title: "涨跌额", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "amp", title: "振幅", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "vol", title: "成交额", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "peS", title: "市盈率静", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "turn", title: "换手率", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "peD", title: "市盈率动", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "cap", title: "总市值", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "pb", title: "市净率", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "bps", title: "每股净资产", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "floatS", title: "流通股本", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "totalS", title: "总股本", isLocked: false, isEnabled: true),
+        StockWatchColumnConfig(key: "eps", title: "每股收益", isLocked: false, isEnabled: true),
+    ]
+
+    var stockGroups: [StockWatchGroup] {
+        get {
+            guard let data = defaults.data(forKey: stockGroupsKey),
+                  let items = try? JSONDecoder().decode([StockWatchGroup].self, from: data),
+                  !items.isEmpty
+            else {
+                return Self.defaultStockGroups
+            }
+            return items
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: stockGroupsKey)
+            }
+            notifyChange()
+        }
+    }
+
+    /// 0 = 简洁列表, 1 = 走势图表（默认）, 2 = 横滑列表
+    var stockWatchViewMode: Int {
+        get {
+            defaults.object(forKey: stockViewModeKey) == nil ? 1 : defaults.integer(forKey: stockViewModeKey)
+        }
+        set {
+            defaults.set(newValue, forKey: stockViewModeKey)
+            notifyChange()
+        }
+    }
+
+    var stockWatchColumns: [StockWatchColumnConfig] {
+        get {
+            guard let data = defaults.data(forKey: stockColumnsKey),
+                  let items = try? JSONDecoder().decode([StockWatchColumnConfig].self, from: data),
+                  !items.isEmpty
+            else {
+                return Self.defaultStockColumns
+            }
+            return items
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: stockColumnsKey)
+            }
+            notifyChange()
+        }
+    }
+
+    @discardableResult
+    func addStockGroup(name: String) -> StockWatchGroup {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(6))
+        let group = StockWatchGroup(id: "grp_\(Int(Date().timeIntervalSince1970))_\(Int.random(in: 100 ... 999))", name: trimmed, isSystem: false, stockIds: [])
+        var list = stockGroups
+        list.append(group)
+        stockGroups = list
+        return group
+    }
+
+    func deleteStockGroup(id: String) {
+        var list = stockGroups
+        list.removeAll { $0.id == id && !$0.isSystem }
+        stockGroups = list
+    }
+
+    func pinStockGroup(id: String) {
+        var list = stockGroups
+        guard let idx = list.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        let item = list.remove(at: idx)
+        list.insert(item, at: 0)
+        stockGroups = list
+    }
+
+    func moveStockGroup(from source: Int, to destination: Int) {
+        var list = stockGroups
+        guard source >= 0, source < list.count, destination >= 0, destination < list.count else { return }
+        let item = list.remove(at: source)
+        list.insert(item, at: destination)
+        stockGroups = list
+    }
+
+    func stocks(inGroup group: StockWatchGroup) -> [MarketQuote] {
+        let allStocks = watchlist.filter { $0.kind != .fund }
+        switch group.id {
+        case "all":
+            return allStocks
+        case "cn":
+            return allStocks.filter { $0.region == .cnSH || $0.region == .cnSZ }
+        case "hk":
+            return allStocks.filter { $0.region == .hk }
+        case "us":
+            return allStocks.filter { $0.region == .us }
+        case "hold":
+            let h = holdings
+            return allStocks.filter { (h[$0.id]?.shares ?? 0) > 0 }
+        default:
+            let map = Dictionary(uniqueKeysWithValues: allStocks.map { ($0.id, $0) })
+            return group.stockIds.compactMap { map[$0] }
+        }
+    }
+
+    func setStockIds(_ ids: [String], forGroupId groupId: String) {
+        var list = stockGroups
+        guard let idx = list.firstIndex(where: { $0.id == groupId }) else { return }
+        list[idx].stockIds = ids
+        stockGroups = list
+    }
+
+    func addStock(_ quote: MarketQuote, toGroupId groupId: String) {
+        if !isWatched(quote.id) {
+            toggleWatch(quote)
+        }
+        var list = stockGroups
+        guard let idx = list.firstIndex(where: { $0.id == groupId }), !list[idx].isSystem else { return }
+        if !list[idx].stockIds.contains(quote.id) {
+            list[idx].stockIds.insert(quote.id, at: 0)
+            stockGroups = list
+        }
+    }
+
+    func reorderStockWatchlist(orderedStockIds: [String]) {
+        let all = watchlist
+        let funds = all.filter { $0.kind == .fund }
+        let stockMap = Dictionary(uniqueKeysWithValues: all.filter { $0.kind != .fund }.map { ($0.id, $0) })
+        var reordered = orderedStockIds.compactMap { stockMap[$0] }
+        let set = Set(orderedStockIds)
+        for q in all where q.kind != .fund && !set.contains(q.id) {
+            reordered.append(q)
+        }
+        watchlist = reordered + funds
+    }
+
     private func notifyChange() {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
+}
+
+struct StockWatchGroup: Codable, Equatable {
+    let id: String
+    var name: String
+    let isSystem: Bool
+    var stockIds: [String]
+}
+
+struct StockWatchColumnConfig: Codable, Equatable {
+    let key: String
+    let title: String
+    let isLocked: Bool
+    var isEnabled: Bool
+}
+
+struct FundBrowseRecord: Codable, Equatable {
+    let id: String
+    let code: String
+    let name: String
+    let dateString: String
+}
+
+struct FundWatchMeta: Codable, Equatable {
+    let addedAt: Date
+    let addedNav: Double
+}
+
+struct FundAlertRule: Codable, Equatable {
+    var thresholdPct: Double
+    var isEnabled: Bool
+}
+
+struct FundReminderSettings: Codable, Equatable {
+    var majorNoticeOn: Bool = true
+    var opportunityOn: Bool = true
+    var steadyRiseOn: Bool = true
+    var holdingAlertOn: Bool = true
+    var watchlistAlertOn: Bool = true
+    /// key: "\(fundId)_\(tabIndex)"
+    var holdingRules: [String: FundAlertRule] = [:]
+    /// key: "\(fundId)_\(tabIndex)"
+    var watchlistRules: [String: FundAlertRule] = [:]
 }

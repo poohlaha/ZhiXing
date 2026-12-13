@@ -146,6 +146,8 @@ final class MarketKLineChartView: UIView {
 final class MarketStockDetailViewController: UIViewController {
     private var quote: MarketQuote
     private var currentPeriod = "min"
+    private var liveTimer: Timer?
+    private var isRefreshingQuote = false
 
     private let priceLbl = UILabel()
     private let changeLbl = UILabel()
@@ -174,6 +176,27 @@ final class MarketStockDetailViewController: UIViewController {
         renderHoldingCard()
         loadCandles()
         refreshQuote()
+    }
+
+    deinit {
+        liveTimer?.invalidate()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        liveTimer?.invalidate()
+        let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
+            guard let self, self.view.window != nil, self.quote.region.isTradingNow() else { return }
+            self.refreshQuote()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        liveTimer = timer
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        liveTimer?.invalidate()
+        liveTimer = nil
     }
 
     private func updateWatchButton() {
@@ -450,8 +473,12 @@ final class MarketStockDetailViewController: UIViewController {
     }
 
     private func refreshQuote() {
+        guard !isRefreshingQuote else { return }
+        isRefreshingQuote = true
         MarketService.shared.fetchLiveQuotes(for: [quote]) { [weak self] updated in
-            guard let self, let latest = updated.first else { return }
+            guard let self else { return }
+            self.isRefreshingQuote = false
+            guard let latest = updated.first else { return }
             self.quote = latest
             self.renderQuoteInfo()
             self.renderHoldingCard()

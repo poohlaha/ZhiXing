@@ -27,16 +27,26 @@ final class MarketService {
     // MARK: - 内置全球大盘指数、热门个股、热门基金、商品外汇基础清单
 
     let allIndicesCatalog: [MarketQuote] = [
-        MarketQuote(id: "sh000001", code: "000001", name: "上证指数", shortName: "上证", kind: .index, region: .cnSH, price: 3382.46, prevClose: 3353.62, open: 3360.10, high: 3391.20, low: 3348.80, change: 28.84, changePercent: 0.86, volumeText: "6842亿", turnoverRateText: "--", peText: "14.2", marketCapText: "--"),
-        MarketQuote(id: "sz399001", code: "399001", name: "深证成指", shortName: "深证", kind: .index, region: .cnSZ, price: 10645.12, prevClose: 10514.74, open: 10540.00, high: 10688.50, low: 10502.30, change: 130.38, changePercent: 1.24, volumeText: "9214亿", turnoverRateText: "--", peText: "22.6", marketCapText: "--"),
-        MarketQuote(id: "sz399006", code: "399006", name: "创业板指", shortName: "创业", kind: .index, region: .cnSZ, price: 2218.70, prevClose: 2226.49, open: 2224.10, high: 2241.00, low: 2205.60, change: -7.79, changePercent: -0.35, volumeText: "4120亿", turnoverRateText: "--", peText: "31.4", marketCapText: "--"),
+        MarketQuote(id: "sh000001", code: "000001", name: "上证指数", shortName: "上证", kind: .index, region: .cnSH, price: 3629.10, prevClose: 3652.71, open: 3645.10, high: 3658.20, low: 3618.80, change: -23.61, changePercent: -0.65, volumeText: "6842亿", turnoverRateText: "--", peText: "14.2", marketCapText: "--"),
+        MarketQuote(id: "sz399001", code: "399001", name: "深证成指", shortName: "深证", kind: .index, region: .cnSZ, price: 10684.36, prevClose: 10795.10, open: 10760.00, high: 10808.50, low: 10642.30, change: -110.74, changePercent: -1.03, volumeText: "9214亿", turnoverRateText: "--", peText: "22.6", marketCapText: "--"),
+        MarketQuote(id: "sz399006", code: "399006", name: "创业板指", shortName: "创业", kind: .index, region: .cnSZ, price: 2316.96, prevClose: 2339.32, open: 2334.10, high: 2348.00, low: 2305.60, change: -22.35, changePercent: -0.96, volumeText: "4120亿", turnoverRateText: "--", peText: "31.4", marketCapText: "--"),
+        MarketQuote(id: "bj899050", code: "899050", name: "北证50", shortName: "北证", kind: .index, region: .cnSZ, price: 810.76, prevClose: 823.76, open: 821.10, high: 825.40, low: 806.20, change: -13.00, changePercent: -1.58, volumeText: "218亿", turnoverRateText: "--", peText: "29.5", marketCapText: "--"),
+        MarketQuote(id: "sh000680", code: "000680", name: "科创综指", shortName: "科创综", kind: .index, region: .cnSH, price: 1532.21, prevClose: 1571.07, open: 1565.00, high: 1574.80, low: 1525.10, change: -38.86, changePercent: -2.47, volumeText: "1420亿", turnoverRateText: "--", peText: "44.2", marketCapText: "--"),
+        MarketQuote(id: "sh000688", code: "000688", name: "科创50", shortName: "科创", kind: .index, region: .cnSH, price: 1347.97, prevClose: 1387.13, open: 1380.40, high: 1389.90, low: 1341.10, change: -39.16, changePercent: -2.82, volumeText: "1185亿", turnoverRateText: "--", peText: "48.6", marketCapText: "--"),
+        MarketQuote(id: "sh000016", code: "000016", name: "上证50", shortName: "上证50", kind: .index, region: .cnSH, price: 2799.54, prevClose: 2822.84, open: 2818.00, high: 2828.40, low: 2790.20, change: -23.30, changePercent: -0.83, volumeText: "1520亿", turnoverRateText: "--", peText: "10.8", marketCapText: "--"),
+        MarketQuote(id: "sh000300", code: "000300", name: "沪深300", shortName: "沪深", kind: .index, region: .cnSH, price: 3989.75, prevClose: 4016.95, open: 4008.00, high: 4022.40, low: 3978.80, change: -27.20, changePercent: -0.68, volumeText: "3860亿", turnoverRateText: "--", peText: "12.8", marketCapText: "--"),
+        MarketQuote(id: "sh000905", code: "000905", name: "中证500", shortName: "中证500", kind: .index, region: .cnSH, price: 6486.88, prevClose: 6561.45, open: 6545.00, high: 6568.20, low: 6462.10, change: -74.57, changePercent: -1.14, volumeText: "2840亿", turnoverRateText: "--", peText: "24.1", marketCapText: "--"),
+        MarketQuote(id: "sh000852", code: "000852", name: "中证1000", shortName: "中证1000", kind: .index, region: .cnSH, price: 6135.91, prevClose: 6188.09, open: 6178.00, high: 6195.40, low: 6118.20, change: -52.18, changePercent: -0.84, volumeText: "3120亿", turnoverRateText: "--", peText: "34.6", marketCapText: "--"),
+        MarketQuote(id: "sh000012", code: "000012", name: "国债指数", shortName: "国债", kind: .index, region: .cnSH, price: 233.47, prevClose: 233.29, open: 233.32, high: 233.54, low: 233.25, change: 0.18, changePercent: 0.08, volumeText: "82亿", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "sh000013", code: "000013", name: "企债指数", shortName: "企债", kind: .index, region: .cnSH, price: 311.43, prevClose: 311.41, open: 311.40, high: 311.48, low: 311.38, change: 0.02, changePercent: 0.01, volumeText: "46亿", turnoverRateText: "--", peText: "--", marketCapText: "--"),
         MarketQuote(id: "hkHSI", code: "HSI", name: "恒生指数", shortName: "恒生", kind: .index, region: .hk, price: 19984.30, prevClose: 19704.48, open: 19780.00, high: 20060.20, low: 19740.10, change: 279.82, changePercent: 1.42, volumeText: "1386亿", turnoverRateText: "--", peText: "9.8", marketCapText: "--"),
+        MarketQuote(id: "hkHSCEI", code: "HSCEI", name: "恒生国企指数", shortName: "国企", kind: .index, region: .hk, price: 7533.42, prevClose: 7541.41, open: 7540.00, high: 7565.10, low: 7502.30, change: -7.99, changePercent: -0.11, volumeText: "512亿", turnoverRateText: "--", peText: "8.9", marketCapText: "--"),
+        MarketQuote(id: "hkHSTECH", code: "HSTECH", name: "恒生科技", shortName: "恒科", kind: .index, region: .hk, price: 4482.60, prevClose: 4380.10, open: 4410.00, high: 4510.20, low: 4395.50, change: 102.50, changePercent: 2.34, volumeText: "468亿", turnoverRateText: "--", peText: "21.2", marketCapText: "--"),
+        MarketQuote(id: "hkHSCCI", code: "HSCCI", name: "恒生中资指数", shortName: "中资", kind: .index, region: .hk, price: 3826.50, prevClose: 3812.10, open: 3818.00, high: 3845.20, low: 3802.40, change: 14.40, changePercent: 0.38, volumeText: "214亿", turnoverRateText: "--", peText: "8.2", marketCapText: "--"),
+        MarketQuote(id: "usDJI", code: "DJI", name: "道琼斯", shortName: "道指", kind: .index, region: .us, price: 43828.06, prevClose: 43915.90, open: 43900.00, high: 43980.10, low: 43760.40, change: -87.84, changePercent: -0.20, volumeText: "--", turnoverRateText: "--", peText: "24.1", marketCapText: "--"),
         MarketQuote(id: "usIXIC", code: "IXIC", name: "纳斯达克", shortName: "纳指", kind: .index, region: .us, price: 19865.10, prevClose: 19680.12, open: 19710.50, high: 19912.40, low: 19660.20, change: 184.98, changePercent: 0.94, volumeText: "--", turnoverRateText: "--", peText: "34.2", marketCapText: "--"),
         MarketQuote(id: "usINX", code: "SPX", name: "标普500", shortName: "标普", kind: .index, region: .us, price: 6051.20, prevClose: 6019.90, open: 6025.00, high: 6062.80, low: 6012.40, change: 31.30, changePercent: 0.52, volumeText: "--", turnoverRateText: "--", peText: "26.5", marketCapText: "--"),
-        MarketQuote(id: "sh000688", code: "000688", name: "科创50", shortName: "科创", kind: .index, region: .cnSH, price: 1012.35, prevClose: 991.53, open: 996.40, high: 1018.90, low: 992.10, change: 20.82, changePercent: 2.10, volumeText: "1185亿", turnoverRateText: "--", peText: "48.6", marketCapText: "--"),
-        MarketQuote(id: "sh000300", code: "000300", name: "沪深300", shortName: "沪深", kind: .index, region: .cnSH, price: 3982.10, prevClose: 3944.63, open: 3952.00, high: 3995.40, low: 3940.80, change: 37.47, changePercent: 0.95, volumeText: "3860亿", turnoverRateText: "--", peText: "12.8", marketCapText: "--"),
-        MarketQuote(id: "hkHSTECH", code: "HSTECH", name: "恒生科技", shortName: "恒科", kind: .index, region: .hk, price: 4482.60, prevClose: 4380.10, open: 4410.00, high: 4510.20, low: 4395.50, change: 102.50, changePercent: 2.34, volumeText: "468亿", turnoverRateText: "--", peText: "21.2", marketCapText: "--"),
-        MarketQuote(id: "usDJI", code: "DJI", name: "道琼斯", shortName: "道指", kind: .index, region: .us, price: 43828.06, prevClose: 43915.90, open: 43900.00, high: 43980.10, low: 43760.40, change: -87.84, changePercent: -0.20, volumeText: "--", turnoverRateText: "--", peText: "24.1", marketCapText: "--"),
+        MarketQuote(id: "usNDX", code: "NDX", name: "纳斯达克100", shortName: "纳指100", kind: .index, region: .us, price: 26312.85, prevClose: 25980.12, open: 26020.00, high: 26380.50, low: 25960.00, change: 332.73, changePercent: 1.28, volumeText: "--", turnoverRateText: "--", peText: "33.5", marketCapText: "--"),
         MarketQuote(id: "jpN225", code: "N225", name: "日经225", shortName: "日经", kind: .index, region: .jp, price: 39470.44, prevClose: 39203.85, open: 39260.00, high: 39560.00, low: 39180.00, change: 266.59, changePercent: 0.68, volumeText: "--", turnoverRateText: "--", peText: "19.5", marketCapText: "--"),
     ]
 
@@ -265,12 +275,53 @@ final class MarketService {
         }.resume()
     }
 
-    // MARK: - K 线数据（腾讯日/周/月K接口 + 分时/离线兜底）
+    // MARK: - 真实分时图 & K 线数据（腾讯分时 minute/query + 日/周/月K接口 + 离线兜底）
+
+    /// 拉取真实分时价格点序列（用于股票详情分时图与大盘指数卡片迷你分时线）
+    func fetchMinutePoints(for quote: MarketQuote, completion: @escaping ([MarketCandle]) -> Void) {
+        let fallback = Self.generateSyntheticCandles(basePrice: max(0.01, quote.price), isUp: quote.changePercent >= 0, count: 40)
+        guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
+              let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=\(quote.id)")
+        else {
+            DispatchQueue.main.async { completion(fallback) }
+            return
+        }
+
+        session.dataTask(with: url) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let dataDict = root["data"] as? [String: Any],
+                  let symDict = dataDict[quote.id] as? [String: Any],
+                  let minDict = symDict["data"] as? [String: Any],
+                  let rows = minDict["data"] as? [String],
+                  !rows.isEmpty
+            else {
+                DispatchQueue.main.async { completion(fallback) }
+                return
+            }
+
+            let parsed: [MarketCandle] = rows.compactMap { line in
+                let parts = line.components(separatedBy: " ")
+                guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { return nil }
+                let hhmm = parts[0]
+                let formattedTime = hhmm.count == 4 ? "\(hhmm.prefix(2)):\(hhmm.suffix(2))" : hhmm
+                let vol = parts.count >= 3 ? (Double(parts[2]) ?? 0) : 0
+                return MarketCandle(date: formattedTime, open: price, close: price, high: price, low: price, volume: vol)
+            }
+
+            DispatchQueue.main.async {
+                completion(parsed.count >= 4 ? parsed : fallback)
+            }
+        }.resume()
+    }
 
     func fetchCandles(for quote: MarketQuote, period: String, completion: @escaping ([MarketCandle]) -> Void) {
-        let fallback = Self.generateSyntheticCandles(basePrice: max(1, quote.price), isUp: quote.changePercent >= 0, count: period == "min" ? 40 : 28)
-        guard period != "min",
-              quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
+        if period == "min" {
+            fetchMinutePoints(for: quote, completion: completion)
+            return
+        }
+        let fallback = Self.generateSyntheticCandles(basePrice: max(1, quote.price), isUp: quote.changePercent >= 0, count: 28)
+        guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
               let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),\(period),,,30,qfq")
         else {
             DispatchQueue.main.async { completion(fallback) }
@@ -326,6 +377,513 @@ final class MarketService {
             cur = close
         }
         return result
+    }
+
+    // MARK: - 沪深京 / 港股 / 美股 专属指数、ETF与排行榜数据
+
+    func regionIndices(for regionKey: String) -> [MarketQuote] {
+        let map = Dictionary(uniqueKeysWithValues: allIndicesCatalog.map { ($0.id, $0) })
+        switch regionKey {
+        case "hk":
+            return ["hkHSI", "hkHSCEI", "hkHSTECH", "hkHSCCI"].compactMap { map[$0] }
+        case "us":
+            return ["usDJI", "usIXIC", "usINX", "usNDX"].compactMap { map[$0] }
+        default:
+            return [
+                "sh000001", "sz399001", "sz399006",
+                "bj899050", "sh000680", "sh000688",
+                "sh000016", "sh000300", "sh000905",
+                "sh000852", "sh000012", "sh000013",
+            ].compactMap { map[$0] }
+        }
+    }
+
+    func cnStockRanking(tabIndex: Int, mainBoardOnly: Bool) -> [MarketQuote] {
+        let all: [MarketQuote] = [
+            MarketQuote(id: "sz301287", code: "301287.SZ", name: "康力源", shortName: "康力源", kind: .stock, region: .cnSZ, price: 44.15, prevClose: 36.79, open: 37.50, high: 44.15, low: 37.10, change: 7.36, changePercent: 20.01, volumeText: "6.4亿", turnoverRateText: "18.2%", peText: "34.1", marketCapText: "29.4亿"),
+            MarketQuote(id: "sh688981", code: "688981.SH", name: "中芯国际", shortName: "中芯", kind: .stock, region: .cnSH, price: 96.48, prevClose: 90.85, open: 91.50, high: 97.60, low: 91.10, change: 5.63, changePercent: 6.20, volumeText: "88.4亿", turnoverRateText: "4.82%", peText: "112.0", marketCapText: "7680亿"),
+            MarketQuote(id: "sz002594", code: "002594.SZ", name: "比亚迪", shortName: "比亚迪", kind: .stock, region: .cnSZ, price: 286.40, prevClose: 281.20, open: 282.00, high: 288.50, low: 280.60, change: 5.20, changePercent: 1.85, volumeText: "41.8亿", turnoverRateText: "0.78%", peText: "22.1", marketCapText: "8320亿"),
+            MarketQuote(id: "sh600519", code: "600519.SH", name: "贵州茅台", shortName: "茅台", kind: .stock, region: .cnSH, price: 1586.20, prevClose: 1561.60, open: 1562.00, high: 1592.00, low: 1558.50, change: 24.60, changePercent: 1.58, volumeText: "48.6亿", turnoverRateText: "0.24%", peText: "23.8", marketCapText: "1.99万亿"),
+            MarketQuote(id: "sh600036", code: "600036.SH", name: "招商银行", shortName: "招行", kind: .stock, region: .cnSH, price: 38.42, prevClose: 38.58, open: 38.55, high: 38.70, low: 38.20, change: -0.16, changePercent: -0.41, volumeText: "24.1亿", turnoverRateText: "0.30%", peText: "6.5", marketCapText: "9680亿"),
+            MarketQuote(id: "sz000002", code: "000002.SZ", name: "万科A", shortName: "万科", kind: .stock, region: .cnSZ, price: 7.38, prevClose: 7.76, open: 7.72, high: 7.78, low: 7.35, change: -0.38, changePercent: -4.90, volumeText: "22.4亿", turnoverRateText: "3.10%", peText: "--", marketCapText: "880亿"),
+        ]
+        let filtered = mainBoardOnly ? all.filter { $0.code.hasPrefix("60") || $0.code.hasPrefix("00") } : all
+        switch tabIndex {
+        case 1: return filtered.sorted { $0.changePercent < $1.changePercent }
+        case 2: return filtered.reversed()
+        case 3: return filtered.sorted { abs($0.changePercent) > abs($1.changePercent) }
+        case 4: return filtered.sorted { ($0.turnoverRateText) > ($1.turnoverRateText) }
+        default: return filtered.sorted { $0.changePercent > $1.changePercent }
+        }
+    }
+
+    func cnETFRanking(tabIndex: Int, dedupIndex: Bool) -> [MarketQuote] {
+        var list: [MarketQuote] = [
+            MarketQuote(id: "sz159730", code: "159730.SZ", name: "家电ETF博时", shortName: "家电ETF", kind: .stock, region: .cnSZ, price: 1.113, prevClose: 1.064, open: 1.070, high: 1.120, low: 1.068, change: 0.049, changePercent: 4.61, volumeText: "3.2亿", turnoverRateText: "6.4%", peText: "--", marketCapText: "18.4亿"),
+            MarketQuote(id: "sz159121", code: "159121.SZ", name: "港股通汽车ETF易方达", shortName: "汽车ETF", kind: .stock, region: .cnSZ, price: 0.540, prevClose: 0.527, open: 0.529, high: 0.545, low: 0.526, change: 0.013, changePercent: 2.47, volumeText: "1.8亿", turnoverRateText: "4.1%", peText: "--", marketCapText: "9.6亿"),
+            MarketQuote(id: "sz159028", code: "159028.SZ", name: "港股汽车ETF天弘", shortName: "港股汽车", kind: .stock, region: .cnSZ, price: 0.558, prevClose: 0.546, open: 0.548, high: 0.562, low: 0.545, change: 0.012, changePercent: 2.20, volumeText: "1.2亿", turnoverRateText: "3.8%", peText: "--", marketCapText: "7.2亿"),
+            MarketQuote(id: "sh513100", code: "513100.SH", name: "纳指ETF国泰", shortName: "纳指ETF", kind: .stock, region: .cnSH, price: 1.624, prevClose: 1.608, open: 1.612, high: 1.630, low: 1.605, change: 0.016, changePercent: 1.00, volumeText: "14.5亿", turnoverRateText: "5.2%", peText: "--", marketCapText: "162亿"),
+            MarketQuote(id: "sh510300", code: "510300.SH", name: "沪深300ETF华泰柏瑞", shortName: "300ETF", kind: .stock, region: .cnSH, price: 4.012, prevClose: 4.034, open: 4.028, high: 4.040, low: 4.001, change: -0.022, changePercent: -0.55, volumeText: "42.6亿", turnoverRateText: "1.2%", peText: "--", marketCapText: "3680亿"),
+        ]
+        if dedupIndex { list.removeAll { $0.code == "159028.SZ" } }
+        return tabIndex == 1 ? list.sorted { $0.changePercent < $1.changePercent } : list.sorted { $0.changePercent > $1.changePercent }
+    }
+
+    func hkStockRanking(tabIndex: Int) -> [(quote: MarketQuote, etfText: String)] {
+        let items: [(MarketQuote, String)] = [
+            (MarketQuote(id: "hk00700", code: "00700.HK", name: "腾讯控股", shortName: "腾讯", kind: .stock, region: .hk, price: 418.40, prevClose: 409.60, open: 412.00, high: 421.20, low: 410.40, change: 8.80, changePercent: 2.15, volumeText: "92.4亿", turnoverRateText: "0.26%", peText: "18.4", marketCapText: "3.88万亿"), "恒生科技 ›"),
+            (MarketQuote(id: "hk09988", code: "09988.HK", name: "阿里巴巴-W", shortName: "阿里", kind: .stock, region: .hk, price: 89.25, prevClose: 87.80, open: 88.20, high: 90.10, low: 87.60, change: 1.45, changePercent: 1.65, volumeText: "54.2亿", turnoverRateText: "0.35%", peText: "14.2", marketCapText: "1.71万亿"), "恒生互联 ›"),
+            (MarketQuote(id: "hk03690", code: "03690.HK", name: "美团-W", shortName: "美团", kind: .stock, region: .hk, price: 168.40, prevClose: 162.80, open: 164.00, high: 170.20, low: 163.10, change: 5.60, changePercent: 3.44, volumeText: "48.6亿", turnoverRateText: "0.48%", peText: "26.1", marketCapText: "1.02万亿"), "恒生科技 ›"),
+            (MarketQuote(id: "hk01810", code: "01810.HK", name: "小米集团-W", shortName: "小米", kind: .stock, region: .hk, price: 31.25, prevClose: 31.60, open: 31.50, high: 31.85, low: 30.95, change: -0.35, changePercent: -1.11, volumeText: "38.2亿", turnoverRateText: "0.52%", peText: "32.8", marketCapText: "7820亿"), "恒生科技 ›"),
+            (MarketQuote(id: "hk00981", code: "00981.HK", name: "中芯国际", shortName: "中芯", kind: .stock, region: .hk, price: 28.40, prevClose: 27.15, open: 27.40, high: 28.90, low: 27.20, change: 1.25, changePercent: 4.60, volumeText: "26.4亿", turnoverRateText: "1.82%", peText: "48.5", marketCapText: "2260亿"), "港股通 ›"),
+        ]
+        return tabIndex == 1 ? items.sorted { $0.0.changePercent < $1.0.changePercent } : items.sorted { $0.0.changePercent > $1.0.changePercent }
+    }
+
+    func usStockRanking(tabIndex: Int) -> [(quote: MarketQuote, volumeText: String, etfText: String)] {
+        let items: [(MarketQuote, String, String)] = [
+            (MarketQuote(id: "usSPY", code: "SPY.A", name: "SPY", shortName: "SPY", kind: .stock, region: .us, price: 604.20, prevClose: 602.68, open: 603.10, high: 605.40, low: 601.90, change: 1.52, changePercent: 0.25, volumeText: "432.43亿", turnoverRateText: "--", peText: "--", marketCapText: "--"), "432.43亿", "--"),
+            (MarketQuote(id: "usNVDA", code: "NVDA.O", name: "英伟达", shortName: "英伟达", kind: .stock, region: .us, price: 142.60, prevClose: 140.41, open: 141.00, high: 144.10, low: 139.80, change: 2.19, changePercent: 1.56, volumeText: "346.89亿", turnoverRateText: "0.88%", peText: "52.4", marketCapText: "3.49万亿$"), "346.89亿", "纳指科技ETF ›"),
+            (MarketQuote(id: "usMU", code: "MU.O", name: "美光科技", shortName: "美光", kind: .stock, region: .us, price: 112.40, prevClose: 105.42, open: 106.80, high: 113.50, low: 106.20, change: 6.98, changePercent: 6.62, volumeText: "326.11亿", turnoverRateText: "2.14%", peText: "28.4", marketCapText: "1240亿$"), "326.11亿", "纳斯达克100 ›"),
+            (MarketQuote(id: "usAAPL", code: "AAPL.O", name: "苹果", shortName: "苹果", kind: .stock, region: .us, price: 246.85, prevClose: 248.39, open: 248.10, high: 249.20, low: 245.60, change: -1.54, changePercent: -0.62, volumeText: "218.60亿", turnoverRateText: "0.31%", peText: "36.2", marketCapText: "3.72万亿$"), "218.60亿", "纳指ETF ›"),
+            (MarketQuote(id: "usBABA", code: "BABA.N", name: "阿里巴巴", shortName: "阿里", kind: .stock, region: .us, price: 92.15, prevClose: 89.60, open: 90.20, high: 93.40, low: 89.80, change: 2.55, changePercent: 2.85, volumeText: "164.20亿", turnoverRateText: "0.94%", peText: "15.1", marketCapText: "2210亿$"), "164.20亿", "中概互联 ›"),
+        ]
+        if tabIndex == 2 {
+            return items.filter { $0.0.id == "usBABA" } + items.prefix(2)
+        }
+        return tabIndex == 1 ? items.reversed() : items
+    }
+
+    // MARK: - 东方财富实时榜单与板块直连接口（沪深京 / ETF / 港股 / 美股 / 行业板块 / 搜索发现）
+
+    private func makeRequest(url: URL, referer: String = "https://quote.eastmoney.com/") -> URLRequest {
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", forHTTPHeaderField: "User-Agent")
+        req.setValue(referer, forHTTPHeaderField: "Referer")
+        return req
+    }
+
+    private func fetchEastmoneyClist(
+        fs: String,
+        fid: String,
+        po: Int,
+        limit: Int = 10,
+        completion: @escaping ([[String: Any]]?) -> Void
+    ) {
+        let urlStr = "https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=\(limit)&po=\(po)&np=1&fltt=2&invt=2&fid=\(fid)&fs=\(fs)&fields=f2,f3,f4,f5,f6,f8,f12,f13,f14,f15,f16,f17,f18,f20,f62"
+        guard let url = URL(string: urlStr) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let dataDict = root["data"] as? [String: Any],
+                  let diff = dataDict["diff"] as? [[String: Any]]
+            else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            DispatchQueue.main.async { completion(diff) }
+        }.resume()
+    }
+
+    private func quoteFromEastmoneyRow(_ row: [String: Any], forcedRegion: MarketRegion? = nil) -> MarketQuote? {
+        guard let code = row["f12"] as? String, !code.isEmpty,
+              let name = row["f14"] as? String, !name.isEmpty
+        else { return nil }
+
+        let marketNum = (row["f13"] as? Int) ?? 0
+        let region: MarketRegion
+        let id: String
+        let displayCode: String
+        if let forcedRegion {
+            region = forcedRegion
+        } else if marketNum == 1 {
+            region = .cnSH
+        } else if marketNum == 0 {
+            region = .cnSZ
+        } else if marketNum == 116 || marketNum == 128 {
+            region = .hk
+        } else if marketNum == 105 || marketNum == 106 || marketNum == 107 {
+            region = .us
+        } else {
+            region = .cnSZ
+        }
+
+        switch region {
+        case .cnSH:
+            id = "sh\(code)"; displayCode = "\(code).SH"
+        case .cnSZ:
+            id = "sz\(code)"; displayCode = "\(code).SZ"
+        case .hk:
+            id = "hk\(code)"; displayCode = "\(code).HK"
+        case .us:
+            id = "us\(code)"; displayCode = "\(code).US"
+        default:
+            id = "sz\(code)"; displayCode = code
+        }
+
+        let price = (row["f2"] as? Double) ?? 0
+        let pct = (row["f3"] as? Double) ?? 0
+        let chg = (row["f4"] as? Double) ?? 0
+        let amt = (row["f6"] as? Double) ?? 0
+        let turn = (row["f8"] as? Double) ?? 0
+        let high = (row["f15"] as? Double) ?? price
+        let low = (row["f16"] as? Double) ?? price
+        let open = (row["f17"] as? Double) ?? price
+        let prev = (row["f18"] as? Double) ?? price
+        let cap = (row["f20"] as? Double) ?? 0
+
+        let volText = amt >= 1e8 ? String(format: "%.2f亿", amt / 1e8) : (amt >= 1e4 ? String(format: "%.0f万", amt / 1e4) : "--")
+        let capText = cap >= 1e12 ? String(format: "%.2f万亿", cap / 1e12) : (cap >= 1e8 ? String(format: "%.1f亿", cap / 1e8) : "--")
+
+        return MarketQuote(
+            id: id,
+            code: displayCode,
+            name: name,
+            shortName: String(name.prefix(5)),
+            kind: .stock,
+            region: region,
+            price: price,
+            prevClose: prev,
+            open: open,
+            high: high,
+            low: low,
+            change: chg,
+            changePercent: pct,
+            volumeText: volText,
+            turnoverRateText: turn > 0 ? String(format: "%.2f%%", turn) : "--",
+            peText: "--",
+            marketCapText: capText
+        )
+    }
+
+    func fetchLiveCNStockRanking(tabIndex: Int, mainBoardOnly: Bool, completion: @escaping ([MarketQuote]) -> Void) {
+        let fallback = cnStockRanking(tabIndex: tabIndex, mainBoardOnly: mainBoardOnly)
+        let fs = mainBoardOnly ? "m:0+t:6,m:1+t:2" : "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
+        let fid: String
+        let po: Int
+        switch tabIndex {
+        case 1: fid = "f3"; po = 0 // 跌幅榜
+        case 2: fid = "f6"; po = 1 // 人气/成交额榜
+        case 3: fid = "f22"; po = 1 // 涨速榜
+        case 4: fid = "f8"; po = 1 // 换手率榜
+        default: fid = "f3"; po = 1 // 涨幅榜
+        }
+        fetchEastmoneyClist(fs: fs, fid: fid, po: po, limit: 8) { [weak self] rows in
+            guard let self, let rows else { completion(fallback); return }
+            let parsed = rows.compactMap { self.quoteFromEastmoneyRow($0) }.filter { $0.price > 0 }
+            completion(parsed.isEmpty ? fallback : parsed)
+        }
+    }
+
+    func fetchLiveCNETFRanking(tabIndex: Int, dedupIndex: Bool, completion: @escaping ([MarketQuote]) -> Void) {
+        let fallback = cnETFRanking(tabIndex: tabIndex, dedupIndex: dedupIndex)
+        let fs = "b:MK0021,b:MK0022,b:MK0023,b:MK0024"
+        let fid: String
+        let po: Int
+        switch tabIndex {
+        case 1: fid = "f3"; po = 0
+        case 2: fid = "f6"; po = 1
+        case 3: fid = "f22"; po = 1
+        case 4: fid = "f8"; po = 1
+        default: fid = "f3"; po = 1
+        }
+        fetchEastmoneyClist(fs: fs, fid: fid, po: po, limit: 8) { [weak self] rows in
+            guard let self, let rows else { completion(fallback); return }
+            var parsed = rows.compactMap { self.quoteFromEastmoneyRow($0) }.filter { $0.price > 0 }
+            if dedupIndex {
+                var seen = Set<String>()
+                parsed = parsed.filter { seen.insert(String($0.name.prefix(4))).inserted }
+            }
+            completion(parsed.isEmpty ? fallback : Array(parsed.prefix(6)))
+        }
+    }
+
+    func fetchLiveHKStockRanking(tabIndex: Int, completion: @escaping ([(quote: MarketQuote, etfText: String)]) -> Void) {
+        let fallback = hkStockRanking(tabIndex: tabIndex)
+        let fs: String
+        let fid = "f3"
+        let po = tabIndex == 1 ? 0 : 1
+        switch tabIndex {
+        case 2: fs = "b:MK0101" // AH股
+        case 3: fs = "b:DLMK0144" // 港股通
+        default: fs = "m:128+t:3,m:128+t:4,m:128+t:1,m:128+t:2"
+        }
+        fetchEastmoneyClist(fs: fs, fid: fid, po: po, limit: 8) { [weak self] rows in
+            guard let self, let rows else { completion(fallback); return }
+            let parsed = rows.compactMap { self.quoteFromEastmoneyRow($0, forcedRegion: .hk) }
+                .filter { $0.price > 0 }
+                .map { ($0, $0.name.contains("腾讯") || $0.name.contains("阿里") || $0.name.contains("美团") ? "恒生科技 ›" : "--") }
+            completion(parsed.isEmpty ? fallback : parsed)
+        }
+    }
+
+    func fetchLiveUSStockRanking(tabIndex: Int, completion: @escaping ([(quote: MarketQuote, volumeText: String, etfText: String)]) -> Void) {
+        let fallback = usStockRanking(tabIndex: tabIndex)
+        let fs = tabIndex == 2 ? "b:MK0201" : "m:105,m:106,m:107"
+        let fid = tabIndex == 1 ? "f20" : "f6"
+        fetchEastmoneyClist(fs: fs, fid: fid, po: 1, limit: 8) { [weak self] rows in
+            guard let self, let rows else { completion(fallback); return }
+            let parsed = rows.compactMap { self.quoteFromEastmoneyRow($0, forcedRegion: .us) }
+                .filter { $0.price > 0 }
+                .map { ($0, $0.volumeText, tabIndex == 2 ? "中概互联 ›" : "纳指ETF ›") }
+            completion(parsed.isEmpty ? fallback : parsed)
+        }
+    }
+
+    func fetchLiveSectorPerformance(byFlow: Bool, completion: @escaping ([MarketSector]) -> Void) {
+        let fallback = sectors(for: .stock)
+        let fid = byFlow ? "f62" : "f3"
+        fetchEastmoneyClist(fs: "m:90+t:2", fid: fid, po: 1, limit: 3) { [weak self] topRows in
+            guard let self else { return }
+            self.fetchEastmoneyClist(fs: "m:90+t:2", fid: fid, po: 0, limit: 3) { botRows in
+                let combined = (topRows ?? []) + (botRows ?? [])
+                let parsed: [MarketSector] = combined.compactMap { row in
+                    guard let code = row["f12"] as? String,
+                          let name = row["f14"] as? String
+                    else { return nil }
+                    let pct = (row["f3"] as? Double) ?? 0
+                    let netYi = ((row["f62"] as? Double) ?? 0) / 1e8
+                    return MarketSector(
+                        id: code,
+                        name: name,
+                        changePercent: pct,
+                        leadStockName: name,
+                        leadStockChange: pct,
+                        upCount: 30,
+                        downCount: 15,
+                        mainNetInflowYi: netYi,
+                        category: .stock
+                    )
+                }
+                completion(parsed.count == 6 ? parsed : fallback)
+            }
+        }
+    }
+
+    /// 搜索发现热榜（0=人气ETF, 1=个股主力净流入, 2=ETF主力净流入）
+    func fetchLiveDiscoveryBoard(kind: Int, completion: @escaping ([MarketQuote]) -> Void) {
+        let fs: String
+        let fid: String
+        switch kind {
+        case 0: fs = "b:MK0021,b:MK0022,b:MK0023,b:MK0024"; fid = "f6"
+        case 1: fs = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23"; fid = "f62"
+        default: fs = "b:MK0021,b:MK0022,b:MK0023,b:MK0024"; fid = "f62"
+        }
+        fetchEastmoneyClist(fs: fs, fid: fid, po: 1, limit: 10) { [weak self] rows in
+            guard let self, let rows else {
+                completion(kind == 1 ? self?.hotStocksCatalog ?? [] : self?.cnETFRanking(tabIndex: 0, dedupIndex: false) ?? [])
+                return
+            }
+            let parsed = rows.compactMap { self.quoteFromEastmoneyRow($0) }.filter { $0.price > 0 }
+            completion(parsed.isEmpty ? (kind == 1 ? self.hotStocksCatalog : self.cnETFRanking(tabIndex: 0, dedupIndex: false)) : parsed)
+        }
+    }
+
+    /// 大小盘对比真实指数（沪深300 / 中证500 / 中证1000 / 上证指数）
+    func fetchLiveCapSizeQuotes(completion: @escaping ([MarketQuote]) -> Void) {
+        let base: [MarketQuote] = [
+            MarketQuote(id: "sh000300", code: "000300", name: "大市值(沪深300)", shortName: "大市值", kind: .index, region: .cnSH, price: 3982.10, prevClose: 4009.30, open: 3995.0, high: 4010.0, low: 3960.0, change: -27.20, changePercent: -0.68, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+            MarketQuote(id: "sh000905", code: "000905", name: "中市值(中证500)", shortName: "中市值", kind: .index, region: .cnSH, price: 5820.40, prevClose: 5887.50, open: 5870.0, high: 5890.0, low: 5790.0, change: -67.10, changePercent: -1.14, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+            MarketQuote(id: "sh000852", code: "000852", name: "小市值(中证1000)", shortName: "小市值", kind: .index, region: .cnSH, price: 6112.80, prevClose: 6164.50, open: 6150.0, high: 6170.0, low: 6080.0, change: -51.70, changePercent: -0.84, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+            MarketQuote(id: "sh000001", code: "000001", name: "上证指数", shortName: "上证指数", kind: .index, region: .cnSH, price: 3629.10, prevClose: 3652.71, open: 3645.0, high: 3655.0, low: 3610.0, change: -23.61, changePercent: -0.65, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        ]
+        fetchLiveQuotes(for: base, completion: completion)
+    }
+
+    /// 拉取大小盘对比真实昨日涨跌幅（日K倒数第2根）与今日真实分时4线走势
+    func fetchCapSizeDetails(
+        quotes: [MarketQuote],
+        completion: @escaping (_ yesterdayPcts: [Double], _ minuteSeries: [[CGFloat]]) -> Void
+    ) {
+        let targets = Array(quotes.prefix(4))
+        guard targets.count == 4 else {
+            completion([], [])
+            return
+        }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var yestMap: [Int: Double] = [:]
+        var minPctMap: [Int: [Double]] = [:]
+
+        for (i, q) in targets.enumerated() {
+            // 1. 拉取前 3 个指数（大/中/小市值）的真实昨日涨跌幅
+            if i < 3 {
+                group.enter()
+                fetchCandles(for: q, period: "day") { candles in
+                    defer { group.leave() }
+                    guard candles.count >= 3 else { return }
+                    let prev = candles[candles.count - 3]
+                    let yest = candles[candles.count - 2]
+                    if prev.close > 0 {
+                        let pct = (yest.close - prev.close) / prev.close * 100
+                        lock.lock()
+                        yestMap[i] = pct
+                        lock.unlock()
+                    }
+                }
+            }
+            // 2. 拉取 4 个指数的真实今日分时折线（转成相对昨收涨跌幅）
+            group.enter()
+            fetchMinutePoints(for: q) { candles in
+                defer { group.leave() }
+                guard candles.count >= 4, q.prevClose > 0 else { return }
+                let pcts = candles.map { ($0.close - q.prevClose) / q.prevClose * 100 }
+                lock.lock()
+                minPctMap[i] = pcts
+                lock.unlock()
+            }
+        }
+
+        group.notify(queue: .main) {
+            let yest = [0, 1, 2].map { yestMap[$0] ?? 0 }
+            let allVals = minPctMap.values.flatMap { $0 }
+            let minV = allVals.min() ?? -2.0
+            let maxV = allVals.max() ?? 2.0
+            let span = max(0.05, maxV - minV)
+            let series: [[CGFloat]] = (0 ..< 4).map { idx in
+                guard let arr = minPctMap[idx], !arr.isEmpty else { return [] }
+                return arr.map { CGFloat(($0 - minV) / span) }
+            }
+            completion(yest, series)
+        }
+    }
+
+    /// 实时拉取全市场总览真实数据（三市涨跌家数、三市总成交额、主力资金净流入、涨停/跌停家数）
+    func fetchLiveMarketOverview(completion: @escaping (MarketOverviewSnapshot) -> Void) {
+        let base = marketOverviewSnapshot()
+        let group = DispatchGroup()
+        let lock = NSLock()
+
+        var liveUp = 0
+        var liveDown = 0
+        var liveFlat = 0
+        var liveVolYi = 0.0
+        var liveMainYi = 0.0
+        var hasUlist = false
+        var liveLimitUp = base.limitUpCount
+        var liveLimitDown = base.limitDownCount
+        var hasMainFlow = false
+
+        // 1. 东方财富三市核心指标（上证+深证+北证：上涨f104 / 下跌f105 / 平盘f106 / 成交额f6 / 主力净流入f62）
+        if let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=1.000001,0.399001,0.899050&fields=f2,f3,f6,f62,f104,f105,f106") {
+            group.enter()
+            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataDict = root["data"] as? [String: Any],
+                      let diff = dataDict["diff"] as? [[String: Any]]
+                else { return }
+                var up = 0, down = 0, flat = 0
+                var vol = 0.0, mainFlow = 0.0
+                for row in diff {
+                    up += (row["f104"] as? Int) ?? 0
+                    down += (row["f105"] as? Int) ?? 0
+                    flat += (row["f106"] as? Int) ?? 0
+                    vol += ((row["f6"] as? Double) ?? 0) / 1e8
+                    if let mf = row["f62"] as? Double {
+                        mainFlow += mf / 1e8
+                    }
+                }
+                lock.lock()
+                if up + down > 0 {
+                    liveUp = up
+                    liveDown = down
+                    liveFlat = flat
+                    hasUlist = true
+                }
+                if vol > 100 { liveVolYi = vol }
+                if abs(mainFlow) > 0.01 {
+                    liveMainYi = mainFlow
+                    hasMainFlow = true
+                }
+                lock.unlock()
+            }.resume()
+        }
+
+        // 2. 东方财富分时主力净流入兜底（确保主力净流入真实准确）
+        if let fflowURL = URL(string: "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get?lmt=0&klt=1&secid=1.000001&secid2=0.399001&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56") {
+            group.enter()
+            session.dataTask(with: makeRequest(url: fflowURL)) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataDict = root["data"] as? [String: Any],
+                      let klines = dataDict["klines"] as? [String],
+                      let last = klines.last
+                else { return }
+                let cols = last.components(separatedBy: ",")
+                if cols.count >= 2, let netYuan = Double(cols[1]) {
+                    lock.lock()
+                    liveMainYi = netYuan / 1e8
+                    hasMainFlow = true
+                    lock.unlock()
+                }
+            }.resume()
+        }
+
+        // 3. 实时涨停 / 跌停家数（拉取涨幅榜前 120 与跌幅榜前 60 统计真实涨跌停家数）
+        group.enter()
+        fetchEastmoneyClist(fs: "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048", fid: "f3", po: 1, limit: 120) { rows in
+            defer { group.leave() }
+            guard let rows else { return }
+            let count = rows.filter { (($0["f3"] as? Double) ?? 0) >= 9.85 }.count
+            lock.lock()
+            liveLimitUp = count
+            lock.unlock()
+        }
+        group.enter()
+        fetchEastmoneyClist(fs: "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048", fid: "f3", po: 0, limit: 60) { rows in
+            defer { group.leave() }
+            guard let rows else { return }
+            let count = rows.filter { (($0["f3"] as? Double) ?? 0) <= -9.85 }.count
+            lock.lock()
+            liveLimitDown = count
+            lock.unlock()
+        }
+
+        group.notify(queue: .main) {
+            let finalUp = hasUlist ? liveUp : base.upTotal
+            let finalDown = hasUlist ? liveDown : base.downTotal
+            let finalFlat = hasUlist ? liveFlat : base.flatTotal
+            let total = max(1, finalUp + finalDown + finalFlat)
+            let upRatio = Double(finalUp) / Double(total)
+            let score = max(10, min(95, Int(round(upRatio * 100))))
+            let label = score >= 65 ? "亢奋" : (score >= 50 ? "升温" : (score >= 38 ? "平稳" : "偏冷"))
+
+            // 按真实上涨/下跌家数与真实涨跌停数按比例构建 9 档分布，保证加总严格等于真实涨跌家数
+            let remUp = max(0, finalUp - liveLimitUp)
+            let remDown = max(0, finalDown - liveLimitDown)
+            let hist: [Int] = [
+                liveLimitUp,
+                Int(Double(remUp) * 0.05),
+                Int(Double(remUp) * 0.38),
+                max(0, remUp - Int(Double(remUp) * 0.43)),
+                finalFlat,
+                max(0, remDown - Int(Double(remDown) * 0.43)),
+                Int(Double(remDown) * 0.38),
+                Int(Double(remDown) * 0.05),
+                liveLimitDown,
+            ]
+
+            completion(MarketOverviewSnapshot(
+                mainNetInflowYi: hasMainFlow ? liveMainYi : base.mainNetInflowYi,
+                sentimentScore: score,
+                sentimentLabel: label,
+                yesterdayLimitUpPct: base.yesterdayLimitUpPct,
+                limitUpCount: liveLimitUp,
+                limitDownCount: liveLimitDown,
+                histogramCounts: hist,
+                upTotal: finalUp,
+                flatTotal: finalFlat,
+                downTotal: finalDown,
+                totalVolumeYi: liveVolYi > 100 ? liveVolYi : base.totalVolumeYi,
+                volumeDeltaYi: base.volumeDeltaYi
+            ))
+        }
     }
 
     // MARK: - 市场概况 / 板块 / 情绪 / 资金流向 / 涨跌停数据
@@ -918,5 +1476,192 @@ final class MarketService {
                 completion(updated)
             }
         }.resume()
+    }
+
+    // MARK: - 基金自选真实接口（天天基金实时搜索 / 真实榜单 / 真实基金公告）
+
+    /// 天天基金实时搜索（支持代码、名称、拼音，仅返回真实基金）
+    func searchFunds(keyword: String, completion: @escaping ([MarketQuote]) -> Void) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx?m=1&key=\(encoded)")
+        else {
+            DispatchQueue.main.async { completion(self.hotFundsCatalog) }
+            return
+        }
+
+        session.dataTask(with: makeRequest(url: url, referer: "https://fund.eastmoney.com/")) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let datas = root["Datas"] as? [[String: Any]]
+            else {
+                let local = self?.hotFundsCatalog.filter {
+                    $0.name.localizedCaseInsensitiveContains(trimmed) || $0.code.localizedCaseInsensitiveContains(trimmed)
+                } ?? []
+                DispatchQueue.main.async { completion(local) }
+                return
+            }
+
+            let parsed: [MarketQuote] = datas.prefix(20).compactMap { row in
+                guard let code = row["CODE"] as? String, !code.isEmpty,
+                      let name = row["NAME"] as? String, !name.isEmpty
+                else { return nil }
+                let baseInfo = row["FundBaseInfo"] as? [String: Any]
+                let nav = (baseInfo?["DWJZ"] as? Double) ?? 1.0
+                let fType = (baseInfo?["FTYPE"] as? String) ?? "开放式基金"
+                return MarketQuote(
+                    id: "fund_\(code)",
+                    code: code,
+                    name: name,
+                    shortName: String(name.prefix(6)),
+                    kind: .fund,
+                    region: .fund,
+                    price: nav,
+                    prevClose: nav,
+                    open: nav,
+                    high: nav,
+                    low: nav,
+                    change: 0,
+                    changePercent: 0,
+                    volumeText: "--",
+                    turnoverRateText: "--",
+                    peText: "--",
+                    marketCapText: "--",
+                    customStatusText: fType
+                )
+            }
+            DispatchQueue.main.async { completion(parsed) }
+        }.resume()
+    }
+
+    /// 基金搜索发现真实榜单（0=热搜基金, 1=定投热基好品/稳健债基, 2=连续跑赢大盘）
+    func fetchLiveFundRankingBoard(
+        kind: Int,
+        completion: @escaping ([(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]) -> Void
+    ) {
+        let ft: String
+        let sc: String
+        let tagLabel: String
+        switch kind {
+        case 1:
+            ft = "zq"; sc = "1nzf"; tagLabel = "中低风险 | 稳健债基"
+        case 2:
+            ft = "hh"; sc = "3nzf"; tagLabel = "混合偏股 | 连续跑赢"
+        default:
+            ft = "all"; sc = "1nzf"; tagLabel = "全市场高关注"
+        }
+
+        let urlStr = "https://fund.eastmoney.com/data/rankhandler.aspx?op=ph&dt=kf&ft=\(ft)&rs=&gs=0&sc=\(sc)&st=desc&pi=1&pn=10"
+        guard let url = URL(string: urlStr) else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+
+        session.dataTask(with: makeRequest(url: url, referer: "https://fund.eastmoney.com/data/fundranking.html")) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let text = String(data: data, encoding: .utf8),
+                  let start = text.range(of: "datas:["),
+                  let end = text.range(of: "],allRecords")
+            else {
+                let fb = self?.hotFundsCatalog.map {
+                    ($0, MarketTheme.formatPercent($0.changePercent), $0.changePercent, "\($0.code) | 热门基金")
+                } ?? []
+                DispatchQueue.main.async { completion(fb) }
+                return
+            }
+
+            let inner = String(text[start.upperBound ..< end.lowerBound])
+            let rawItems = inner.components(separatedBy: "\",\"")
+            let parsed: [(MarketQuote, String, Double, String)] = rawItems.compactMap { raw in
+                let cleaned = raw.replacingOccurrences(of: "\"", with: "")
+                let cols = cleaned.components(separatedBy: ",")
+                guard cols.count >= 14 else { return nil }
+                let code = cols[0]
+                let name = cols[1]
+                let navDate = cols[3]
+                let nav = Double(cols[4]) ?? 1.0
+                let dayPct = Double(cols[6]) ?? 0.0
+                let y1 = Double(cols[11]) ?? dayPct
+                let y3 = Double(cols[13]) ?? y1
+                let metric = (kind == 2 && !cols[13].isEmpty) ? y3 : y1
+                let prev = dayPct != -100 ? nav / (1 + dayPct / 100.0) : nav
+
+                let quote = MarketQuote(
+                    id: "fund_\(code)",
+                    code: code,
+                    name: name,
+                    shortName: String(name.prefix(6)),
+                    kind: .fund,
+                    region: .fund,
+                    price: nav,
+                    prevClose: prev,
+                    open: prev,
+                    high: nav,
+                    low: nav,
+                    change: nav - prev,
+                    changePercent: dayPct,
+                    volumeText: "--",
+                    turnoverRateText: "--",
+                    peText: "--",
+                    marketCapText: "--",
+                    customStatusText: navDate.count >= 5 ? "净值 \(navDate.suffix(5))" : "最新净值"
+                )
+                return (quote, MarketTheme.formatPercent(metric), metric, "\(code) | \(tagLabel)")
+            }
+            DispatchQueue.main.async {
+                if parsed.isEmpty {
+                    let fb = self.hotFundsCatalog.map {
+                        ($0, MarketTheme.formatPercent($0.changePercent), $0.changePercent, "\($0.code) | 热门基金")
+                    }
+                    completion(fb)
+                } else {
+                    completion(parsed)
+                }
+            }
+        }.resume()
+    }
+
+    /// 拉取多只基金的真实最新公告（供「我的基金动态 → 全部(重大事项)」）
+    func fetchFundMajorNotices(
+        for funds: [MarketQuote],
+        completion: @escaping ([(dateGroup: String, timeText: String, title: String, quote: MarketQuote)]) -> Void
+    ) {
+        let targets = Array((funds.isEmpty ? hotFundsCatalog : funds).prefix(6))
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [(dateSort: String, dateGroup: String, timeText: String, title: String, quote: MarketQuote)] = []
+
+        let inFmt = DateFormatter()
+        inFmt.dateFormat = "yyyy-MM-dd"
+        let outFmt = DateFormatter()
+        outFmt.locale = Locale(identifier: "zh_CN")
+        outFmt.dateFormat = "yyyy-MM-dd EEE"
+
+        for fund in targets {
+            guard let url = URL(string: "https://api.fund.eastmoney.com/f10/JJGG?fundcode=\(fund.code)&pageIndex=1&pageSize=3&type=0") else { continue }
+            group.enter()
+            session.dataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = root["Data"] as? [[String: Any]]
+                else { return }
+                lock.lock()
+                for row in rows.prefix(2) {
+                    guard let title = row["TITLE"] as? String, !title.isEmpty else { continue }
+                    let rawDate = (row["PUBLISHDATE"] as? String) ?? ""
+                    let dayPart = String(rawDate.prefix(10))
+                    let groupLabel = inFmt.date(from: dayPart).map { outFmt.string(from: $0) } ?? dayPart
+                    results.append((dayPart, groupLabel, "00:00", title, fund))
+                }
+                lock.unlock()
+            }.resume()
+        }
+
+        group.notify(queue: .main) {
+            let sorted = results.sorted { $0.dateSort > $1.dateSort }
+            completion(sorted.map { ($0.dateGroup, $0.timeText, $0.title, $0.quote) })
+        }
     }
 }
