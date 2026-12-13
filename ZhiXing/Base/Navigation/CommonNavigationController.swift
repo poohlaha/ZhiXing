@@ -61,6 +61,28 @@ class CommonNavigationController:
         willShow viewController: UIViewController,
         animated _: Bool
     ) {
+        // 非根页面若未手动配置返回按钮，自动统一替换为公共无文字返回图标，避免出现系统 "Back"
+        if viewControllers.first !== viewController,
+           !viewController.navigationItem.hidesBackButton,
+           viewController.navigationItem.leftBarButtonItem == nil
+        {
+            viewController.navigationItem.hidesBackButton = true
+            let backAction = NavigationAction(
+                imageName: "chevron.backward",
+                accessibilityLabel: "返回",
+                action: { [weak viewController] in
+                    viewController?.navigationController?.popViewController(animated: true)
+                },
+                pointSize: 17,
+                weight: .regular,
+                tintColor: .label
+            )
+            viewController.navigationItem.leftBarButtonItem = makeBarButton(
+                action: backAction,
+                horizontalAlignment: .leading
+            )
+        }
+
         AppFontManager.shared.apply(to: viewController.view)
     }
 

@@ -377,6 +377,10 @@ final class MineHeaderSkinBackdropView: UIView {
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
+        imageView.setContentHuggingPriority(.init(1), for: .horizontal)
+        imageView.setContentHuggingPriority(.init(1), for: .vertical)
+        imageView.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.init(1), for: .vertical)
         imageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(imageView)
 

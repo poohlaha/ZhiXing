@@ -804,10 +804,14 @@ final class MainTabBarController: UITabBarController {
         )
 
         // 行情
-        let market = createTab(
+        let marketViewController = MarketHomeViewController()
+        let market = CommonNavigationController(
+            rootViewController: marketViewController
+        )
+        market.tabBarItem = UITabBarItem(
             title: "行情",
-            image: "chart.line.uptrend.xyaxis",
-            selectedImage: "chart.line.uptrend.xyaxis"
+            image: UIImage(systemName: "chart.line.uptrend.xyaxis"),
+            selectedImage: UIImage(systemName: "chart.line.uptrend.xyaxis")
         )
 
         // 我的
