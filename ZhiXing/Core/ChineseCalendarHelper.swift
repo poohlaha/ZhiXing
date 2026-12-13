@@ -10,10 +10,10 @@ import Foundation
 /// 单日日历农历/节气/节日信息
 struct ChineseDayInfo {
     enum Kind {
-        case festival   // 公历或农历节日（如 元旦、春节、中秋、圣诞）
-        case solarTerm  // 二十四节气（如 小雪、大雪、冬至、清明）
+        case festival // 公历或农历节日（如 元旦、春节、中秋、圣诞）
+        case solarTerm // 二十四节气（如 小雪、大雪、冬至、清明）
         case lunarMonth // 农历初一（显示月份名，如 正月、冬月、腊月）
-        case lunarDay   // 普通农历日期（如 初二、十五、廿三）
+        case lunarDay // 普通农历日期（如 初二、十五、廿三）
     }
 
     let text: String

@@ -20,7 +20,7 @@ final class MyTodosViewController: UIViewController {
 
     private var currentFilter: HomeTodoFilter = .all
     private var selectedDate: Date?
-    private var displayAnchorDate: Date = Date()
+    private var displayAnchorDate: Date = .init()
     private var isCalendarExpanded = false
     private var dayGroups: [HomeTodoDayGroup] = []
     private var dayStatusMap: [Date: HomeTodoDayStatus] = [:]
@@ -1004,7 +1004,7 @@ final class MyTodosViewController: UIViewController {
         if let selectedDate, calendar.isDate(selectedDate, inSameDayAs: tappedDate) {
             self.selectedDate = nil
         } else {
-            self.selectedDate = tappedDate
+            selectedDate = tappedDate
             displayAnchorDate = tappedDate
         }
         reloadAllData()
@@ -1037,15 +1037,15 @@ final class MyTodosViewController: UIViewController {
 // MARK: - UITableViewDataSource & UITableViewDelegate
 
 extension MyTodosViewController: UITableViewDataSource, UITableViewDelegate {
-    func numberOfSections(in tableView: UITableView) -> Int {
+    func numberOfSections(in _: UITableView) -> Int {
         dayGroups.count
     }
 
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         dayGroups[section].items.count
     }
 
-    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    func tableView(_: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         let group = dayGroups[section]
         let header = UIView()
 
@@ -1110,7 +1110,7 @@ extension MyTodosViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
         let group = dayGroups[indexPath.section]
@@ -1170,7 +1170,7 @@ private final class MyTodoTableViewCell: UITableViewCell {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -1366,7 +1366,7 @@ private final class YearMonthPickerViewController: UIViewController, UIPickerVie
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -1464,19 +1464,19 @@ private final class YearMonthPickerViewController: UIViewController, UIPickerVie
 
     // MARK: - UIPickerViewDataSource & UIPickerViewDelegate
 
-    func numberOfComponents(in pickerView: UIPickerView) -> Int {
+    func numberOfComponents(in _: UIPickerView) -> Int {
         2
     }
 
-    func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
+    func pickerView(_: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
         component == 0 ? years.count : months.count
     }
 
-    func pickerView(_ pickerView: UIPickerView, titleForRow row: Int, forComponent component: Int) -> String? {
+    func pickerView(_: UIPickerView, titleForRow row: Int, forComponent component: Int) -> String? {
         component == 0 ? "\(years[row])年" : "\(months[row])月"
     }
 
-    func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
+    func pickerView(_: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
         if component == 0 {
             selectedYear = years[row]
         } else {

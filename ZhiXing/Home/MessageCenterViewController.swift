@@ -220,7 +220,7 @@ final class MessageCenterViewController: UIViewController {
 // MARK: - UITableViewDataSource & UITableViewDelegate
 
 extension MessageCenterViewController: UITableViewDataSource, UITableViewDelegate {
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
         messages.count
     }
 
@@ -255,7 +255,7 @@ extension MessageCenterViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
         let message = messages[indexPath.row]
@@ -288,7 +288,7 @@ private final class MessageRowCell: UITableViewCell {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 

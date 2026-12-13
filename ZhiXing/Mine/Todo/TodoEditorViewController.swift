@@ -37,7 +37,7 @@ final class TodoEditorViewController: UIViewController {
     var onSaved: (() -> Void)?
     var onDeleted: (() -> Void)?
 
-    // 星期顺序：周一(2) ~ 周六(7)、周日(1)
+    /// 星期顺序：周一(2) ~ 周六(7)、周日(1)
     private let orderedWeekdays: [(weekday: Int, title: String)] = [
         (2, "一"), (3, "二"), (4, "三"), (5, "四"), (6, "五"), (7, "六"), (1, "日"),
     ]
@@ -83,7 +83,7 @@ final class TodoEditorViewController: UIViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 

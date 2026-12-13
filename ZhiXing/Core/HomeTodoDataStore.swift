@@ -513,7 +513,7 @@ final class HomeTodoDataStore {
             if lhs.isAllDay != rhs.isAllDay {
                 return !lhs.isAllDay
             }
-            if !lhs.isAllDay && !rhs.isAllDay {
+            if !lhs.isAllDay, !rhs.isAllDay {
                 let lComp = calendar.dateComponents([.hour, .minute], from: lhs.scheduledDate)
                 let rComp = calendar.dateComponents([.hour, .minute], from: rhs.scheduledDate)
                 let lMinutes = (lComp.hour ?? 0) * 60 + (lComp.minute ?? 0)

@@ -10,8 +10,8 @@ import UserNotifications
 
 /// 站内消息类型
 enum AppMessageCategory: String, Codable {
-    case todoReminder = "todoReminder"
-    case system = "system"
+    case todoReminder
+    case system
 
     var displayTitle: String {
         switch self {

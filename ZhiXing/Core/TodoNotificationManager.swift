@@ -85,7 +85,7 @@ final class TodoNotificationManager: NSObject {
         String(format: "%02d:%02d", allDayReminderHour, allDayReminderMinute)
     }
 
-    private override init() {
+    override private init() {
         super.init()
     }
 
@@ -288,6 +288,7 @@ final class TodoNotificationManager: NSObject {
         comps.second = 0
         return calendar.date(from: comps) ?? day
     }
+
     private func recordNotificationAsMessage(_ notification: UNNotification) {
         let request = notification.request
         guard request.identifier.hasPrefix(identifierPrefix) else { return }
@@ -319,7 +320,7 @@ final class TodoNotificationManager: NSObject {
 extension TodoNotificationManager: UNUserNotificationCenterDelegate {
     /// 应用在前台时同样展示横幅与声音提醒，并同步写入消息中心
     func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
+        _: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
@@ -329,7 +330,7 @@ extension TodoNotificationManager: UNUserNotificationCenterDelegate {
 
     /// 用户点击系统通知进入 App 时同步写入消息中心
     func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
+        _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
