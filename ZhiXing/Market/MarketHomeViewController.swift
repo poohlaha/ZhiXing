@@ -54,6 +54,7 @@ final class MarketHomeViewController: UIViewController {
     private var lastFetchDate: Date?
 
     // 顶栏控件
+    private let topTabsContainer = UIView()
     private let stockTopBtn = UIButton(type: .system)
     private let commodityTopBtn = UIButton(type: .system)
     private let topUnderline = UIView()
@@ -127,11 +128,10 @@ final class MarketHomeViewController: UIViewController {
         }
     }
 
-    // MARK: - 导航栏（中间「股票 · 商品」大频道切换 + 右侧「★ 自选 + 🔍 + 红绿双色 ↑↓」）
+    // MARK: - 导航栏（左侧「阅读窗口 + 股票 · 商品」大频道切换 + 右侧「★ 自选 + 🔍 + 红绿双色 ↑↓」）
 
     private func setupNavigationBar() {
-        let titleContainer = UIView()
-        titleContainer.translatesAutoresizingMaskIntoConstraints = false
+        topTabsContainer.translatesAutoresizingMaskIntoConstraints = false
 
         stockTopBtn.setTitle("股票", for: .normal)
         stockTopBtn.addAction(UIAction { [weak self] _ in self?.switchTopMode(.stock) }, for: .touchUpInside)
@@ -141,31 +141,34 @@ final class MarketHomeViewController: UIViewController {
 
         let tabStack = UIStackView(arrangedSubviews: [stockTopBtn, commodityTopBtn])
         tabStack.axis = .horizontal
-        tabStack.spacing = 18
+        tabStack.spacing = 16
         tabStack.alignment = .center
         tabStack.translatesAutoresizingMaskIntoConstraints = false
-        titleContainer.addSubview(tabStack)
+        topTabsContainer.addSubview(tabStack)
 
         topUnderline.backgroundColor = MarketTheme.primaryColor
         topUnderline.layer.cornerRadius = 1.5
         topUnderline.translatesAutoresizingMaskIntoConstraints = false
-        titleContainer.addSubview(topUnderline)
+        topTabsContainer.addSubview(topUnderline)
 
         let centerC = topUnderline.centerXAnchor.constraint(equalTo: stockTopBtn.centerXAnchor)
         underlineCenterConstraint = centerC
 
         NSLayoutConstraint.activate([
-            tabStack.topAnchor.constraint(equalTo: titleContainer.topAnchor),
-            tabStack.leadingAnchor.constraint(equalTo: titleContainer.leadingAnchor),
-            tabStack.trailingAnchor.constraint(equalTo: titleContainer.trailingAnchor),
-            tabStack.bottomAnchor.constraint(equalTo: titleContainer.bottomAnchor, constant: -4),
+            tabStack.topAnchor.constraint(equalTo: topTabsContainer.topAnchor),
+            tabStack.leadingAnchor.constraint(equalTo: topTabsContainer.leadingAnchor, constant: 4),
+            tabStack.trailingAnchor.constraint(equalTo: topTabsContainer.trailingAnchor),
+            tabStack.bottomAnchor.constraint(equalTo: topTabsContainer.bottomAnchor, constant: -4),
 
-            topUnderline.bottomAnchor.constraint(equalTo: titleContainer.bottomAnchor),
+            topUnderline.bottomAnchor.constraint(equalTo: topTabsContainer.bottomAnchor),
             topUnderline.widthAnchor.constraint(equalToConstant: 20),
             topUnderline.heightAnchor.constraint(equalToConstant: 3),
             centerC,
         ])
-        navigationItem.titleView = titleContainer
+        navigationItem.titleView = nil
+        var leftItems = navigationItem.leftBarButtonItems ?? []
+        leftItems.append(UIBarButtonItem(customView: topTabsContainer))
+        navigationItem.leftBarButtonItems = leftItems
         updateTopTabsVisual()
 
         let iconConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
@@ -217,7 +220,7 @@ final class MarketHomeViewController: UIViewController {
         topMode = mode
         UIView.animate(withDuration: 0.2) {
             self.updateTopTabsVisual()
-            self.navigationItem.titleView?.layoutIfNeeded()
+            self.topTabsContainer.layoutIfNeeded()
         }
         renderAll()
     }
