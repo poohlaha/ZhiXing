@@ -565,7 +565,12 @@ final class MarketHomeViewController: UIViewController {
             b.applyForegroundColor(on ? activeFg : .secondaryLabel)
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
-        sessionStatusLabel.text = firstIdx?.statusText ?? "已收盘"
+        let rawStatus = firstIdx?.statusText ?? "已收盘"
+        if rawStatus == "待开盘" || rawStatus == "未开盘" {
+            sessionStatusLabel.text = "待开盘   下方为上一个交易日数据"
+        } else {
+            sessionStatusLabel.text = rawStatus
+        }
     }
 
     private func renderIndexStrip() {

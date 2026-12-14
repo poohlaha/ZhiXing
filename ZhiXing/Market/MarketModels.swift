@@ -107,6 +107,7 @@ enum MarketRegion: String, Codable {
     case hk
     case us
     case jp
+    case kr
     case fund
     case commodity
 
@@ -117,6 +118,7 @@ enum MarketRegion: String, Codable {
         case .hk: return "港"
         case .us: return "美"
         case .jp: return "日"
+        case .kr: return "韩"
         case .fund: return "基"
         case .commodity: return "全球"
         }
@@ -128,6 +130,7 @@ enum MarketRegion: String, Codable {
         case .hk: return .systemOrange
         case .us: return .systemBlue
         case .jp: return .systemIndigo
+        case .kr: return .systemPink
         case .fund: return .systemTeal
         case .commodity: return .systemYellow
         }
@@ -170,7 +173,16 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             guard weekday >= 2, weekday <= 6 else { return false }
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            return (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 905)
+            return (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 935)
+
+        case .kr:
+            let tz = TimeZone(identifier: "Asia/Seoul") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            // 首尔 09:00–15:30
+            return mins >= 540 && mins <= 930
 
         case .commodity:
             let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
@@ -192,7 +204,7 @@ enum MarketRegion: String, Codable {
             if weekday == 1 || weekday == 7 { return "休市 15:00" }
             if (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900) { return "交易中" }
             if mins > 690 && mins < 780 { return "午间休市" }
-            if mins < 570 { return "未开盘" }
+            if mins < 570 { return "待开盘" }
             return "已收盘 15:00"
 
         case .hk:
@@ -204,7 +216,7 @@ enum MarketRegion: String, Codable {
             if weekday == 1 || weekday == 7 { return "休市 16:00" }
             if (mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960) { return "交易中" }
             if mins > 720 && mins < 780 { return "午间休市" }
-            if mins < 570 { return "未开盘" }
+            if mins < 570 { return "待开盘" }
             return "已收盘 16:00"
 
         case .us:
@@ -220,7 +232,10 @@ enum MarketRegion: String, Codable {
             return "已收盘 美东16:00"
 
         case .jp:
-            return "已收盘 东京15:00"
+            return isTradingNow(now: now) ? "交易中 东京" : "已收盘 东京15:30"
+
+        case .kr:
+            return isTradingNow(now: now) ? "交易中 首尔" : "已收盘 首尔15:30"
 
         case .fund:
             return "净值估算 15:00"

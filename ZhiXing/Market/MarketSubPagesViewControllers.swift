@@ -505,7 +505,7 @@ final class MarketSearchViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "搜索股票与基金"
+        title = "搜索股票"
         view.backgroundColor = MarketTheme.pageBackground
 
         setupSearchBar()
@@ -522,7 +522,7 @@ final class MarketSearchViewController: UIViewController {
     }
 
     private func setupSearchBar() {
-        searchBar.placeholder = "输入代码、名称或拼音（如 茅台、005827）"
+        searchBar.placeholder = "输入代码、名称或拼音（如 茅台、NVDA、KS11、N225）"
         searchBar.searchBarStyle = .minimal
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false

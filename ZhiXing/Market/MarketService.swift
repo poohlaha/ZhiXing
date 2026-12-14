@@ -48,6 +48,9 @@ final class MarketService {
         MarketQuote(id: "usINX", code: "SPX", name: "标普500", shortName: "标普", kind: .index, region: .us, price: 6051.20, prevClose: 6019.90, open: 6025.00, high: 6062.80, low: 6012.40, change: 31.30, changePercent: 0.52, volumeText: "--", turnoverRateText: "--", peText: "26.5", marketCapText: "--"),
         MarketQuote(id: "usNDX", code: "NDX", name: "纳斯达克100", shortName: "纳指100", kind: .index, region: .us, price: 26312.85, prevClose: 25980.12, open: 26020.00, high: 26380.50, low: 25960.00, change: 332.73, changePercent: 1.28, volumeText: "--", turnoverRateText: "--", peText: "33.5", marketCapText: "--"),
         MarketQuote(id: "jpN225", code: "N225", name: "日经225", shortName: "日经", kind: .index, region: .jp, price: 39470.44, prevClose: 39203.85, open: 39260.00, high: 39560.00, low: 39180.00, change: 266.59, changePercent: 0.68, volumeText: "--", turnoverRateText: "--", peText: "19.5", marketCapText: "--"),
+        MarketQuote(id: "krKS11", code: "KS11", name: "韩国综合指数", shortName: "韩综", kind: .index, region: .kr, price: 2480.25, prevClose: 2465.10, open: 2470.00, high: 2492.40, low: 2462.80, change: 15.15, changePercent: 0.61, volumeText: "--", turnoverRateText: "--", peText: "12.8", marketCapText: "--"),
+        MarketQuote(id: "em_100_KOSDAQ", code: "KOSDAQ", name: "韩国科斯达克", shortName: "科斯达克", kind: .index, region: .kr, price: 695.40, prevClose: 690.10, open: 692.00, high: 699.20, low: 688.50, change: 5.30, changePercent: 0.77, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_TPX", code: "TPX", name: "东证指数", shortName: "东证", kind: .index, region: .jp, price: 2742.60, prevClose: 2728.40, open: 2731.00, high: 2750.20, low: 2724.80, change: 14.20, changePercent: 0.52, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
     ]
 
     let hotStocksCatalog: [MarketQuote] = [
@@ -80,12 +83,87 @@ final class MarketService {
     // MARK: - 实时拉取腾讯财经行情（支持 A股 / 港股 / 美股 / 全球指数）
 
     func fetchLiveQuotes(for baseQuotes: [MarketQuote], completion: @escaping ([MarketQuote]) -> Void) {
-        let tencentItems = baseQuotes.filter { !$0.id.hasPrefix("fund_") && !$0.id.hasPrefix("hf_") && !$0.id.hasPrefix("nf_") && !$0.id.hasPrefix("fx_") }
+        let eastMoneyItems = baseQuotes.filter { eastMoneySecID(for: $0) != nil }
+        let eastMoneyIDSet = Set(eastMoneyItems.map(\.id))
+        let tencentItems = baseQuotes.filter {
+            !eastMoneyIDSet.contains($0.id)
+                && !$0.id.hasPrefix("fund_")
+                && !$0.id.hasPrefix("hf_")
+                && !$0.id.hasPrefix("nf_")
+                && !$0.id.hasPrefix("fx_")
+        }
         let fundItems = baseQuotes.filter { $0.id.hasPrefix("fund_") }
 
         var resultMap = Dictionary(uniqueKeysWithValues: baseQuotes.map { ($0.id, $0) })
         let group = DispatchGroup()
         let lock = NSLock()
+
+        // 东方财富全球指数/日韩等市场实时行情
+        if !eastMoneyItems.isEmpty {
+            group.enter()
+            var secIDToQuoteID: [String: String] = [:]
+            var secIDs: [String] = []
+            for item in eastMoneyItems {
+                if let secID = eastMoneySecID(for: item) {
+                    secIDToQuoteID[secID] = item.id
+                    secIDs.append(secID)
+                }
+            }
+            let joined = secIDs.joined(separator: ",")
+            if let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=\(joined)&fields=f2,f3,f4,f12,f13,f14,f15,f16,f17,f18") {
+                session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let dataObj = root["data"] as? [String: Any],
+                          let diff = dataObj["diff"] as? [[String: Any]]
+                    else { return }
+
+                    lock.lock()
+                    for row in diff {
+                        guard let code = row["f12"] as? String else { continue }
+                        let mktNum: String
+                        if let mInt = row["f13"] as? Int {
+                            mktNum = String(mInt)
+                        } else if let mStr = row["f13"] as? String {
+                            mktNum = mStr
+                        } else {
+                            continue
+                        }
+                        let secID = "\(mktNum).\(code)"
+                        guard let quoteID = secIDToQuoteID[secID],
+                              var item = resultMap[quoteID]
+                        else { continue }
+
+                        if let price = Self.parseNumber(row["f2"]), price > 0 {
+                            item.price = price
+                        }
+                        if let pct = Self.parseNumber(row["f3"]) {
+                            item.changePercent = pct
+                        }
+                        if let chg = Self.parseNumber(row["f4"]) {
+                            item.change = chg
+                        }
+                        if let high = Self.parseNumber(row["f15"]), high > 0 {
+                            item.high = high
+                        }
+                        if let low = Self.parseNumber(row["f16"]), low > 0 {
+                            item.low = low
+                        }
+                        if let open = Self.parseNumber(row["f17"]), open > 0 {
+                            item.open = open
+                        }
+                        if let prevClose = Self.parseNumber(row["f18"]), prevClose > 0 {
+                            item.prevClose = prevClose
+                        }
+                        resultMap[quoteID] = item
+                    }
+                    lock.unlock()
+                }.resume()
+            } else {
+                group.leave()
+            }
+        }
 
         if !tencentItems.isEmpty {
             group.enter()
@@ -183,7 +261,7 @@ final class MarketService {
         }
     }
 
-    // MARK: - 实时搜索（腾讯 Smartbox + 本地基金/股票兜底）
+    // MARK: - 实时搜索（腾讯 Smartbox + 东方财富全球市场搜索 + 本地兜底）
 
     func search(keyword: String, completion: @escaping ([MarketQuote]) -> Void) {
         let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,25 +272,36 @@ final class MarketService {
         }
 
         let localMatched = localAll.filter {
-            $0.name.localizedCaseInsensitiveContains(q) || $0.code.localizedCaseInsensitiveContains(q)
+            $0.name.localizedCaseInsensitiveContains(q)
+                || $0.code.localizedCaseInsensitiveContains(q)
+                || $0.shortName.localizedCaseInsensitiveContains(q)
         }
 
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://smartbox.gtimg.cn/s3/?v=2&q=\(encoded)&t=all")
-        else {
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
             completion(localMatched)
             return
         }
 
-        session.dataTask(with: url) { data, _, _ in
-            var results = localMatched
-            if let data, let raw = String(data: data, encoding: .utf8),
-               let firstQ = raw.firstIndex(of: "\""),
-               let lastQ = raw.lastIndex(of: "\""),
-               firstQ < lastQ
-            {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var tencentResults: [MarketQuote] = []
+        var eastMoneyResults: [MarketQuote] = []
+
+        // 1. 腾讯 Smartbox（覆盖 A股 / 港股 / 美股 / 基金）
+        if let url = URL(string: "https://smartbox.gtimg.cn/s3/?v=2&q=\(encoded)&t=all") {
+            group.enter()
+            session.dataTask(with: url) { data, _, _ in
+                defer { group.leave() }
+                guard let data, let raw = String(data: data, encoding: .utf8),
+                      let firstQ = raw.firstIndex(of: "\""),
+                      let lastQ = raw.lastIndex(of: "\""),
+                      firstQ < lastQ
+                else { return }
+
                 let inner = String(raw[raw.index(after: firstQ) ..< lastQ])
                 let rows = inner.components(separatedBy: "^")
+                var parsed: [MarketQuote] = []
+
                 for row in rows {
                     let parts = row.components(separatedBy: "~")
                     guard parts.count >= 5 else { continue }
@@ -246,42 +335,252 @@ final class MarketService {
                     } else {
                         continue
                     }
-                    if !results.contains(where: { $0.id == id }) {
-                        results.append(MarketQuote(
-                            id: id,
-                            code: code.components(separatedBy: ".").first ?? code,
-                            name: name,
-                            shortName: String(name.prefix(4)),
-                            kind: kind,
-                            region: region,
-                            price: 0,
-                            prevClose: 0,
-                            open: 0,
-                            high: 0,
-                            low: 0,
-                            change: 0,
-                            changePercent: 0,
-                            volumeText: "--",
-                            turnoverRateText: "--",
-                            peText: "--",
-                            marketCapText: "--"
-                        ))
-                    }
+
+                    parsed.append(MarketQuote(
+                        id: id,
+                        code: code.components(separatedBy: ".").first ?? code,
+                        name: name,
+                        shortName: String(name.prefix(4)),
+                        kind: kind,
+                        region: region,
+                        price: 0,
+                        prevClose: 0,
+                        open: 0,
+                        high: 0,
+                        low: 0,
+                        change: 0,
+                        changePercent: 0,
+                        volumeText: "--",
+                        turnoverRateText: "--",
+                        peText: "--",
+                        marketCapText: "--"
+                    ))
+                }
+
+                lock.lock()
+                tencentResults = parsed
+                lock.unlock()
+            }.resume()
+        }
+
+        // 2. 东方财富全球搜索（补充韩国 KS11/KOSDAQ、日本 N225/东证 及全球主要市场）
+        if let emURL = URL(string: "https://searchapi.eastmoney.com/api/suggest/get?input=\(encoded)&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=15") {
+            group.enter()
+            session.dataTask(with: makeRequest(url: emURL)) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let table = root["QuotationCodeTable"] as? [String: Any],
+                      let rows = table["Data"] as? [[String: Any]]
+                else { return }
+
+                var parsed: [MarketQuote] = []
+                for row in rows {
+                    guard let code = row["Code"] as? String,
+                          let name = row["Name"] as? String,
+                          let mktNum = row["MktNum"] as? String
+                    else { continue }
+
+                    let securityType = (row["SecurityTypeName"] as? String) ?? ""
+                    guard let quote = Self.makeEastMoneySearchQuote(
+                        code: code,
+                        name: name,
+                        mktNum: mktNum,
+                        securityTypeName: securityType
+                    ) else { continue }
+
+                    parsed.append(quote)
+                }
+
+                lock.lock()
+                eastMoneyResults = parsed
+                lock.unlock()
+            }.resume()
+        }
+
+        group.notify(queue: .main) {
+            var merged = localMatched
+            var existingKeys = Set(merged.map { "\($0.region.rawValue)_\($0.code.uppercased())" })
+
+            for item in tencentResults + eastMoneyResults {
+                let key = "\(item.region.rawValue)_\(item.code.uppercased())"
+                if !existingKeys.contains(key), !merged.contains(where: { $0.id == item.id }) {
+                    existingKeys.insert(key)
+                    merged.append(item)
                 }
             }
-            DispatchQueue.main.async {
-                completion(Array(results.prefix(25)))
+
+            completion(Array(merged.prefix(25)))
+        }
+    }
+
+    /// 获取东方财富 secid（用于拉取日韩/全球指数与海外标的实时行情）
+    private func eastMoneySecID(for quote: MarketQuote) -> String? {
+        if quote.id == "jpN225" { return "100.N225" }
+        if quote.id == "krKS11" { return "100.KS11" }
+        if quote.id.hasPrefix("em_") {
+            let suffix = quote.id.dropFirst(3)
+            if let sep = suffix.firstIndex(of: "_") {
+                let mkt = suffix[..<sep]
+                let code = suffix[suffix.index(after: sep)...]
+                return "\(mkt).\(code)"
             }
-        }.resume()
+        }
+        return nil
+    }
+
+    private static func parseNumber(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        if let i = value as? Int { return Double(i) }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    private static func makeEastMoneySearchQuote(
+        code: String,
+        name: String,
+        mktNum: String,
+        securityTypeName: String
+    ) -> MarketQuote? {
+        let upperCode = code.uppercased()
+        let id: String
+        let kind: MarketItemKind
+        let region: MarketRegion
+
+        switch mktNum {
+        case "1":
+            id = "sh\(code)"
+            kind = securityTypeName.contains("指数") ? .index : .stock
+            region = .cnSH
+        case "0":
+            id = "sz\(code)"
+            kind = securityTypeName.contains("指数") ? .index : .stock
+            region = .cnSZ
+        case "116":
+            id = "hk\(code)"
+            kind = securityTypeName.contains("指数") ? .index : .stock
+            region = .hk
+        case "105", "106", "107":
+            id = "us\(code)"
+            kind = .stock
+            region = .us
+        case "100":
+            // 全球主要指数（含韩国 KS11 / KOSDAQ、日本 N225 / 东证 等）
+            kind = .index
+            if upperCode == "KS11" {
+                id = "krKS11"
+                region = .kr
+            } else if upperCode == "N225" {
+                id = "jpN225"
+                region = .jp
+            } else {
+                id = "em_100_\(code)"
+                if upperCode.contains("KOS") || upperCode.hasPrefix("KS") || name.contains("韩国") || name.contains("韩") {
+                    region = .kr
+                } else if upperCode.contains("N225") || upperCode.contains("TPX") || upperCode.contains("TOPIX") || name.contains("日经") || name.contains("日本") || name.contains("东证") {
+                    region = .jp
+                } else if name.contains("美") || upperCode == "DJI" || upperCode == "IXIC" || upperCode == "SPX" || upperCode == "NDX" {
+                    region = .us
+                } else if name.contains("恒生") || name.contains("香港") {
+                    region = .hk
+                } else {
+                    region = .commodity
+                }
+            }
+        default:
+            // 其他海外市场（如日股/韩股/欧股等）统一通过东方财富 secid 支持
+            id = "em_\(mktNum)_\(code)"
+            kind = securityTypeName.contains("指数") ? .index : .stock
+            if name.contains("韩国") || securityTypeName.contains("韩") {
+                region = .kr
+            } else if name.contains("日本") || name.contains("日经") || securityTypeName.contains("日") {
+                region = .jp
+            } else {
+                region = .commodity
+            }
+        }
+
+        return MarketQuote(
+            id: id,
+            code: code,
+            name: name,
+            shortName: String(name.prefix(4)),
+            kind: kind,
+            region: region,
+            price: 0,
+            prevClose: 0,
+            open: 0,
+            high: 0,
+            low: 0,
+            change: 0,
+            changePercent: 0,
+            volumeText: "--",
+            turnoverRateText: "--",
+            peText: "--",
+            marketCapText: "--"
+        )
     }
 
     // MARK: - 真实分时图 & K 线数据（腾讯分时 minute/query + 日/周/月K接口 + 离线兜底）
 
     /// 拉取真实分时价格点序列（用于股票详情分时图与大盘指数卡片迷你分时线）
+    /// 优先走东方财富 trends2/get（支持沪深京/港股/美股/日韩指数，待开盘时自动返回上一交易日完整真实分时）
     func fetchMinutePoints(for quote: MarketQuote, completion: @escaping ([MarketCandle]) -> Void) {
-        let fallback = Self.generateSyntheticCandles(basePrice: max(0.01, quote.price), isUp: quote.changePercent >= 0, count: 40)
+        let fallback = Self.generateSyntheticCandles(
+            seed: quote.id,
+            basePrice: max(0.01, quote.price),
+            isUp: quote.changePercent >= 0,
+            count: 48
+        )
+
+        if let secID = eastMoneyTrendSecID(for: quote),
+           let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&secid=\(secID)")
+        {
+            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+                if let data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let dataObj = root["data"] as? [String: Any],
+                   let trends = dataObj["trends"] as? [String],
+                   !trends.isEmpty
+                {
+                    let parsed: [MarketCandle] = trends.compactMap { line in
+                        let parts = line.components(separatedBy: ",")
+                        // 格式: "2026-12-11 09:30,open,close,high,low,vol,amount,avg"
+                        guard parts.count >= 6,
+                              let close = Double(parts[2]), close > 0
+                        else { return nil }
+                        let timePart = parts[0].components(separatedBy: " ").last ?? parts[0]
+                        let open = Double(parts[1]) ?? close
+                        let high = Double(parts[3]) ?? close
+                        let low = Double(parts[4]) ?? close
+                        let vol = Double(parts[5]) ?? 0
+                        return MarketCandle(date: timePart, open: open, close: close, high: high, low: low, volume: vol)
+                    }
+
+                    if parsed.count >= 4 {
+                        DispatchQueue.main.async {
+                            completion(parsed)
+                        }
+                        return
+                    }
+                }
+
+                // 东方财富未命中时回退腾讯分时接口
+                self?.fetchTencentMinutePoints(for: quote, fallback: fallback, completion: completion)
+            }.resume()
+            return
+        }
+
+        fetchTencentMinutePoints(for: quote, fallback: fallback, completion: completion)
+    }
+
+    private func fetchTencentMinutePoints(
+        for quote: MarketQuote,
+        fallback: [MarketCandle],
+        completion: @escaping ([MarketCandle]) -> Void
+    ) {
         guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
-              let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=\(quote.id)")
+              let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/day/query?code=\(quote.id)")
         else {
             DispatchQueue.main.async { completion(fallback) }
             return
@@ -292,27 +591,64 @@ final class MarketService {
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let dataDict = root["data"] as? [String: Any],
                   let symDict = dataDict[quote.id] as? [String: Any],
-                  let minDict = symDict["data"] as? [String: Any],
-                  let rows = minDict["data"] as? [String],
+                  let days = symDict["data"] as? [[String: Any]],
+                  let today = days.first,
+                  let rows = today["data"] as? [String],
                   !rows.isEmpty
             else {
                 DispatchQueue.main.async { completion(fallback) }
                 return
             }
 
+            var prevCumVol = 0.0
+            var prevPrice = Double("\(today["prec"] ?? "")") ?? quote.prevClose
             let parsed: [MarketCandle] = rows.compactMap { line in
                 let parts = line.components(separatedBy: " ")
                 guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { return nil }
                 let hhmm = parts[0]
                 let formattedTime = hhmm.count == 4 ? "\(hhmm.prefix(2)):\(hhmm.suffix(2))" : hhmm
-                let vol = parts.count >= 3 ? (Double(parts[2]) ?? 0) : 0
-                return MarketCandle(date: formattedTime, open: price, close: price, high: price, low: price, volume: vol)
+                let cumVol = parts.count >= 3 ? (Double(parts[2]) ?? prevCumVol) : prevCumVol
+                let deltaVol = max(0, cumVol - prevCumVol)
+                prevCumVol = cumVol
+                let candle = MarketCandle(date: formattedTime, open: prevPrice, close: price, high: price, low: price, volume: deltaVol)
+                prevPrice = price
+                return candle
             }
 
             DispatchQueue.main.async {
-                completion(parsed.count >= 4 ? parsed : fallback)
+                completion(parsed.count >= 2 ? parsed : fallback)
             }
         }.resume()
+    }
+
+    /// 将站内标的 id 映射为东方财富分时/行情 secid（覆盖沪深京、港股、美股、日韩）
+    private func eastMoneyTrendSecID(for quote: MarketQuote) -> String? {
+        if let direct = eastMoneySecID(for: quote) {
+            return direct
+        }
+
+        switch quote.id {
+        case "hkHSI": return "100.HSI"
+        case "hkHSCEI": return "100.HSCEI"
+        case "hkHSTECH": return "124.HSTECH"
+        case "hkHSCCI": return "100.HSCCI"
+        case "usDJI": return "100.DJIA"
+        case "usIXIC": return "100.IXIC"
+        case "usINX": return "100.SPX"
+        case "usNDX": return "100.NDX"
+        default: break
+        }
+
+        if quote.id.hasPrefix("sh") {
+            return "1.\(quote.id.dropFirst(2))"
+        }
+        if quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") {
+            return "0.\(quote.id.dropFirst(2))"
+        }
+        if quote.id.hasPrefix("hk") {
+            return "116.\(quote.id.dropFirst(2))"
+        }
+        return nil
     }
 
     func fetchCandles(for quote: MarketQuote, period: String, completion: @escaping ([MarketCandle]) -> Void) {
@@ -320,7 +656,7 @@ final class MarketService {
             fetchMinutePoints(for: quote, completion: completion)
             return
         }
-        let fallback = Self.generateSyntheticCandles(basePrice: max(1, quote.price), isUp: quote.changePercent >= 0, count: 28)
+        let fallback = Self.generateSyntheticCandles(seed: quote.id, basePrice: max(1, quote.price), isUp: quote.changePercent >= 0, count: 28)
         guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
               let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),\(period),,,30,qfq")
         else {
@@ -356,16 +692,32 @@ final class MarketService {
         }.resume()
     }
 
-    private static func generateSyntheticCandles(basePrice: Double, isUp: Bool, count: Int) -> [MarketCandle] {
+    private static func generateSyntheticCandles(
+        seed: String = "default",
+        basePrice: Double,
+        isUp: Bool,
+        count: Int
+    ) -> [MarketCandle] {
+        // 按标的 id 生成稳定且自然的随机游走分时线，避免所有卡片出现相同的机械正弦波
+        var hash: UInt64 = 5381
+        for byte in seed.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        func nextRand() -> Double {
+            hash = hash &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let val = Double((hash >> 33) & 0x7FFF_FFFF) / Double(0x7FFF_FFFF)
+            return val * 2.0 - 1.0
+        }
+
         var result: [MarketCandle] = []
-        var cur = basePrice * (isUp ? 0.94 : 1.05)
+        var cur = basePrice * (isUp ? 0.992 : 1.008)
         let stepTrend = (basePrice - cur) / Double(max(1, count))
         for i in 0 ..< count {
-            let wave = sin(Double(i) * 0.72) * basePrice * 0.012
+            let jitter = nextRand() * basePrice * 0.0022
             let open = cur
-            let close = max(0.01, cur + stepTrend + wave)
-            let high = max(open, close) * 1.008
-            let low = min(open, close) * 0.992
+            let close = max(0.01, cur + stepTrend + jitter)
+            let high = max(open, close) * 1.0015
+            let low = min(open, close) * 0.9985
             result.append(MarketCandle(
                 date: String(format: "12-%02d", (i % 28) + 1),
                 open: open,

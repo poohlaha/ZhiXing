@@ -49,9 +49,33 @@ final class MarketMiniSparklineView: UIView {
         fill.close()
 
         let col = isUp ? MarketTheme.upColor : MarketTheme.downColor
-        col.withAlphaComponent(0.14).setFill()
-        fill.fill()
-        line.lineWidth = 1.6
+
+        if let ctx = UIGraphicsGetCurrentContext() {
+            ctx.saveGState()
+            fill.addClip()
+            let colors = [
+                col.withAlphaComponent(0.18).cgColor,
+                col.withAlphaComponent(0.01).cgColor,
+            ] as CFArray
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: padY),
+                    end: CGPoint(x: 0, y: rect.height),
+                    options: []
+                )
+            }
+            ctx.restoreGState()
+        } else {
+            col.withAlphaComponent(0.12).setFill()
+            fill.fill()
+        }
+
+        line.lineWidth = 1.25
         line.lineJoinStyle = .round
         line.lineCapStyle = .round
         col.setStroke()
