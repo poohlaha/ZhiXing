@@ -25,6 +25,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     private var liveTimer: Timer?
     private var isRefreshingQuote = false
+    private var lastDisplayedPrice: Double?
 
     // 导航栏自定义标题
     private let navTitleLbl = UILabel()
@@ -35,6 +36,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let contentStack = UIStackView()
 
     // 上半部行情控件
+    private let priceFlashBgView = UIView()
     private let priceLbl = UILabel()
     private let changeLbl = UILabel()
     private let highValLbl = UILabel()
@@ -308,9 +310,28 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         quoteTapBox.spacing = 2
         quoteTapBox.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.openPankouDropdown() })
 
+        let priceWrap = UIView()
+        priceFlashBgView.layer.cornerRadius = 5
+        priceFlashBgView.alpha = 0
+        priceFlashBgView.translatesAutoresizingMaskIntoConstraints = false
         priceLbl.font = .monospacedDigitSystemFont(ofSize: 28, weight: .bold)
+        priceLbl.translatesAutoresizingMaskIntoConstraints = false
+        priceWrap.addSubview(priceFlashBgView)
+        priceWrap.addSubview(priceLbl)
+        NSLayoutConstraint.activate([
+            priceLbl.topAnchor.constraint(equalTo: priceWrap.topAnchor),
+            priceLbl.bottomAnchor.constraint(equalTo: priceWrap.bottomAnchor),
+            priceLbl.leadingAnchor.constraint(equalTo: priceWrap.leadingAnchor),
+            priceLbl.trailingAnchor.constraint(equalTo: priceWrap.trailingAnchor),
+
+            priceFlashBgView.topAnchor.constraint(equalTo: priceLbl.topAnchor, constant: -1),
+            priceFlashBgView.bottomAnchor.constraint(equalTo: priceLbl.bottomAnchor, constant: 1),
+            priceFlashBgView.leadingAnchor.constraint(equalTo: priceLbl.leadingAnchor, constant: -4),
+            priceFlashBgView.trailingAnchor.constraint(equalTo: priceLbl.trailingAnchor, constant: 4),
+        ])
+
         changeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        let leftPrice = UIStackView(arrangedSubviews: [priceLbl, changeLbl])
+        let leftPrice = UIStackView(arrangedSubviews: [priceWrap, changeLbl])
         leftPrice.axis = .vertical
         leftPrice.spacing = 2
         leftPrice.setContentHuggingPriority(.required, for: .horizontal)
@@ -520,7 +541,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         stack.addArrangedSubview(legendRow)
 
         // 4. 主图（分时 / K线）+ 居中加载菊花
-        mainChart.heightAnchor.constraint(equalToConstant: 168).isActive = true
+        mainChart.heightAnchor.constraint(equalToConstant: 210).isActive = true
         chartSpinner.color = MarketTheme.primaryColor
         chartSpinner.hidesWhenStopped = true
         chartSpinner.translatesAutoresizingMaskIntoConstraints = false
@@ -579,9 +600,23 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         subValLbl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         subValLbl.textColor = .secondaryLabel
+
+        let fullscreenBtn = UIButton(type: .system)
+        fullscreenBtn.setImage(
+            UIImage(systemName: "viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)),
+            for: .normal
+        )
+        fullscreenBtn.tintColor = .secondaryLabel
+        fullscreenBtn.backgroundColor = MarketTheme.softFill
+        fullscreenBtn.layer.cornerRadius = 12
+        fullscreenBtn.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        fullscreenBtn.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        fullscreenBtn.addTarget(self, action: #selector(openFullscreenChart), for: .touchUpInside)
+
         subBar.addArrangedSubview(subIndBtn)
         subBar.addArrangedSubview(subValLbl)
         subBar.addArrangedSubview(UIView())
+        subBar.addArrangedSubview(fullscreenBtn)
         stack.addArrangedSubview(subBar)
 
         subChart.heightAnchor.constraint(equalToConstant: 56).isActive = true
@@ -776,8 +811,14 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self?.ahDropdown.isHidden = true
             self?.openPairedAHStock()
         }
-        ahDropdown.onChangeRange = { [weak self] days in
-            self?.loadAHRatioHistory(days: days)
+        ahDropdown.onChangeYears = { [weak self] years in
+            self?.loadAHRatioHistory(years: years)
+        }
+        ahDropdown.onShowInfo = { [weak self] in
+            self?.showSimpleAlert(
+                title: "AH比价",
+                message: "用于对比同一个股票在A股和港股强弱走势。比值变大时，A股走势更强，比值变小时，港股走势更强。AH比价=A股价格/港股价格*港币汇率。"
+            )
         }
 
         quickMarketPopup.onDismiss = { [weak self] in
@@ -852,7 +893,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func makeSubIndicatorMenu() -> UIMenu {
-        let actions = StockSubIndicator.allCases.map { ind in
+        let actions = StockSubIndicator.portraitMenuCases.map { ind in
             UIAction(title: ind.rawValue, state: currentSubInd == ind ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.currentSubInd = ind
@@ -862,6 +903,41 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             }
         }
         return UIMenu(title: "副图指标", children: actions)
+    }
+
+    @objc private func openFullscreenChart() {
+        let vc = StockFullscreenChartViewController(
+            quote: quote,
+            pankou: pankou,
+            period: currentPeriod,
+            mainIndicator: currentMainInd,
+            subIndicator: currentSubInd,
+            settings: chartSettings
+        )
+        vc.onDismissState = { [weak self] period, mainInd, subInd, settings in
+            guard let self else { return }
+            let periodChanged = period != self.currentPeriod
+            let adjustChanged = settings.adjustType != self.chartSettings.adjustType
+            self.chartSettings = settings
+            self.mainChart.settings = settings
+            self.currentMainInd = mainInd
+            self.mainChart.mainIndicator = mainInd
+            self.maPickerBtn.setTitle("\(mainInd.rawValue) ▾", for: .normal)
+            self.maPickerBtn.menu = self.makeMainIndicatorMenu()
+            self.currentSubInd = subInd
+            self.subChart.indicator = subInd
+            self.subIndBtn.setTitle("\(subInd.rawValue) ▾", for: .normal)
+            self.subIndBtn.menu = self.makeSubIndicatorMenu()
+            if periodChanged {
+                self.selectPeriod(period)
+            } else if adjustChanged, !period.isIntraday {
+                self.adjustBadgeLbl.text = " \(settings.adjustType.title) "
+                self.loadChartData()
+            } else {
+                self.updateLegendText()
+            }
+        }
+        present(vc, animated: true)
     }
 
     @objc private func handlePeriodTap(_ sender: UIButton) {
@@ -1271,6 +1347,27 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 self.renderQuoteHeader()
             }
         }
+
+        // 交易中静默同步盘口（量/额/换/ETF/港股折价）与分时曲线、最新成交手数（不清空画面、不弹转圈）
+        StockDetailService.shared.fetchPankouDetail(for: quote) { [weak self] detail in
+            guard let self, detail.isLive else { return }
+            self.pankou = detail
+            self.renderQuoteHeader()
+        }
+
+        if currentPeriod.isIntraday, mainChart.selectedIndex == nil {
+            let reqPeriod = currentPeriod
+            StockDetailService.shared.fetchIntradaySeries(for: quote, isFiveDay: reqPeriod == .fiveDay) { [weak self] res in
+                guard let self, self.currentPeriod == reqPeriod, self.mainChart.selectedIndex == nil, !res.candles.isEmpty else { return }
+                self.currentCandles = res.candles
+                self.mainChart.intradayTotalSlots = res.totalSlots
+                self.subChart.intradayTotalSlots = res.totalSlots
+                self.mainChart.prevClose = res.prevClose > 0 ? res.prevClose : self.quote.prevClose
+                self.mainChart.candles = res.candles
+                self.subChart.candles = res.candles
+                self.updateLatestSubVolumeText()
+            }
+        }
     }
 
     private func rebuildOneChart() {
@@ -1285,7 +1382,23 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         oneChartTabView.configure(quote: quote, oneChart: oc, profile: profileSnapshot, reportStats: reportStats)
     }
 
+    private func flashPriceBackground(delta: Double) {
+        guard abs(delta) > 0.0001 else { return }
+        let baseColor = delta > 0 ? MarketTheme.upColor : MarketTheme.downColor
+        priceFlashBgView.layer.removeAllAnimations()
+        priceFlashBgView.backgroundColor = baseColor.withAlphaComponent(0.22)
+        priceFlashBgView.alpha = 1.0
+        UIView.animate(withDuration: 0.8, delay: 0.18, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.priceFlashBgView.alpha = 0.0
+        }
+    }
+
     private func renderQuoteHeader() {
+        if let prev = lastDisplayedPrice, abs(quote.price - prev) > 0.0001 {
+            flashPriceBackground(delta: quote.price - prev)
+        }
+        lastDisplayedPrice = quote.price
+
         let color = MarketTheme.changeColor(for: quote.changePercent)
         priceLbl.text = quote.formattedPrice
         priceLbl.textColor = color
@@ -1352,15 +1465,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         ahDropdown.configureHeader(left: left, right: right)
         ahDropdown.isHidden = false
         ahDropdown.setLoading(true)
-        loadAHRatioHistory(days: 240)
+        loadAHRatioHistory(years: 1)
     }
 
-    private func loadAHRatioHistory(days: Int) {
+    private func loadAHRatioHistory(years: Int) {
         guard let pairId = pankou?.ahPairQuoteId else { return }
         let isSelfA = quote.region == .cnSH || quote.region == .cnSZ
         let aId = isSelfA ? quote.id : pairId
         let hkId = isSelfA ? pairId : quote.id
-        StockDetailService.shared.fetchAHRatioHistory(aId: aId, hkId: hkId, limit: days) { [weak self] pts in
+        StockDetailService.shared.fetchAHRatioHistory(aId: aId, hkId: hkId, years: years) { [weak self] pts in
             self?.ahDropdown.updatePoints(pts)
         }
     }

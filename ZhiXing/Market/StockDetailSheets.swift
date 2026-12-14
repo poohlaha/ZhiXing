@@ -573,19 +573,21 @@ final class StockAHRatioChartCanvas: UIView {
 final class StockAHPremiumDropdownView: UIView {
     var onDismiss: (() -> Void)?
     var onJumpToPair: (() -> Void)?
-    var onChangeRange: ((Int) -> Void)?
+    var onChangeYears: ((Int) -> Void)?
+    var onShowInfo: (() -> Void)?
 
     private let dimView = UIView()
     private let cardView = UIView()
     private let topLeftLbl = UILabel()
     private let topRightLbl = UILabel()
+    private let avgLegendLbl = UILabel()
     private let rangeBtn = UIButton(type: .system)
     private let chartView = StockAHRatioChartCanvas()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let dateLeftLbl = UILabel()
     private let dateMidLbl = UILabel()
     private let dateRightLbl = UILabel()
-    private var selectedDays = 240
+    private var selectedYears = 1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -629,7 +631,15 @@ final class StockAHPremiumDropdownView: UIView {
         let titleLbl = UILabel()
         titleLbl.text = "AH 价格相对走势"
         titleLbl.font = .systemFont(ofSize: 14.5, weight: .bold)
-        stack.addArrangedSubview(titleLbl)
+        let infoIcon = UIImageView(image: UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)))
+        infoIcon.tintColor = .secondaryLabel
+        let titleRow = UIStackView(arrangedSubviews: [titleLbl, infoIcon, UIView()])
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = 5
+        titleRow.isUserInteractionEnabled = true
+        titleRow.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.onShowInfo?() })
+        stack.addArrangedSubview(titleRow)
 
         let legRow = UIStackView()
         legRow.axis = .horizontal
@@ -639,17 +649,26 @@ final class StockAHPremiumDropdownView: UIView {
         l1.text = "● AH比价"
         l1.font = .systemFont(ofSize: 11.5)
         l1.textColor = MarketTheme.primaryColor
-        let l2 = UILabel()
-        l2.text = "● 区间平均值"
-        l2.font = .systemFont(ofSize: 11.5)
-        l2.textColor = .secondaryLabel
-        rangeBtn.setTitle("1年 ⌄", for: .normal)
-        rangeBtn.titleLabel?.font = .systemFont(ofSize: 12)
-        rangeBtn.setTitleColor(.secondaryLabel, for: .normal)
+        avgLegendLbl.text = "● 1年平均值"
+        avgLegendLbl.font = .systemFont(ofSize: 11.5)
+        avgLegendLbl.textColor = .secondaryLabel
+        var rCfg = UIButton.Configuration.plain()
+        rCfg.title = "1年"
+        rCfg.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        rCfg.imagePlacement = .trailing
+        rCfg.imagePadding = 4
+        rCfg.contentInsets = .zero
+        rCfg.baseForegroundColor = .secondaryLabel
+        rCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12, weight: .regular)
+            return out
+        }
+        rangeBtn.configuration = rCfg
         rangeBtn.showsMenuAsPrimaryAction = true
         rangeBtn.menu = makeRangeMenu()
         legRow.addArrangedSubview(l1)
-        legRow.addArrangedSubview(l2)
+        legRow.addArrangedSubview(avgLegendLbl)
         legRow.addArrangedSubview(UIView())
         legRow.addArrangedSubview(rangeBtn)
         stack.addArrangedSubview(legRow)
@@ -698,15 +717,18 @@ final class StockAHPremiumDropdownView: UIView {
     }
 
     private func makeRangeMenu() -> UIMenu {
-        let items: [(String, Int)] = [("1年", 240), ("近6月", 120), ("近3月", 60)]
-        return UIMenu(title: "时间区间", children: items.map { title, days in
-            UIAction(title: title, state: selectedDays == days ? .on : .off) { [weak self] _ in
+        let items: [(String, Int)] = [("1年", 1), ("3年", 3), ("5年", 5), ("10年", 10)]
+        return UIMenu(title: "时间区间", children: items.map { title, years in
+            UIAction(title: title, state: selectedYears == years ? .on : .off) { [weak self] _ in
                 guard let self else { return }
-                self.selectedDays = days
-                self.rangeBtn.setTitle("\(title) ⌄", for: .normal)
+                self.selectedYears = years
+                var updated = self.rangeBtn.configuration
+                updated?.title = title
+                self.rangeBtn.configuration = updated
+                self.avgLegendLbl.text = "● \(title)平均值"
                 self.rangeBtn.menu = self.makeRangeMenu()
                 self.setLoading(true)
-                self.onChangeRange?(days)
+                self.onChangeYears?(years)
             }
         })
     }

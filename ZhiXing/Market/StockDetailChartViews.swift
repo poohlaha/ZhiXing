@@ -42,7 +42,14 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
     var onVisibleRangeChanged: ((Range<Int>) -> Void)?
 
     private(set) var selectedIndex: Int?
-    private let visibleCandleCount = 48
+    var visibleCandleCount = 48 {
+        didSet {
+            visibleEndIndex = candles.count
+            notifyVisibleRange()
+            setNeedsDisplay()
+        }
+    }
+
     private var visibleEndIndex = 0
     private var panStartEndIndex = 0
     private var longPressGesture: UILongPressGestureRecognizer!
@@ -178,7 +185,8 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
         let baseRef = prevClose > 0 ? prevClose : (visibleCandles.first?.open ?? (minP + maxP) / 2)
 
         if period.isIntraday {
-            let maxDiff = max(abs(maxP - baseRef), abs(baseRef - minP), baseRef * 0.006)
+            let minSpan = max(0.01, baseRef * 0.006)
+            let maxDiff = max(abs(maxP - baseRef), abs(baseRef - minP), minSpan)
             maxP = baseRef + maxDiff
             minP = baseRef - maxDiff
         } else {
@@ -192,19 +200,16 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             padTop + chartH * (1 - CGFloat((price - minP) / span))
         }
 
-        // 仅在分时/五日绘制中间昨收灰虚线（顶底数字下方不画线，保持画面干净）
+        // 仅在分时/五日绘制昨收 0.00% 灰虚线与中间价位标注（顶底数字下方不画线）
         if period.isIntraday {
-            let midY = yFor(baseRef)
+            let baseY = yFor(baseRef)
             ctx.setStrokeColor(UIColor.separator.withAlphaComponent(0.9).cgColor)
             ctx.setLineWidth(0.75)
             ctx.setLineDash(phase: 0, lengths: [3, 3])
-            ctx.move(to: CGPoint(x: 0, y: midY))
-            ctx.addLine(to: CGPoint(x: rect.width, y: midY))
+            ctx.move(to: CGPoint(x: 0, y: baseY))
+            ctx.addLine(to: CGPoint(x: rect.width, y: baseY))
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-
-            drawAxisText(String(format: "%.2f", baseRef), at: CGPoint(x: 4, y: midY - 13), color: .secondaryLabel, alignRight: false)
-            drawAxisText("0.00%", at: CGPoint(x: rect.width - 4, y: midY - 13), color: .secondaryLabel, alignRight: true)
         }
 
         let totalSlots = period.isIntraday ? max(intradayTotalSlots, candles.count) : candles.count
@@ -284,12 +289,30 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             primary.setFill()
             UIBezierPath(ovalIn: CGRect(x: lastX - 2.5, y: lastY - 2.5, width: 5, height: 5)).fill()
 
-            // 左右上下极值标注
-            let pctSpan = baseRef > 0 ? ((maxP - baseRef) / baseRef) * 100.0 : 0
-            drawAxisText(String(format: "%.2f", maxP), at: CGPoint(x: 4, y: 2), color: MarketTheme.upColor, alignRight: false)
-            drawAxisText(String(format: "+%.2f%%", pctSpan), at: CGPoint(x: rect.width - 4, y: 2), color: MarketTheme.upColor, alignRight: true)
-            drawAxisText(String(format: "%.2f", minP), at: CGPoint(x: 4, y: rect.height - 13), color: MarketTheme.downColor, alignRight: false)
-            drawAxisText(String(format: "-%.2f%%", pctSpan), at: CGPoint(x: rect.width - 4, y: rect.height - 13), color: MarketTheme.downColor, alignRight: true)
+            // 左右上/中/下三档价位与涨跌幅标注（自适应单边上涨/单边下跌/对称模式）
+            let midP = (maxP + minP) / 2.0
+            let topPct = baseRef > 0 ? ((maxP - baseRef) / baseRef) * 100.0 : 0
+            let midPct = baseRef > 0 ? ((midP - baseRef) / baseRef) * 100.0 : 0
+            let botPct = baseRef > 0 ? ((minP - baseRef) / baseRef) * 100.0 : 0
+            let midY = padTop + chartH * 0.5
+
+            func pctText(_ v: Double) -> String {
+                if abs(v) < 0.005 { return "0.00%" }
+                return MarketTheme.formatPercent(v)
+            }
+            func labelColor(_ v: Double) -> UIColor {
+                if abs(v) < 0.005 { return .secondaryLabel }
+                return MarketTheme.changeColor(for: v)
+            }
+
+            drawAxisText(String(format: "%.2f", maxP), at: CGPoint(x: 4, y: 2), color: labelColor(topPct), alignRight: false)
+            drawAxisText(pctText(topPct), at: CGPoint(x: rect.width - 4, y: 2), color: labelColor(topPct), alignRight: true)
+
+            drawAxisText(String(format: "%.2f", midP), at: CGPoint(x: 4, y: midY - 13), color: labelColor(midPct), alignRight: false)
+            drawAxisText(pctText(midPct), at: CGPoint(x: rect.width - 4, y: midY - 13), color: labelColor(midPct), alignRight: true)
+
+            drawAxisText(String(format: "%.2f", minP), at: CGPoint(x: 4, y: rect.height - 13), color: labelColor(botPct), alignRight: false)
+            drawAxisText(pctText(botPct), at: CGPoint(x: rect.width - 4, y: rect.height - 13), color: labelColor(botPct), alignRight: true)
         } else {
             // K线最新价橙黄色水平虚线（日/周/月/分钟均显示）
             if let lastClose = candles.last?.close {
@@ -548,10 +571,12 @@ final class StockDetailSubChartView: UIView {
                 UIRectFill(CGRect(x: x, y: padTop + h - bh, width: barW, height: bh))
             }
 
-        case .mainFlow, .macd, .kdj:
+        case .mainFlow, .macd, .kdj, .rsi, .wr, .dmi, .cci, .bias:
             let closes = drawCandles.map(\.close)
-            let ema12 = StockDetailMainChartView.ema(closes, period: 12).compactMap { $0 }
-            let ema26 = StockDetailMainChartView.ema(closes, period: 26).compactMap { $0 }
+            let pFast = (indicator == .rsi || indicator == .wr) ? 6 : (indicator == .bias ? 6 : 12)
+            let pSlow = (indicator == .rsi || indicator == .wr) ? 14 : (indicator == .bias ? 12 : 26)
+            let ema12 = StockDetailMainChartView.ema(closes, period: pFast).compactMap { $0 }
+            let ema26 = StockDetailMainChartView.ema(closes, period: pSlow).compactMap { $0 }
             let dif = zip(ema12, ema26).map { $0 - $1 }
             let dea = StockDetailMainChartView.ema(dif, period: 9).compactMap { $0 }
             let maxAbs = max(0.001, (dif + dea).map { abs($0) }.max() ?? 1)

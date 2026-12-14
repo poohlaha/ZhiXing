@@ -57,8 +57,21 @@ enum StockMainIndicator: String, CaseIterable {
 enum StockSubIndicator: String, CaseIterable {
     case volume = "成交量"
     case mainFlow = "主力资金"
-    case macd = "MACD"
     case kdj = "KDJ"
+    case macd = "MACD"
+    case rsi = "RSI"
+    case wr = "WR"
+    case dmi = "DMI"
+    case cci = "CCI"
+    case bias = "BIAS"
+
+    static var portraitMenuCases: [StockSubIndicator] {
+        [.volume, .mainFlow, .macd, .kdj]
+    }
+
+    static var fullscreenSidebarCases: [StockSubIndicator] {
+        [.volume, .kdj, .macd, .rsi, .wr, .dmi, .cci, .bias]
+    }
 }
 
 enum StockCandleStyle: String {
@@ -84,6 +97,11 @@ struct StockChartSettings {
 }
 
 // MARK: - 盘口、AH 溢价与相关板块
+
+struct StockOrderBookLevel {
+    let price: Double
+    let hands: Int
+}
 
 struct StockPankouDetail {
     var isLive: Bool
@@ -118,6 +136,8 @@ struct StockPankouDetail {
     var relatedETFName: String?
     var relatedETFChangePct: Double?
     var relatedETFWeightText: String?
+    var bids: [StockOrderBookLevel] = [] // 买1 ~ 买5
+    var asks: [StockOrderBookLevel] = [] // 卖1 ~ 卖5
     var mainNetInflow: Double
     var superLargeNet: Double
     var largeNet: Double

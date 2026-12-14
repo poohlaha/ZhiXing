@@ -12,6 +12,7 @@ final class StockDetailService {
     static let shared = StockDetailService()
 
     private let session: URLSession
+    private var latestHKDCNY: Double = 0.855
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -121,7 +122,10 @@ final class StockDetailService {
         let ahMatch = matchedAHPair(for: quote.id)
         let etfMatch = matchedRelatedETF(for: quote)
         var queryIds = [quote.id]
-        if let ah = ahMatch { queryIds.append(ah.pairId) }
+        if let ah = ahMatch {
+            queryIds.append(ah.pairId)
+            queryIds.append("whHKDCNY")
+        }
         if let etf = etfMatch { queryIds.append(etf.id) }
 
         guard let url = URL(string: "https://qt.gtimg.cn/q=\(queryIds.joined(separator: ","))") else {
@@ -176,6 +180,18 @@ final class StockDetailService {
             let eps = (peTTM != nil && (peTTM ?? 0) > 0) ? (price / peTTM!) : nil
             let bvps = (pb != nil && (pb ?? 0) > 0) ? (price / pb!) : nil
 
+            // 解析五档买卖盘（腾讯字段 9..18 买1~买5，19..28 卖1~卖5）
+            var bids: [StockOrderBookLevel] = []
+            var asks: [StockOrderBookLevel] = []
+            for lv in 0 ..< 5 {
+                let bp = Double(f[9 + lv * 2]) ?? 0
+                let bv = Int(Double(f[10 + lv * 2]) ?? 0)
+                if bp > 0 { bids.append(StockOrderBookLevel(price: bp, hands: bv)) }
+                let ap = Double(f[19 + lv * 2]) ?? 0
+                let av = Int(Double(f[20 + lv * 2]) ?? 0)
+                if ap > 0 { asks.append(StockOrderBookLevel(price: ap, hands: av)) }
+            }
+
             var detail = StockPankouDetail(
                 isLive: true,
                 high: high > 0 ? high : quote.high,
@@ -209,6 +225,8 @@ final class StockDetailService {
                 relatedETFName: nil,
                 relatedETFChangePct: nil,
                 relatedETFWeightText: nil,
+                bids: bids,
+                asks: asks,
                 mainNetInflow: 0,
                 superLargeNet: 0,
                 largeNet: 0,
@@ -220,12 +238,19 @@ final class StockDetailService {
                 retailOutflow: 0
             )
 
+            // 解析实时港元兑人民币汇率（whHKDCNY）
+            if let fxFields = parsedMap["whHKDCNY"], fxFields.count > 3,
+               let liveFX = Double(fxFields[3]), liveFX > 0.5, liveFX < 1.5
+            {
+                self.latestHKDCNY = liveFX
+            }
+
             // 解析关联 AH 港股 / A 股
             if let ah = ahMatch, let af = parsedMap[ah.pairId], af.count > 32,
                let pairPrice = Double(af[3]), pairPrice > 0
             {
                 let pairPct = Double(af[32]) ?? 0
-                let fxHKDCNY = 0.92
+                let fxHKDCNY = self.latestHKDCNY
                 detail.ahSideLabel = ah.sideLabel
                 detail.ahPairQuoteId = ah.pairId
                 detail.hkName = af[1]
@@ -259,19 +284,21 @@ final class StockDetailService {
         }.resume()
     }
 
-    /// 拉取近 N 个交易日的真实 AH 比价走势（并行拉取 A 股与 H 股腾讯日 K，按日期对齐计算比价百分比）
+    /// 拉取近 N 年的真实 AH 比价走势（1年用日K，3/5/10年用周K，按实时港元汇率计算比价）
     func fetchAHRatioHistory(
         aId: String,
         hkId: String,
-        limit: Int = 240,
+        years: Int = 1,
         completion: @escaping ([(date: String, ratioPct: Double)]) -> Void
     ) {
         let group = DispatchGroup()
         var aMap: [String: Double] = [:]
         var hMap: [String: Double] = [:]
+        let periodKey = years <= 1 ? "day" : "week"
+        let limit = years <= 1 ? 250 : min(520, years * 52)
 
         func fetchCloseMap(_ sym: String, store: @escaping ([String: Double]) -> Void) {
-            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),day,,,\(limit),qfq") else { return }
+            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
             group.enter()
             session.dataTask(with: url) { data, _, _ in
                 defer { group.leave() }
@@ -279,7 +306,7 @@ final class StockDetailService {
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let dataDict = root["data"] as? [String: Any],
                       let symDict = dataDict[sym] as? [String: Any],
-                      let rows = (symDict["qfqday"] as? [[Any]]) ?? (symDict["day"] as? [[Any]])
+                      let rows = (symDict["qfq\(periodKey)"] as? [[Any]]) ?? (symDict[periodKey] as? [[Any]])
                 else { return }
                 var map: [String: Double] = [:]
                 for row in rows where row.count >= 3 {
@@ -294,8 +321,8 @@ final class StockDetailService {
         fetchCloseMap(aId) { aMap = $0 }
         fetchCloseMap(hkId) { hMap = $0 }
 
-        group.notify(queue: .main) {
-            let fxHKDCNY = 0.92
+        group.notify(queue: .main) { [weak self] in
+            let fxHKDCNY = self?.latestHKDCNY ?? 0.855
             let commonDates = Set(aMap.keys).intersection(hMap.keys).sorted()
             let points: [(date: String, ratioPct: Double)] = commonDates.compactMap { dt in
                 guard let ac = aMap[dt], let hc = hMap[dt], hc > 0 else { return nil }
