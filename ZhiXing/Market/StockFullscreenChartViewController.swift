@@ -25,6 +25,12 @@ final class StockFullscreenChartViewController: UIViewController {
     private var refreshTimer: Timer?
     private var isRefreshingLive = false
 
+    /// 旋转 90° 的横向浮层容器（保持系统竖屏，避免底层页面旋转闪烁）
+    private let rotatedContentView = UIView()
+    private let safeContentView = UIView()
+    private var safeLeadingConstraint: NSLayoutConstraint!
+    private var safeTrailingConstraint: NSLayoutConstraint!
+
     // MARK: - 顶部栏 UI
 
     private let headerBar = UIView()
@@ -97,8 +103,8 @@ final class StockFullscreenChartViewController: UIViewController {
         currentSubInd = subIndicator
         chartSettings = settings
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
-        modalTransitionStyle = .crossDissolve
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .coverVertical
     }
 
     @available(*, unavailable)
@@ -117,11 +123,7 @@ final class StockFullscreenChartViewController: UIViewController {
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .landscape
-    }
-
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        .landscapeRight
+        .portrait
     }
 
     // MARK: - 生命周期
@@ -136,9 +138,24 @@ final class StockFullscreenChartViewController: UIViewController {
         applyPeriodUI(currentPeriod, shouldReload: true)
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let w = view.bounds.width
+        let h = view.bounds.height
+        guard w > 0, h > 0 else { return }
+
+        // 顺时针旋转 90° 铺满竖屏；顶部刘海/灵动岛对应横屏左侧，底部 Home 条对应横屏右侧
+        rotatedContentView.transform = .identity
+        rotatedContentView.bounds = CGRect(x: 0, y: 0, width: h, height: w)
+        rotatedContentView.center = CGPoint(x: w * 0.5, y: h * 0.5)
+        rotatedContentView.transform = CGAffineTransform(rotationAngle: .pi / 2)
+
+        safeLeadingConstraint.constant = max(14, view.safeAreaInsets.top)
+        safeTrailingConstraint.constant = -max(14, view.safeAreaInsets.bottom)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        requestInterfaceOrientation(.landscapeRight)
         startLiveTimer()
     }
 
@@ -148,25 +165,26 @@ final class StockFullscreenChartViewController: UIViewController {
         refreshTimer = nil
     }
 
-    private func requestInterfaceOrientation(_ orientation: UIInterfaceOrientation) {
-        if #available(iOS 16.0, *) {
-            guard let windowScene = view.window?.windowScene else { return }
-            let mask: UIInterfaceOrientationMask = (orientation == .portrait) ? .portrait : .landscapeRight
-            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-        } else {
-            UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
-            UIViewController.attemptRotationToDeviceOrientation()
-        }
-    }
-
     // MARK: - 界面搭建
 
     private func setupUI() {
-        let safe = view.safeAreaLayoutGuide
+        rotatedContentView.backgroundColor = MarketTheme.cardBackground
+        view.addSubview(rotatedContentView)
+
+        safeContentView.translatesAutoresizingMaskIntoConstraints = false
+        rotatedContentView.addSubview(safeContentView)
+        safeLeadingConstraint = safeContentView.leadingAnchor.constraint(equalTo: rotatedContentView.leadingAnchor, constant: 48)
+        safeTrailingConstraint = safeContentView.trailingAnchor.constraint(equalTo: rotatedContentView.trailingAnchor, constant: -24)
+        NSLayoutConstraint.activate([
+            safeContentView.topAnchor.constraint(equalTo: rotatedContentView.topAnchor, constant: 8),
+            safeLeadingConstraint,
+            safeTrailingConstraint,
+            safeContentView.bottomAnchor.constraint(equalTo: rotatedContentView.bottomAnchor, constant: -8),
+        ])
 
         // 1. 顶部状态栏（名称 / 最新价 / 成交量 / 时间 / ✕）
         headerBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(headerBar)
+        safeContentView.addSubview(headerBar)
 
         stockNameLbl.font = .systemFont(ofSize: 16, weight: .semibold)
         stockNameLbl.textColor = .label
@@ -213,7 +231,7 @@ final class StockFullscreenChartViewController: UIViewController {
         // 2. 10 周期横滑栏（分时 | 五日 | 日K | 周K | 月K | 1分 | 5分 | 15分 | 30分 | 60分）
         periodScroll.showsHorizontalScrollIndicator = false
         periodScroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(periodScroll)
+        safeContentView.addSubview(periodScroll)
 
         periodStack.axis = .horizontal
         periodStack.alignment = .center
@@ -238,7 +256,7 @@ final class StockFullscreenChartViewController: UIViewController {
         bodyStack.alignment = .fill
         bodyStack.spacing = 8
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bodyStack)
+        safeContentView.addSubview(bodyStack)
 
         setupChartArea()
         setupOrderBookPanel()
@@ -249,9 +267,9 @@ final class StockFullscreenChartViewController: UIViewController {
         bodyStack.addArrangedSubview(klineSidebar)
 
         NSLayoutConstraint.activate([
-            headerBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 2),
-            headerBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            headerBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            headerBar.topAnchor.constraint(equalTo: safeContentView.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: safeContentView.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: safeContentView.trailingAnchor),
             headerBar.heightAnchor.constraint(equalToConstant: 36),
 
             headerInfoRow.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
@@ -273,8 +291,8 @@ final class StockFullscreenChartViewController: UIViewController {
             headerSep.heightAnchor.constraint(equalToConstant: 0.5),
 
             periodScroll.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 6),
-            periodScroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            periodScroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            periodScroll.leadingAnchor.constraint(equalTo: safeContentView.leadingAnchor),
+            periodScroll.trailingAnchor.constraint(equalTo: safeContentView.trailingAnchor),
             periodScroll.heightAnchor.constraint(equalToConstant: 28),
 
             periodStack.topAnchor.constraint(equalTo: periodScroll.topAnchor),
@@ -284,9 +302,9 @@ final class StockFullscreenChartViewController: UIViewController {
             periodStack.heightAnchor.constraint(equalTo: periodScroll.heightAnchor),
 
             bodyStack.topAnchor.constraint(equalTo: periodScroll.bottomAnchor, constant: 4),
-            bodyStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            bodyStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-            bodyStack.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
+            bodyStack.leadingAnchor.constraint(equalTo: safeContentView.leadingAnchor),
+            bodyStack.trailingAnchor.constraint(equalTo: safeContentView.trailingAnchor),
+            bodyStack.bottomAnchor.constraint(equalTo: safeContentView.bottomAnchor),
         ])
     }
 
@@ -637,7 +655,6 @@ final class StockFullscreenChartViewController: UIViewController {
         refreshTimer?.invalidate()
         refreshTimer = nil
         onDismissState?(currentPeriod, currentMainInd, currentSubInd, chartSettings)
-        requestInterfaceOrientation(.portrait)
         dismiss(animated: true)
     }
 

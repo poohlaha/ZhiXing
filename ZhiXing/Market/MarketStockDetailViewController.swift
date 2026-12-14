@@ -602,10 +602,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         subValLbl.textColor = .secondaryLabel
 
         let fullscreenBtn = UIButton(type: .system)
-        fullscreenBtn.setImage(
-            UIImage(systemName: "viewfinder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)),
-            for: .normal
-        )
+        fullscreenBtn.setImage(Self.makeFullscreenExpandIcon(), for: .normal)
         fullscreenBtn.tintColor = .secondaryLabel
         fullscreenBtn.backgroundColor = MarketTheme.softFill
         fullscreenBtn.layer.cornerRadius = 12
@@ -903,6 +900,32 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             }
         }
         return UIMenu(title: "副图指标", children: actions)
+    }
+
+    /// 绘制对角双折角全屏图标（右上 ┐ + 左下 └）
+    private static func makeFullscreenExpandIcon() -> UIImage {
+        let size = CGSize(width: 14, height: 14)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setStrokeColor(UIColor.label.cgColor)
+            cg.setLineWidth(1.6)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+
+            // 右上折角 ┐
+            cg.move(to: CGPoint(x: 7.2, y: 2.2))
+            cg.addLine(to: CGPoint(x: 11.8, y: 2.2))
+            cg.addLine(to: CGPoint(x: 11.8, y: 6.8))
+
+            // 左下折角 └
+            cg.move(to: CGPoint(x: 2.2, y: 7.2))
+            cg.addLine(to: CGPoint(x: 2.2, y: 11.8))
+            cg.addLine(to: CGPoint(x: 6.8, y: 11.8))
+
+            cg.strokePath()
+        }
+        return img.withRenderingMode(.alwaysTemplate)
     }
 
     @objc private func openFullscreenChart() {

@@ -133,7 +133,7 @@ final class StockDetailService {
             return
         }
 
-        session.dataTask(with: url) { [weak self] data, _, _ in
+        session.zxDataTask(with: url) { [weak self] data, _, _ in
             guard let self, let data else {
                 DispatchQueue.main.async { completion(fallback) }
                 return
@@ -300,7 +300,7 @@ final class StockDetailService {
         func fetchCloseMap(_ sym: String, store: @escaping ([String: Double]) -> Void) {
             guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
             group.enter()
-            session.dataTask(with: url) { data, _, _ in
+            session.zxDataTask(with: url) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -379,7 +379,7 @@ final class StockDetailService {
         if quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
            let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/day/query?code=\(quote.id)")
         {
-            session.dataTask(with: url) { [weak self] data, _, _ in
+            session.zxDataTask(with: url) { [weak self] data, _, _ in
                 if let data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let dataDict = root["data"] as? [String: Any],
@@ -485,7 +485,7 @@ final class StockDetailService {
         if let secID = eastMoneySecID(for: quote),
            let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=\(ndays)&iscr=0&secid=\(secID)")
         {
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 if let self,
                    let data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -547,7 +547,7 @@ final class StockDetailService {
             let fq = adjust == .qfq ? "qfq" : ""
             let pKey = period == .week ? "week" : (period == .month ? "month" : "day")
             if let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),\(pKey),,,240,\(fq)") {
-                session.dataTask(with: url) { data, _, _ in
+                session.zxDataTask(with: url) { data, _, _ in
                     if let data,
                        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let dataDict = root["data"] as? [String: Any],
@@ -591,7 +591,7 @@ final class StockDetailService {
             }()
             let isStarMarket = quote.code.hasPrefix("688")
             if let url = URL(string: "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=\(quote.id),\(mKey),,180") {
-                session.dataTask(with: url) { data, _, _ in
+                session.zxDataTask(with: url) { data, _, _ in
                     if let data,
                        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let dataDict = root["data"] as? [String: Any],
@@ -637,7 +637,7 @@ final class StockDetailService {
         if let secID = eastMoneySecID(for: quote),
            let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(secID)&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=\(period.eastMoneyKlt)&fqt=\(adjust.rawValue)&end=20500101&lmt=80")
         {
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 if let data,
                    let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let dataObj = root["data"] as? [String: Any],
@@ -684,7 +684,7 @@ final class StockDetailService {
             return
         }
 
-        session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
             guard let self,
                   let data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -713,7 +713,7 @@ final class StockDetailService {
         guard let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&secid=\(secID)") else {
             return
         }
-        session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
             guard let self,
                   let data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -755,7 +755,7 @@ final class StockDetailService {
         if let secID = eastMoneySecID(for: quote) {
             if let u1 = URL(string: "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get?lmt=0&klt=1&secid=\(secID)&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56") {
                 group.enter()
-                session.dataTask(with: makeRequest(url: u1)) { data, _, _ in
+                session.zxDataTask(with: makeRequest(url: u1)) { data, _, _ in
                     defer { group.leave() }
                     guard let data,
                           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -773,7 +773,7 @@ final class StockDetailService {
 
             if let u2 = URL(string: "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?lmt=20&klt=101&secid=\(secID)&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56,f62") {
                 group.enter()
-                session.dataTask(with: makeRequest(url: u2)) { data, _, _ in
+                session.zxDataTask(with: makeRequest(url: u2)) { data, _, _ in
                     defer { group.leave() }
                     guard let data,
                           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -823,7 +823,7 @@ final class StockDetailService {
         // 公告接口（东财 np-anotice-stock）
         if let url = URL(string: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=12&page_index=1&ann_type=A&stock_list=\(code)&f_node=0&s_node=0") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -852,7 +852,7 @@ final class StockDetailService {
         // 研报接口（东财 reportapi）
         if let url = URL(string: "https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=20&industry=*&rating=&ratingChange=&beginTime=&endTime=&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -884,7 +884,7 @@ final class StockDetailService {
         // 个股快讯（用公告与研报聚合 + 东财快讯）
         if let url = URL(string: "https://np-listapi.eastmoney.com/comm/wap/getListInfo?cb=&client=wap&type=1&mTypeAndCode=\(quote.id.hasPrefix("sh") ? "1" : "0").\(code)&pageSize=10&pageIndex=1") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -996,7 +996,7 @@ final class StockDetailService {
         // F10 公司概况
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -1009,7 +1009,7 @@ final class StockDetailService {
         // F10 主营构成
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/BusinessAnalysis/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -1050,7 +1050,7 @@ final class StockDetailService {
         // F10 公司高管
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/CompanyManagement/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -1069,7 +1069,7 @@ final class StockDetailService {
         // F10 财务主要指标
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -1109,7 +1109,7 @@ final class StockDetailService {
         // F10 分红融资
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/BonusFinancing/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1127,7 +1127,7 @@ final class StockDetailService {
         // F10 股本股东
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -1188,7 +1188,7 @@ final class StockDetailService {
         // F10 股本结构
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/CapitalStockStructure/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
                 guard let self,
                       let data,
@@ -1211,7 +1211,7 @@ final class StockDetailService {
         // F10 题材概念
         if let url = URL(string: "https://emweb.securities.eastmoney.com/PC_HSF10/CoreConception/PageAjax?code=\(f10Code)") {
             group.enter()
-            session.dataTask(with: makeRequest(url: url)) { data, _, _ in
+            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

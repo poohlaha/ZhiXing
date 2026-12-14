@@ -295,6 +295,8 @@ final class MainTabBarController: UITabBarController {
             constant: floatingPanelOverlapWidth
         )
 
+        // 比例宽度让位于最大宽度限制，横屏（如全屏 K 线）时不再与 ≤380 冲突
+        widthConstraint.priority = .defaultHigh
         floatingPanelWidthConstraint = widthConstraint
 
         NSLayoutConstraint.activate([
