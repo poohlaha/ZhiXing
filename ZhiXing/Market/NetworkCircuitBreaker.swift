@@ -34,10 +34,10 @@ final class NetworkCircuitBreaker {
 
     private init() {}
 
-    /// 仅对东方财富系域名启用熔断，腾讯等稳定接口不受影响
+    /// 仅对易超时的东方财富实时推送域名（push2.eastmoney.com）启用熔断，push2his 历史接口与腾讯/财联社不受影响
     func isGuarded(host: String?) -> Bool {
         guard let host else { return false }
-        return host.hasSuffix("eastmoney.com")
+        return host == "push2.eastmoney.com" || host.hasSuffix(".push2.eastmoney.com")
     }
 
     func isOpen(host: String) -> Bool {

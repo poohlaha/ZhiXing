@@ -13,6 +13,7 @@ private final class WatchlistIndexCurveView: UIView {
     var candles: [MarketCandle] = [] { didSet { setNeedsDisplay() } }
     var prevClose: Double = 0 { didSet { setNeedsDisplay() } }
     var isPreMarketEmpty: Bool = false { didSet { setNeedsDisplay() } }
+    var showVolumeBars: Bool = true { didSet { setNeedsDisplay() } }
     var midTimeText: String = "11:30/13:00"
     var endTimeText: String = "15:00"
 
@@ -28,7 +29,7 @@ private final class WatchlistIndexCurveView: UIView {
     override func draw(_ rect: CGRect) {
         guard rect.width > 20, rect.height > 40 else { return }
         let w = rect.width
-        let priceH = rect.height * 0.62
+        let priceH = showVolumeBars ? (rect.height * 0.62) : (rect.height - 20)
         let axisY = priceH + 4
         let volTop = priceH + 20
         let volH = max(12, rect.height - volTop - 2)
@@ -117,7 +118,8 @@ private final class WatchlistIndexCurveView: UIView {
         (pHighStr as NSString).draw(at: CGPoint(x: w - pHighW - 2, y: 0), withAttributes: smallAttrs)
         (pLowStr as NSString).draw(at: CGPoint(x: w - pLowW - 2, y: priceH - 12), withAttributes: smallAttrs)
 
-        // 底部成交量柱
+        // 底部成交量柱（道琼斯等美股指数不展示）
+        guard showVolumeBars else { return }
         let maxVol = max(1.0, pts.map(\.volume).max() ?? 1.0)
         let barW = max(1.5, w / CGFloat(max(1, pts.count)) * 0.62)
         for (i, c) in pts.enumerated() {
@@ -150,10 +152,13 @@ final class MarketStockWatchlistViewController: UIViewController {
     private var sortKey: SortKey?
     private var sortDir: Int = 0 // -1 降序, 1 升序
     private var filterKey: FilterKey = .all
-    private var filterBarVisible = false
+    private var filterBarVisible = true
 
     private var liveTimer: Timer?
     private var isRefreshing = false
+
+    /// 顶部天蓝渐变氛围背景（与行情首页一致）
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
 
     // 顶部指数条
     private let idxBar = UIView()
@@ -161,15 +166,15 @@ final class MarketStockWatchlistViewController: UIViewController {
     private let idxNameLbl = UILabel()
     private let idxPriceLbl = UILabel()
     private let idxPctLbl = UILabel()
-    private let idxArrowLbl = UILabel()
+    private let idxArrowIcon = UIImageView()
 
     // 主卡片
     private let mainCard = UIView()
     private let groupScrollView = UIScrollView()
     private let groupTabsStack = UIStackView()
     private let filterBtn = UIButton(type: .system)
-    private let sortPriceBtn = UIButton(type: .system)
-    private let sortPctBtn = UIButton(type: .system)
+    private let sortPriceCtrl = SectorSortHeaderControl(title: "最新价")
+    private let sortPctCtrl = SectorSortHeaderControl(title: "涨跌幅")
     private let filterBarScroll = UIScrollView()
     private let filterBarStack = UIStackView()
     private var filterBarHeightConstraint: NSLayoutConstraint?
@@ -222,6 +227,11 @@ final class MarketStockWatchlistViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
+        let navApp = UINavigationBarAppearance()
+        navApp.configureWithTransparentBackground()
+        navApp.titleTextAttributes = [.foregroundColor: UIColor.label]
+        navigationItem.standardAppearance = navApp
+        navigationItem.scrollEdgeAppearance = navApp
         ensureValidActiveGroup()
         renderAll()
         refreshLiveData()
@@ -251,7 +261,9 @@ final class MarketStockWatchlistViewController: UIViewController {
         let t = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
             guard let self, self.view.window != nil else { return }
             let watched = MarketStore.shared.watchlist.filter { $0.kind != .fund }
-            let trading = watched.contains { $0.region.isTradingNow() } || self.topIndexQuotes.contains { $0.region.isTradingNow() }
+            let trading = watched.contains { $0.region.isTradingNow() }
+                || self.topIndexQuotes.contains { $0.region.isTradingNow() }
+                || !self.idxDropdown.isHidden
             guard trading else { return }
             self.refreshLiveData()
         }
@@ -275,19 +287,32 @@ final class MarketStockWatchlistViewController: UIViewController {
     // MARK: - 页面布局
 
     private func setupLayout() {
+        // 0. 顶部天蓝渐变氛围背景（与首页一致）
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.heightAnchor.constraint(equalToConstant: 240),
+        ])
+
         // 1. 顶部指数快览条
-        idxBar.backgroundColor = MarketTheme.pageBackground
+        idxBar.backgroundColor = .clear
         idxBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(idxBar)
 
         idxNameLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
         idxPriceLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .bold)
         idxPctLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        idxArrowLbl.text = "⌄"
-        idxArrowLbl.font = .systemFont(ofSize: 12, weight: .semibold)
-        idxArrowLbl.textColor = .secondaryLabel
+        idxArrowIcon.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+        )
+        idxArrowIcon.tintColor = .secondaryLabel
+        idxArrowIcon.contentMode = .scaleAspectFit
 
-        let idxLeftStack = UIStackView(arrangedSubviews: [idxNameLbl, idxPriceLbl, idxPctLbl, idxArrowLbl])
+        let idxLeftStack = UIStackView(arrangedSubviews: [idxNameLbl, idxPriceLbl, idxPctLbl, idxArrowIcon])
         idxLeftStack.axis = .horizontal
         idxLeftStack.alignment = .center
         idxLeftStack.spacing = 6
@@ -342,53 +367,41 @@ final class MarketStockWatchlistViewController: UIViewController {
         groupMoreBtn.translatesAutoresizingMaskIntoConstraints = false
         groupBar.addSubview(groupMoreBtn)
 
-        let groupSep = UIView()
-        groupSep.backgroundColor = .separator.withAlphaComponent(0.35)
-        groupSep.translatesAutoresizingMaskIntoConstraints = false
-        groupBar.addSubview(groupSep)
-
-        // 2b. 4个工具图标 + 排序列头
+        // 2b. 4个工具图标 + 排序列头（上下三角箭头，去除横线）
         let subHeader = UIView()
         subHeader.translatesAutoresizingMaskIntoConstraints = false
         mainCard.addSubview(subHeader)
 
         let editBtn = makeToolIconButton(systemName: "pencil.line", action: #selector(openCurrentGroupStockEdit))
         let viewBtn = makeToolIconButton(systemName: "chart.xyaxis.line", action: #selector(openViewPopover))
-        filterBtn.setImage(UIImage(systemName: "line.3.horizontal.decrease.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)), for: .normal)
+        filterBtn.setImage(UIImage(systemName: "line.3.horizontal.decrease.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)), for: .normal)
         filterBtn.tintColor = .secondaryLabel
         filterBtn.addTarget(self, action: #selector(toggleFilterBar), for: .touchUpInside)
         let infoBtn = makeToolIconButton(systemName: "info.circle", action: #selector(openColumnEdit))
 
         let toolsStack = UIStackView(arrangedSubviews: [editBtn, viewBtn, filterBtn, infoBtn])
         toolsStack.axis = .horizontal
-        toolsStack.spacing = 14
+        toolsStack.spacing = 12
         toolsStack.alignment = .center
         toolsStack.translatesAutoresizingMaskIntoConstraints = false
         subHeader.addSubview(toolsStack)
 
-        sortPriceBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
-        sortPriceBtn.addAction(UIAction { [weak self] _ in self?.toggleSort(.price) }, for: .touchUpInside)
-        sortPctBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
-        sortPctBtn.addAction(UIAction { [weak self] _ in self?.toggleSort(.pct) }, for: .touchUpInside)
+        sortPriceCtrl.addAction(UIAction { [weak self] _ in self?.toggleSort(.price) }, for: .touchUpInside)
+        sortPctCtrl.addAction(UIAction { [weak self] _ in self?.toggleSort(.pct) }, for: .touchUpInside)
 
-        let sortStack = UIStackView(arrangedSubviews: [sortPriceBtn, sortPctBtn])
+        let sortStack = UIStackView(arrangedSubviews: [sortPriceCtrl, sortPctCtrl])
         sortStack.axis = .horizontal
-        sortStack.spacing = 24
+        sortStack.spacing = 22
         sortStack.alignment = .center
         sortStack.translatesAutoresizingMaskIntoConstraints = false
         subHeader.addSubview(sortStack)
 
-        let subSep = UIView()
-        subSep.backgroundColor = .separator.withAlphaComponent(0.35)
-        subSep.translatesAutoresizingMaskIntoConstraints = false
-        subHeader.addSubview(subSep)
-
-        // 2c. 快捷筛选条（可展开收起）
+        // 2c. 快捷筛选条（默认展开）
         filterBarScroll.showsHorizontalScrollIndicator = false
         filterBarScroll.clipsToBounds = true
         filterBarScroll.translatesAutoresizingMaskIntoConstraints = false
         mainCard.addSubview(filterBarScroll)
-        let fbH = filterBarScroll.heightAnchor.constraint(equalToConstant: 0)
+        let fbH = filterBarScroll.heightAnchor.constraint(equalToConstant: filterBarVisible ? 40 : 0)
         filterBarHeightConstraint = fbH
 
         filterBarStack.axis = .horizontal
@@ -397,11 +410,17 @@ final class MarketStockWatchlistViewController: UIViewController {
         filterBarStack.translatesAutoresizingMaskIntoConstraints = false
         filterBarScroll.addSubview(filterBarStack)
 
-        // 2d. 列表滚动区
+        // 2d. 列表滚动区（支持左右轻扫切换分组 Tab）
         listScrollView.alwaysBounceVertical = true
         listScrollView.translatesAutoresizingMaskIntoConstraints = false
         refreshControl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
         listScrollView.refreshControl = refreshControl
+        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeTab(_:)))
+        swipeLeft.direction = .left
+        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeTab(_:)))
+        swipeRight.direction = .right
+        listScrollView.addGestureRecognizer(swipeLeft)
+        listScrollView.addGestureRecognizer(swipeRight)
         mainCard.addSubview(listScrollView)
 
         listStack.axis = .vertical
@@ -452,11 +471,6 @@ final class MarketStockWatchlistViewController: UIViewController {
             groupTabsStack.bottomAnchor.constraint(equalTo: groupScrollView.contentLayoutGuide.bottomAnchor),
             groupTabsStack.heightAnchor.constraint(equalTo: groupScrollView.frameLayoutGuide.heightAnchor),
 
-            groupSep.leadingAnchor.constraint(equalTo: groupBar.leadingAnchor),
-            groupSep.trailingAnchor.constraint(equalTo: groupBar.trailingAnchor),
-            groupSep.bottomAnchor.constraint(equalTo: groupBar.bottomAnchor),
-            groupSep.heightAnchor.constraint(equalToConstant: 0.5),
-
             subHeader.topAnchor.constraint(equalTo: groupBar.bottomAnchor),
             subHeader.leadingAnchor.constraint(equalTo: mainCard.leadingAnchor),
             subHeader.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor),
@@ -467,11 +481,6 @@ final class MarketStockWatchlistViewController: UIViewController {
 
             sortStack.trailingAnchor.constraint(equalTo: subHeader.trailingAnchor, constant: -16),
             sortStack.centerYAnchor.constraint(equalTo: subHeader.centerYAnchor),
-
-            subSep.leadingAnchor.constraint(equalTo: subHeader.leadingAnchor),
-            subSep.trailingAnchor.constraint(equalTo: subHeader.trailingAnchor),
-            subSep.bottomAnchor.constraint(equalTo: subHeader.bottomAnchor),
-            subSep.heightAnchor.constraint(equalToConstant: 0.5),
 
             filterBarScroll.topAnchor.constraint(equalTo: subHeader.bottomAnchor),
             filterBarScroll.leadingAnchor.constraint(equalTo: mainCard.leadingAnchor),
@@ -498,7 +507,7 @@ final class MarketStockWatchlistViewController: UIViewController {
 
     private func makeToolIconButton(systemName: String, action: Selector) -> UIButton {
         let b = UIButton(type: .system)
-        b.setImage(UIImage(systemName: systemName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.5, weight: .regular)), for: .normal)
+        b.setImage(UIImage(systemName: systemName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)), for: .normal)
         b.tintColor = .secondaryLabel
         b.addTarget(self, action: action, for: .touchUpInside)
         return b
@@ -690,6 +699,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             let updatedStocks = watchedStocks.compactMap { map[$0.id] }
             if !updatedStocks.isEmpty {
                 MarketStore.shared.updateWatchlistQuotes(updatedStocks)
+                MarketStore.shared.checkAndTriggerStockAlerts(for: updatedStocks)
             }
             self.renderAll()
         }
@@ -792,9 +802,10 @@ final class MarketStockWatchlistViewController: UIViewController {
         }
         idxStatsStack.addArrangedSubview(UIView())
 
-        // 分时曲线
+        // 分时曲线（道琼斯等美股指数不展示底部成交量柱）
         idxCurveView.prevClose = q.prevClose
         idxCurveView.isPreMarketEmpty = isBeforeOpen
+        idxCurveView.showVolumeBars = (q.region != .us)
         idxCurveView.candles = isBeforeOpen ? [] : (topIndexCandles[q.id] ?? [])
         if q.region == .hk {
             idxCurveView.midTimeText = "12:00/13:00"
@@ -901,12 +912,16 @@ final class MarketStockWatchlistViewController: UIViewController {
     }
 
     private func renderSortHeaders() {
-        let pArrow = sortKey == .price ? (sortDir == -1 ? "↓" : "↑") : "⇅"
-        let pctArrow = sortKey == .pct ? (sortDir == -1 ? "↓" : "↑") : "⇅"
-        sortPriceBtn.setTitle("最新价 \(pArrow)", for: .normal)
-        sortPriceBtn.setTitleColor(sortKey == .price ? .label : .secondaryLabel, for: .normal)
-        sortPctBtn.setTitle("涨跌幅 \(pctArrow)", for: .normal)
-        sortPctBtn.setTitleColor(sortKey == .pct ? .label : .secondaryLabel, for: .normal)
+        if sortKey == .price, sortDir != 0 {
+            sortPriceCtrl.sortState = (sortDir == 1) ? .ascending : .descending
+        } else {
+            sortPriceCtrl.sortState = .none
+        }
+        if sortKey == .pct, sortDir != 0 {
+            sortPctCtrl.sortState = (sortDir == 1) ? .ascending : .descending
+        } else {
+            sortPctCtrl.sortState = .none
+        }
     }
 
     private func currentGroupStocks() -> [MarketQuote] {
@@ -1086,27 +1101,21 @@ final class MarketStockWatchlistViewController: UIViewController {
         hStack.translatesAutoresizingMaskIntoConstraints = false
         ctrl.addSubview(hStack)
 
-        let sep = UIView()
-        sep.backgroundColor = .separator.withAlphaComponent(0.3)
-        sep.isUserInteractionEnabled = false
-        sep.translatesAutoresizingMaskIntoConstraints = false
-        ctrl.addSubview(sep)
-
         NSLayoutConstraint.activate([
             hStack.topAnchor.constraint(equalTo: ctrl.topAnchor, constant: 11),
             hStack.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor, constant: 14),
             hStack.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -14),
             hStack.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor, constant: -11),
-
-            sep.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor, constant: 14),
-            sep.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -14),
-            sep.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor),
-            sep.heightAnchor.constraint(equalToConstant: 0.5),
         ])
 
         ctrl.addAction(UIAction { [weak self] _ in
             self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
         }, for: .touchUpInside)
+
+        let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleRowLongPress(_:)))
+        lp.minimumPressDuration = 0.4
+        ctrl.accessibilityIdentifier = q.id
+        ctrl.addGestureRecognizer(lp)
         return ctrl
     }
 
@@ -1280,7 +1289,10 @@ final class MarketStockWatchlistViewController: UIViewController {
             dimOverlay.isHidden = false
             idxDropdown.isHidden = false
             idxBar.backgroundColor = MarketTheme.cardBackground
-            idxArrowLbl.text = "⌃"
+            idxArrowIcon.image = UIImage(
+                systemName: "chevron.up",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+            )
             renderTopIndexArea()
         }
     }
@@ -1310,8 +1322,251 @@ final class MarketStockWatchlistViewController: UIViewController {
         idxDropdown.isHidden = true
         groupDropdown.isHidden = true
         viewPopover.isHidden = true
-        idxBar.backgroundColor = MarketTheme.pageBackground
-        idxArrowLbl.text = "⌄"
+        idxBar.backgroundColor = .clear
+        idxArrowIcon.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+        )
+    }
+
+    @objc private func handleSwipeTab(_ gr: UISwipeGestureRecognizer) {
+        guard MarketStore.shared.stockWatchViewMode != 2 else { return }
+        let groups = MarketStore.shared.stockGroups
+        guard let curIdx = groups.firstIndex(where: { $0.id == activeGroupId }) else { return }
+        let nextIdx = (gr.direction == .left) ? (curIdx + 1) : (curIdx - 1)
+        guard nextIdx >= 0, nextIdx < groups.count else { return }
+        activeGroupId = groups[nextIdx].id
+        renderAll()
+        scrollActiveGroupTabVisible(index: nextIdx)
+    }
+
+    private func scrollActiveGroupTabVisible(index: Int) {
+        guard index < groupTabsStack.arrangedSubviews.count else { return }
+        let target = groupTabsStack.arrangedSubviews[index]
+        let rect = target.convert(target.bounds, to: groupScrollView)
+        let targetX = max(0, min(
+            groupScrollView.contentSize.width - groupScrollView.bounds.width,
+            rect.midX - groupScrollView.bounds.width * 0.5
+        ))
+        if groupScrollView.contentSize.width > groupScrollView.bounds.width {
+            groupScrollView.setContentOffset(CGPoint(x: targetX, y: 0), animated: true)
+        }
+    }
+
+    @objc private func handleRowLongPress(_ gr: UILongPressGestureRecognizer) {
+        guard gr.state == .began,
+              let anchor = gr.view,
+              let stockId = anchor.accessibilityIdentifier,
+              let quote = currentGroupStocks().first(where: { $0.id == stockId })
+        else { return }
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.impactOccurred()
+        showRowActionMenu(for: quote, anchor: anchor)
+    }
+
+    /// 图8：长按行弹出悬浮白胶囊菜单（添加到 | 编辑 | 提醒 | 删除）
+    private func showRowActionMenu(for quote: MarketQuote, anchor: UIView) {
+        view.viewWithTag(98301)?.removeFromSuperview()
+
+        let overlay = UIControl(frame: view.bounds)
+        overlay.tag = 98301
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        overlay.addAction(UIAction { [weak overlay] _ in
+            UIView.animate(withDuration: 0.15, animations: { overlay?.alpha = 0 }) { _ in
+                overlay?.removeFromSuperview()
+            }
+        }, for: .touchUpInside)
+        view.addSubview(overlay)
+
+        let capsule = UIView()
+        capsule.backgroundColor = MarketTheme.cardBackground
+        capsule.layer.cornerRadius = 24
+        capsule.layer.shadowColor = UIColor.black.cgColor
+        capsule.layer.shadowOpacity = 0.15
+        capsule.layer.shadowRadius = 14
+        capsule.layer.shadowOffset = CGSize(width: 0, height: 6)
+        capsule.layer.borderWidth = 0.5
+        capsule.layer.borderColor = UIColor.separator.withAlphaComponent(0.25).cgColor
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(capsule)
+
+        let actions: [(String, () -> Void)] = [
+            ("添加到", { [weak self] in self?.presentAddToGroupSheet(for: [quote]) }),
+            ("编辑", { [weak self] in self?.openCurrentGroupStockEdit() }),
+            ("提醒", { [weak self] in self?.presentStockAlertSheet(for: quote) }),
+            ("删除", { [weak self] in self?.showDeleteConfirmModal(for: quote) }),
+        ]
+
+        let hStack = UIStackView()
+        hStack.axis = .horizontal
+        hStack.alignment = .center
+        hStack.spacing = 0
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        capsule.addSubview(hStack)
+
+        for (idx, item) in actions.enumerated() {
+            if idx > 0 {
+                let div = UIView()
+                div.backgroundColor = UIColor.separator.withAlphaComponent(0.35)
+                div.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    div.widthAnchor.constraint(equalToConstant: 0.6),
+                    div.heightAnchor.constraint(equalToConstant: 18),
+                ])
+                hStack.addArrangedSubview(div)
+            }
+            let btn = UIButton(type: .system)
+            btn.setTitle(item.0, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            btn.setTitleColor(.label, for: .normal)
+            btn.applyContentInsets(UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))
+            btn.addAction(UIAction { [weak overlay] _ in
+                overlay?.removeFromSuperview()
+                item.1()
+            }, for: .touchUpInside)
+            hStack.addArrangedSubview(btn)
+        }
+
+        let anchorRect = anchor.convert(anchor.bounds, to: view)
+        let menuH: CGFloat = 48
+        let topY = min(view.bounds.height - menuH - 40, max(view.safeAreaInsets.top + 12, anchorRect.maxY - 6))
+
+        NSLayoutConstraint.activate([
+            capsule.topAnchor.constraint(equalTo: overlay.topAnchor, constant: topY),
+            capsule.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            capsule.heightAnchor.constraint(equalToConstant: menuH),
+
+            hStack.topAnchor.constraint(equalTo: capsule.topAnchor),
+            hStack.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
+            hStack.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: 6),
+            hStack.trailingAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -6),
+        ])
+
+        overlay.alpha = 0
+        UIView.animate(withDuration: 0.16) { overlay.alpha = 1 }
+    }
+
+    /// 图9：删除确认弹框（主题色双胶囊按钮：仅从本组删除 / 同时删除）
+    private func showDeleteConfirmModal(for quote: MarketQuote) {
+        view.viewWithTag(98302)?.removeFromSuperview()
+
+        let overlay = UIControl(frame: view.bounds)
+        overlay.tag = 98302
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+        overlay.addAction(UIAction { [weak overlay] _ in
+            UIView.animate(withDuration: 0.16, animations: { overlay?.alpha = 0 }) { _ in
+                overlay?.removeFromSuperview()
+            }
+        }, for: .touchUpInside)
+        view.addSubview(overlay)
+
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 18
+        card.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(card)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(
+            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
+            for: .normal
+        )
+        closeBtn.tintColor = .tertiaryLabel
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.addAction(UIAction { [weak overlay] _ in
+            UIView.animate(withDuration: 0.16, animations: { overlay?.alpha = 0 }) { _ in
+                overlay?.removeFromSuperview()
+            }
+        }, for: .touchUpInside)
+        card.addSubview(closeBtn)
+
+        let titleLbl = UILabel()
+        titleLbl.text = "删除\(quote.name)"
+        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLbl.textColor = .label
+        titleLbl.textAlignment = .center
+        titleLbl.numberOfLines = 2
+
+        let subLbl = UILabel()
+        subLbl.text = "是否同时从其他自选分组中一并删除？"
+        subLbl.font = .systemFont(ofSize: 14)
+        subLbl.textColor = .secondaryLabel
+        subLbl.textAlignment = .center
+        subLbl.numberOfLines = 0
+
+        let leftBtn = UIButton(type: .system)
+        leftBtn.setTitle("仅从本组删除", for: .normal)
+        leftBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        leftBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
+        leftBtn.backgroundColor = .clear
+        leftBtn.layer.cornerRadius = 22
+        leftBtn.layer.borderWidth = 1.1
+        leftBtn.layer.borderColor = MarketTheme.primaryColor.cgColor
+        leftBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        leftBtn.addAction(UIAction { [weak self, weak overlay] _ in
+            guard let self else { return }
+            MarketStore.shared.removeStock(id: quote.id, fromGroupId: self.activeGroupId)
+            overlay?.removeFromSuperview()
+            self.renderAll()
+        }, for: .touchUpInside)
+
+        let rightBtn = UIButton(type: .system)
+        rightBtn.setTitle("同时删除", for: .normal)
+        rightBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        rightBtn.setTitleColor(.white, for: .normal)
+        rightBtn.backgroundColor = MarketTheme.primaryColor
+        rightBtn.layer.cornerRadius = 22
+        rightBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        rightBtn.addAction(UIAction { [weak self, weak overlay] _ in
+            MarketStore.shared.removeStockFromAllGroups(id: quote.id)
+            overlay?.removeFromSuperview()
+            self?.renderAll()
+        }, for: .touchUpInside)
+
+        let btnRow = UIStackView(arrangedSubviews: [leftBtn, rightBtn])
+        btnRow.axis = .horizontal
+        btnRow.distribution = .fillEqually
+        btnRow.spacing = 12
+
+        let vStack = UIStackView(arrangedSubviews: [titleLbl, subLbl, btnRow])
+        vStack.axis = .vertical
+        vStack.spacing = 14
+        vStack.setCustomSpacing(24, after: subLbl)
+        vStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(vStack)
+
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: min(312, view.bounds.width - 48)),
+
+            closeBtn.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            closeBtn.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            closeBtn.widthAnchor.constraint(equalToConstant: 28),
+            closeBtn.heightAnchor.constraint(equalToConstant: 28),
+
+            vStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 28),
+            vStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+            vStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+            vStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
+        ])
+
+        overlay.alpha = 0
+        UIView.animate(withDuration: 0.18) { overlay.alpha = 1 }
+    }
+
+    func presentAddToGroupSheet(for quotes: [MarketQuote]) {
+        let sheet = MarketAddToGroupSheetViewController(quotes: quotes)
+        sheet.modalPresentationStyle = .overFullScreen
+        present(sheet, animated: false)
+    }
+
+    func presentStockAlertSheet(for quote: MarketQuote) {
+        let sheet = MarketStockAlertSheetViewController(quote: quote)
+        sheet.modalPresentationStyle = .overFullScreen
+        present(sheet, animated: false)
     }
 
     @objc private func toggleFilterBar() {
@@ -1581,13 +1836,19 @@ extension MarketWatchlistGroupManageViewController: UITableViewDataSource, UITab
     }
 }
 
-// MARK: - 4. 编辑组内股票 / 管理全部股票
+// MARK: - 4. 编辑分组（对齐图11：分组名重命名 + 添加其他股票 + 名称代码/提醒/置顶/排序 + 底部全选/删除/添加到）
 
 final class MarketWatchlistStockEditViewController: UIViewController {
-    private let group: StockWatchGroup?
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private var group: StockWatchGroup?
+    private let tableView = UITableView(frame: .zero, style: .plain)
     private var stocks: [MarketQuote] = []
-    private var availableToAdd: [MarketQuote] = []
+    private var selectedIds = Set<String>()
+
+    private let groupNameLbl = UILabel()
+    private let renameBtn = UIButton(type: .system)
+    private let selectAllCircle = UIImageView()
+    private let deleteBtn = UIButton(type: .system)
+    private let addToBtn = UIButton(type: .system)
 
     init(group: StockWatchGroup?) {
         self.group = group
@@ -1599,105 +1860,392 @@ final class MarketWatchlistStockEditViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = group.map { "编辑「\($0.name)」" } ?? "管理全部股票"
+        title = "编辑分组"
         view.backgroundColor = MarketTheme.pageBackground
 
         let doneBtn = UIBarButtonItem(title: "完成", style: .done, target: self, action: #selector(doneTapped))
-        doneBtn.tintColor = .systemBlue
+        doneBtn.tintColor = MarketTheme.primaryColor
         navigationItem.rightBarButtonItem = doneBtn
+
+        setupLayout()
+        reloadData()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+        reloadData()
+    }
+
+    private func setupLayout() {
+        // 顶部组名 + 重命名图标
+        groupNameLbl.font = .systemFont(ofSize: 20, weight: .bold)
+        groupNameLbl.textColor = .label
+        renameBtn.setImage(
+            UIImage(systemName: "square.and.pencil", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)),
+            for: .normal
+        )
+        renameBtn.tintColor = .tertiaryLabel
+        renameBtn.addTarget(self, action: #selector(renameGroupTapped), for: .touchUpInside)
+
+        let titleRow = UIStackView(arrangedSubviews: [groupNameLbl, renameBtn, UIView()])
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = 8
+        titleRow.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(titleRow)
+
+        // + 添加其他股票
+        let addStockBtn = UIButton(type: .system)
+        addStockBtn.setTitle("＋ 添加其他股票", for: .normal)
+        addStockBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        addStockBtn.setTitleColor(.label, for: .normal)
+        addStockBtn.backgroundColor = MarketTheme.cardBackground
+        addStockBtn.layer.cornerRadius = 12
+        addStockBtn.addTarget(self, action: #selector(addOtherStockTapped), for: .touchUpInside)
+        addStockBtn.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(addStockBtn)
+
+        // 白色圆角列表卡片
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 14
+        card.clipsToBounds = true
+        card.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(card)
+
+        // 表头：名称代码 / 提醒 / 置顶 / 排序
+        let head = UIView()
+        head.translatesAutoresizingMaskIntoConstraints = false
+        let hName = makeHeadLbl("名称代码")
+        let hAlert = makeHeadLbl("提醒")
+        let hPin = makeHeadLbl("置顶")
+        let hSort = makeHeadLbl("排序")
+        for l in [hName, hAlert, hPin, hSort] {
+            l.translatesAutoresizingMaskIntoConstraints = false
+            head.addSubview(l)
+        }
+        card.addSubview(head)
 
         tableView.dataSource = self
         tableView.delegate = self
         tableView.isEditing = true
         tableView.allowsSelectionDuringEditing = true
+        tableView.separatorStyle = .none
+        tableView.backgroundColor = MarketTheme.cardBackground
+        tableView.rowHeight = 56
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tableView)
+        card.addSubview(tableView)
+
+        // 底部操作栏：全选 / 删除(n) / 添加到(n)
+        let bottomBar = UIView()
+        bottomBar.backgroundColor = MarketTheme.cardBackground
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomBar)
+
+        let selectAllCtrl = UIControl()
+        selectAllCtrl.addTarget(self, action: #selector(toggleSelectAll), for: .touchUpInside)
+        selectAllCircle.contentMode = .scaleAspectFit
+        selectAllCircle.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            selectAllCircle.widthAnchor.constraint(equalToConstant: 20),
+            selectAllCircle.heightAnchor.constraint(equalToConstant: 20),
         ])
-        reloadData()
+        let allLbl = UILabel()
+        allLbl.text = "全选"
+        allLbl.font = .systemFont(ofSize: 15, weight: .regular)
+        allLbl.textColor = .label
+        let allStack = UIStackView(arrangedSubviews: [selectAllCircle, allLbl])
+        allStack.axis = .horizontal
+        allStack.alignment = .center
+        allStack.spacing = 8
+        allStack.isUserInteractionEnabled = false
+        allStack.translatesAutoresizingMaskIntoConstraints = false
+        selectAllCtrl.addSubview(allStack)
+        NSLayoutConstraint.activate([
+            allStack.topAnchor.constraint(equalTo: selectAllCtrl.topAnchor),
+            allStack.bottomAnchor.constraint(equalTo: selectAllCtrl.bottomAnchor),
+            allStack.leadingAnchor.constraint(equalTo: selectAllCtrl.leadingAnchor),
+            allStack.trailingAnchor.constraint(equalTo: selectAllCtrl.trailingAnchor),
+        ])
+
+        deleteBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        deleteBtn.addTarget(self, action: #selector(batchDeleteTapped), for: .touchUpInside)
+
+        addToBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        addToBtn.addTarget(self, action: #selector(batchAddToTapped), for: .touchUpInside)
+
+        let bottomStack = UIStackView(arrangedSubviews: [selectAllCtrl, deleteBtn, addToBtn])
+        bottomStack.axis = .horizontal
+        bottomStack.distribution = .equalSpacing
+        bottomStack.alignment = .center
+        bottomStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.addSubview(bottomStack)
+
+        NSLayoutConstraint.activate([
+            titleRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            titleRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            titleRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+
+            addStockBtn.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 12),
+            addStockBtn.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            addStockBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            addStockBtn.heightAnchor.constraint(equalToConstant: 44),
+
+            card.topAnchor.constraint(equalTo: addStockBtn.bottomAnchor, constant: 10),
+            card.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            card.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            card.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -10),
+
+            head.topAnchor.constraint(equalTo: card.topAnchor),
+            head.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            head.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            head.heightAnchor.constraint(equalToConstant: 36),
+
+            hName.leadingAnchor.constraint(equalTo: head.leadingAnchor, constant: 46),
+            hName.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            hSort.trailingAnchor.constraint(equalTo: head.trailingAnchor, constant: -16),
+            hSort.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            hPin.trailingAnchor.constraint(equalTo: hSort.leadingAnchor, constant: -24),
+            hPin.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+            hAlert.trailingAnchor.constraint(equalTo: hPin.leadingAnchor, constant: -26),
+            hAlert.centerYAnchor.constraint(equalTo: head.centerYAnchor),
+
+            tableView.topAnchor.constraint(equalTo: head.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+
+            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            bottomStack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
+            bottomStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 20),
+            bottomStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -20),
+            bottomStack.bottomAnchor.constraint(equalTo: bottomBar.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+        ])
+    }
+
+    private func makeHeadLbl(_ text: String) -> UILabel {
+        let l = UILabel()
+        l.text = text
+        l.font = .systemFont(ofSize: 12)
+        l.textColor = .tertiaryLabel
+        return l
     }
 
     private func reloadData() {
         let allStocks = MarketStore.shared.watchlist.filter { $0.kind != .fund }
         if let g = group, let fresh = MarketStore.shared.stockGroups.first(where: { $0.id == g.id }) {
+            group = fresh
             stocks = MarketStore.shared.stocks(inGroup: fresh)
-            if !fresh.isSystem {
-                let inSet = Set(stocks.map(\.id))
-                availableToAdd = allStocks.filter { !inSet.contains($0.id) }
-            } else {
-                availableToAdd = []
-            }
+            groupNameLbl.text = fresh.name
+            renameBtn.isHidden = fresh.isSystem
         } else {
             stocks = allStocks
-            availableToAdd = []
+            groupNameLbl.text = "全部"
+            renameBtn.isHidden = true
         }
+        let validIds = Set(stocks.map(\.id))
+        selectedIds = selectedIds.intersection(validIds)
+        updateBottomBar()
         tableView.reloadData()
+    }
+
+    private func updateBottomBar() {
+        let allSelected = !stocks.isEmpty && selectedIds.count == stocks.count
+        selectAllCircle.image = UIImage(
+            systemName: allSelected ? "checkmark.circle.fill" : "circle",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        )
+        selectAllCircle.tintColor = allSelected ? MarketTheme.primaryColor : .systemGray3
+
+        let cnt = selectedIds.count
+        let suffix = cnt > 0 ? " (\(cnt))" : ""
+        deleteBtn.setTitle("删除\(suffix)", for: .normal)
+        deleteBtn.setTitleColor(cnt > 0 ? MarketTheme.primaryColor : .tertiaryLabel, for: .normal)
+        deleteBtn.isEnabled = cnt > 0
+
+        addToBtn.setTitle("添加到\(suffix)", for: .normal)
+        addToBtn.setTitleColor(cnt > 0 ? MarketTheme.primaryColor : .tertiaryLabel, for: .normal)
+        addToBtn.isEnabled = cnt > 0
     }
 
     @objc private func doneTapped() {
         navigationController?.popViewController(animated: true)
     }
+
+    @objc private func renameGroupTapped() {
+        guard let g = group, !g.isSystem else { return }
+        let alert = UIAlertController(title: "修改分组名称", message: nil, preferredStyle: .alert)
+        alert.addTextField { tf in
+            tf.text = g.name
+            tf.placeholder = "最多6个字符"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
+            let name = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return }
+            MarketStore.shared.renameStockGroup(id: g.id, name: name)
+            self?.reloadData()
+        })
+        present(alert, animated: true)
+    }
+
+    @objc private func addOtherStockTapped() {
+        navigationController?.pushViewController(MarketSearchViewController(), animated: true)
+    }
+
+    @objc private func toggleSelectAll() {
+        if !stocks.isEmpty, selectedIds.count == stocks.count {
+            selectedIds.removeAll()
+        } else {
+            selectedIds = Set(stocks.map(\.id))
+        }
+        updateBottomBar()
+        tableView.reloadData()
+    }
+
+    @objc private func batchDeleteTapped() {
+        guard !selectedIds.isEmpty else { return }
+        for id in selectedIds {
+            if let g = group, !g.isSystem {
+                MarketStore.shared.removeStock(id: id, fromGroupId: g.id)
+            } else {
+                MarketStore.shared.removeStockFromAllGroups(id: id)
+            }
+        }
+        selectedIds.removeAll()
+        reloadData()
+    }
+
+    @objc private func batchAddToTapped() {
+        let chosen = stocks.filter { selectedIds.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        let sheet = MarketAddToGroupSheetViewController(quotes: chosen)
+        sheet.modalPresentationStyle = .overFullScreen
+        present(sheet, animated: false)
+    }
 }
 
 extension MarketWatchlistStockEditViewController: UITableViewDataSource, UITableViewDelegate {
-    func numberOfSections(in _: UITableView) -> Int {
-        availableToAdd.isEmpty ? 1 : 2
-    }
-
-    func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if section == 0 {
-            return stocks.isEmpty ? "暂无股票" : "组内股票（拖动右侧 ≡ 排序，点 ⤒ 置顶，点红 ⊖ 移除）"
-        }
-        return "从自选股加入当前分组（点击添加）"
-    }
-
-    func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? stocks.count : availableToAdd.count
+    func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
+        stocks.count
     }
 
     func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        let q = indexPath.section == 0 ? stocks[indexPath.row] : availableToAdd[indexPath.row]
-        cell.textLabel?.text = q.name
-        cell.textLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        cell.detailTextLabel?.text = q.code
-        cell.detailTextLabel?.textColor = .secondaryLabel
-        if indexPath.section == 0 {
-            let pinBtn = UIButton(type: .system)
-            pinBtn.setImage(UIImage(systemName: "arrow.up.to.line", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)), for: .normal)
-            pinBtn.tintColor = .secondaryLabel
-            pinBtn.sizeToFit()
-            pinBtn.addAction(UIAction { [weak self] _ in
-                guard let self else { return }
-                var ids = self.stocks.map(\.id)
-                ids.removeAll { $0 == q.id }
-                ids.insert(q.id, at: 0)
-                if let g = self.group, !g.isSystem {
-                    MarketStore.shared.setStockIds(ids, forGroupId: g.id)
-                } else {
-                    MarketStore.shared.reorderStockWatchlist(orderedStockIds: ids)
-                }
-                self.reloadData()
-            }, for: .touchUpInside)
-            cell.editingAccessoryView = pinBtn
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        cell.backgroundColor = MarketTheme.cardBackground
+        let q = stocks[indexPath.row]
+        let isSelected = selectedIds.contains(q.id)
+        let hasAlert = MarketStore.shared.stockPriceAlert(for: q.id)?.hasAnyRule == true
+
+        let checkBtn = UIButton(type: .system)
+        checkBtn.setImage(
+            UIImage(systemName: isSelected ? "checkmark.circle.fill" : "circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)),
+            for: .normal
+        )
+        checkBtn.tintColor = isSelected ? MarketTheme.primaryColor : .systemGray3
+        checkBtn.translatesAutoresizingMaskIntoConstraints = false
+        checkBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if self.selectedIds.contains(q.id) {
+                self.selectedIds.remove(q.id)
+            } else {
+                self.selectedIds.insert(q.id)
+            }
+            self.updateBottomBar()
+            self.tableView.reloadRows(at: [indexPath], with: .none)
+        }, for: .touchUpInside)
+
+        let nameLbl = UILabel()
+        nameLbl.text = q.name
+        nameLbl.font = .systemFont(ofSize: 15, weight: .medium)
+        nameLbl.textColor = .label
+        nameLbl.lineBreakMode = .byTruncatingTail
+
+        let codeLbl = UILabel()
+        codeLbl.text = q.code
+        codeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        codeLbl.textColor = .tertiaryLabel
+
+        let infoStack = UIStackView(arrangedSubviews: [nameLbl, codeLbl])
+        infoStack.axis = .vertical
+        infoStack.spacing = 2
+        infoStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let bellBtn = UIButton(type: .system)
+        bellBtn.setImage(
+            UIImage(systemName: hasAlert ? "bell.fill" : "bell", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)),
+            for: .normal
+        )
+        bellBtn.tintColor = hasAlert ? MarketTheme.primaryColor : .tertiaryLabel
+        bellBtn.translatesAutoresizingMaskIntoConstraints = false
+        bellBtn.addAction(UIAction { [weak self] _ in
+            let sheet = MarketStockAlertSheetViewController(quote: q)
+            sheet.onSaved = { [weak self] in self?.tableView.reloadData() }
+            sheet.modalPresentationStyle = .overFullScreen
+            self?.present(sheet, animated: false)
+        }, for: .touchUpInside)
+
+        let pinBtn = UIButton(type: .system)
+        pinBtn.setImage(
+            UIImage(systemName: "arrow.up.to.line", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)),
+            for: .normal
+        )
+        pinBtn.tintColor = .tertiaryLabel
+        pinBtn.translatesAutoresizingMaskIntoConstraints = false
+        pinBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            var ids = self.stocks.map(\.id)
+            ids.removeAll { $0 == q.id }
+            ids.insert(q.id, at: 0)
+            if let g = self.group, !g.isSystem {
+                MarketStore.shared.setStockIds(ids, forGroupId: g.id)
+            } else {
+                MarketStore.shared.reorderStockWatchlist(orderedStockIds: ids)
+            }
+            self.reloadData()
+        }, for: .touchUpInside)
+
+        for v in [checkBtn, infoStack, bellBtn, pinBtn] {
+            cell.contentView.addSubview(v)
         }
+        NSLayoutConstraint.activate([
+            checkBtn.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 12),
+            checkBtn.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+            checkBtn.widthAnchor.constraint(equalToConstant: 28),
+            checkBtn.heightAnchor.constraint(equalToConstant: 28),
+
+            infoStack.leadingAnchor.constraint(equalTo: checkBtn.trailingAnchor, constant: 8),
+            infoStack.trailingAnchor.constraint(lessThanOrEqualTo: bellBtn.leadingAnchor, constant: -8),
+            infoStack.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+
+            pinBtn.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -14),
+            pinBtn.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+            pinBtn.widthAnchor.constraint(equalToConstant: 30),
+            pinBtn.heightAnchor.constraint(equalToConstant: 30),
+
+            bellBtn.trailingAnchor.constraint(equalTo: pinBtn.leadingAnchor, constant: -18),
+            bellBtn.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+            bellBtn.widthAnchor.constraint(equalToConstant: 30),
+            bellBtn.heightAnchor.constraint(equalToConstant: 30),
+        ])
         return cell
     }
 
-    func tableView(_: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
-        indexPath.section == 0 ? .delete : .insert
+    func tableView(_: UITableView, editingStyleForRowAt _: IndexPath) -> UITableViewCell.EditingStyle {
+        .none
     }
 
-    func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        indexPath.section == 0
+    func tableView(_: UITableView, shouldIndentWhileEditingRowAt _: IndexPath) -> Bool {
+        false
     }
 
-    func tableView(_: UITableView, targetIndexPathForMoveFromRowAt _: IndexPath, toProposedIndexPath proposed: IndexPath) -> IndexPath {
-        proposed.section == 0 ? proposed : IndexPath(row: max(0, stocks.count - 1), section: 0)
+    func tableView(_: UITableView, canMoveRowAt _: IndexPath) -> Bool {
+        true
     }
 
     func tableView(_: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
@@ -1711,29 +2259,456 @@ extension MarketWatchlistStockEditViewController: UITableViewDataSource, UITable
         }
         reloadData()
     }
+}
 
-    func tableView(_: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
-        if editingStyle == .delete, indexPath.section == 0 {
-            let q = stocks[indexPath.row]
-            if let g = group, !g.isSystem {
-                var ids = stocks.map(\.id)
-                ids.removeAll { $0 == q.id }
-                MarketStore.shared.setStockIds(ids, forGroupId: g.id)
-            } else {
-                MarketStore.shared.removeWatch(id: q.id)
+// MARK: - 4b. 底部「添加到...」分组选择弹框（对齐图10：默认全部灰勾不可取消 + 自定义分组可勾选 + 添加分组 + 确定）
+
+final class MarketAddToGroupSheetViewController: UIViewController {
+    private let quotes: [MarketQuote]
+    private var selectedCustomGroupIds = Set<String>()
+
+    private let dimView = UIControl()
+    private let sheetView = UIView()
+    private let listStack = UIStackView()
+    private var sheetBottomConstraint: NSLayoutConstraint?
+
+    init(quotes: [MarketQuote]) {
+        self.quotes = quotes
+        let ids = Set(quotes.map(\.id))
+        for g in MarketStore.shared.stockGroups where !g.isSystem {
+            if !ids.isEmpty, ids.isSubset(of: Set(g.stockIds)) {
+                selectedCustomGroupIds.insert(g.id)
             }
-            reloadData()
-        } else if editingStyle == .insert, indexPath.section == 1, let g = group {
-            MarketStore.shared.addStock(availableToAdd[indexPath.row], toGroupId: g.id)
-            reloadData()
+        }
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        setupUI()
+        rebuildGroupRows()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        sheetBottomConstraint?.constant = 0
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
+            self.dimView.alpha = 1
+            self.view.layoutIfNeeded()
         }
     }
 
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 1, let g = group {
-            MarketStore.shared.addStock(availableToAdd[indexPath.row], toGroupId: g.id)
-            reloadData()
+    private func setupUI() {
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dimView.alpha = 0
+        dimView.addTarget(self, action: #selector(dismissSheet), for: .touchUpInside)
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dimView)
+
+        sheetView.backgroundColor = MarketTheme.cardBackground
+        sheetView.layer.cornerRadius = 20
+        sheetView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        sheetView.clipsToBounds = true
+        sheetView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(sheetView)
+
+        let titleLbl = UILabel()
+        titleLbl.text = "添加到..."
+        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLbl.textAlignment = .center
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(titleLbl)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(
+            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        closeBtn.tintColor = .secondaryLabel
+        closeBtn.backgroundColor = UIColor.systemGray6
+        closeBtn.layer.cornerRadius = 14
+        closeBtn.addTarget(self, action: #selector(dismissSheet), for: .touchUpInside)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(closeBtn)
+
+        let addGrpBtn = UIButton(type: .system)
+        addGrpBtn.setImage(
+            UIImage(systemName: "text.badge.plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)),
+            for: .normal
+        )
+        addGrpBtn.setTitle("  添加分组", for: .normal)
+        addGrpBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .regular)
+        addGrpBtn.tintColor = .secondaryLabel
+        addGrpBtn.contentHorizontalAlignment = .leading
+        addGrpBtn.addTarget(self, action: #selector(addGroupTapped), for: .touchUpInside)
+        addGrpBtn.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(addGrpBtn)
+
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(scroll)
+
+        listStack.axis = .vertical
+        listStack.spacing = 0
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(listStack)
+
+        let confirmBtn = UIButton(type: .system)
+        confirmBtn.setTitle("确定", for: .normal)
+        confirmBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        confirmBtn.setTitleColor(.systemBackground, for: .normal)
+        confirmBtn.backgroundColor = .label
+        confirmBtn.layer.cornerRadius = 24
+        confirmBtn.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
+        confirmBtn.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(confirmBtn)
+
+        let bottomC = sheetView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 460)
+        sheetBottomConstraint = bottomC
+
+        NSLayoutConstraint.activate([
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            sheetView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sheetView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sheetView.heightAnchor.constraint(equalToConstant: 420),
+            bottomC,
+
+            titleLbl.topAnchor.constraint(equalTo: sheetView.topAnchor, constant: 18),
+            titleLbl.centerXAnchor.constraint(equalTo: sheetView.centerXAnchor),
+
+            closeBtn.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+            closeBtn.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -16),
+            closeBtn.widthAnchor.constraint(equalToConstant: 28),
+            closeBtn.heightAnchor.constraint(equalToConstant: 28),
+
+            addGrpBtn.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 18),
+            addGrpBtn.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor, constant: 18),
+            addGrpBtn.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -18),
+            addGrpBtn.heightAnchor.constraint(equalToConstant: 36),
+
+            scroll.topAnchor.constraint(equalTo: addGrpBtn.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: confirmBtn.topAnchor, constant: -14),
+
+            listStack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            listStack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
+            listStack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+
+            confirmBtn.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor, constant: 16),
+            confirmBtn.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -16),
+            confirmBtn.bottomAnchor.constraint(equalTo: sheetView.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            confirmBtn.heightAnchor.constraint(equalToConstant: 48),
+        ])
+    }
+
+    private func rebuildGroupRows() {
+        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let groups = MarketStore.shared.stockGroups
+        let allCnt = MarketStore.shared.watchlist.filter { $0.kind != .fund }.count
+
+        // 全部（默认选中且置灰不可取消）
+        listStack.addArrangedSubview(makeGroupRow(title: "全部 (\(allCnt))", isChecked: true, isDisabled: true, onTap: nil))
+
+        for g in groups where !g.isSystem {
+            let cnt = MarketStore.shared.stocks(inGroup: g).count
+            let checked = selectedCustomGroupIds.contains(g.id)
+            listStack.addArrangedSubview(makeGroupRow(title: "\(g.name) (\(cnt))", isChecked: checked, isDisabled: false) { [weak self] in
+                guard let self else { return }
+                if self.selectedCustomGroupIds.contains(g.id) {
+                    self.selectedCustomGroupIds.remove(g.id)
+                } else {
+                    self.selectedCustomGroupIds.insert(g.id)
+                }
+                self.rebuildGroupRows()
+            })
+        }
+    }
+
+    private func makeGroupRow(title: String, isChecked: Bool, isDisabled: Bool, onTap: (() -> Void)?) -> UIView {
+        let row = UIControl()
+        let lbl = UILabel()
+        lbl.text = title
+        lbl.font = .systemFont(ofSize: 15.5, weight: .regular)
+        lbl.textColor = .label
+        lbl.isUserInteractionEnabled = false
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView()
+        icon.image = UIImage(
+            systemName: isChecked ? "checkmark.circle.fill" : "circle",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+        )
+        icon.tintColor = isDisabled ? .systemGray4 : (isChecked ? MarketTheme.primaryColor : .systemGray3)
+        icon.isUserInteractionEnabled = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(lbl)
+        row.addSubview(icon)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 54),
+            lbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
+            lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            icon.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -18),
+            icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 22),
+            icon.heightAnchor.constraint(equalToConstant: 22),
+        ])
+        if let onTap, !isDisabled {
+            row.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        }
+        return row
+    }
+
+    @objc private func addGroupTapped() {
+        MarketStockWatchlistViewController.presentAddGroupAlert(on: self) { [weak self] newGrp in
+            self?.selectedCustomGroupIds.insert(newGrp.id)
+            self?.rebuildGroupRows()
+        }
+    }
+
+    @objc private func confirmTapped() {
+        let customGroups = MarketStore.shared.stockGroups.filter { !$0.isSystem }
+        for g in customGroups {
+            if selectedCustomGroupIds.contains(g.id) {
+                for q in quotes {
+                    MarketStore.shared.addStock(q, toGroupId: g.id)
+                }
+            } else {
+                for q in quotes {
+                    MarketStore.shared.removeStock(id: q.id, fromGroupId: g.id)
+                }
+            }
+        }
+        dismissSheet()
+    }
+
+    @objc private func dismissSheet() {
+        sheetBottomConstraint?.constant = 460
+        UIView.animate(withDuration: 0.22, animations: {
+            self.dimView.alpha = 0
+            self.view.layoutIfNeeded()
+        }) { _ in
+            self.dismiss(animated: false)
+        }
+    }
+}
+
+// MARK: - 4c. 股票行情提醒底窗（设置价位/涨跌幅预警，并写入系统通知与消息中心）
+
+final class MarketStockAlertSheetViewController: UIViewController {
+    var onSaved: (() -> Void)?
+
+    private let quote: MarketQuote
+    private let dimView = UIControl()
+    private let sheetView = UIView()
+    private var sheetBottomConstraint: NSLayoutConstraint?
+
+    private let priceUpField = UITextField()
+    private let priceDownField = UITextField()
+    private let pctUpField = UITextField()
+    private let pctDownField = UITextField()
+
+    init(quote: MarketQuote) {
+        self.quote = quote
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        setupUI()
+        prefillExisting()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        sheetBottomConstraint?.constant = 0
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
+            self.dimView.alpha = 1
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    private func setupUI() {
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dimView.alpha = 0
+        dimView.addTarget(self, action: #selector(dismissSheet), for: .touchUpInside)
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dimView)
+
+        sheetView.backgroundColor = MarketTheme.cardBackground
+        sheetView.layer.cornerRadius = 20
+        sheetView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        sheetView.clipsToBounds = true
+        sheetView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(sheetView)
+
+        let titleLbl = UILabel()
+        titleLbl.text = "行情提醒 · \(quote.name)"
+        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLbl.textAlignment = .center
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(titleLbl)
+
+        let subLbl = UILabel()
+        subLbl.text = "当前价 \(quote.formattedPrice)（\(MarketTheme.formatPercent(quote.changePercent))）· 触发时自动推送系统通知"
+        subLbl.font = .systemFont(ofSize: 12)
+        subLbl.textColor = .secondaryLabel
+        subLbl.textAlignment = .center
+        subLbl.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(subLbl)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(
+            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        closeBtn.tintColor = .secondaryLabel
+        closeBtn.backgroundColor = UIColor.systemGray6
+        closeBtn.layer.cornerRadius = 14
+        closeBtn.addTarget(self, action: #selector(dismissSheet), for: .touchUpInside)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(closeBtn)
+
+        let formStack = UIStackView(arrangedSubviews: [
+            makeInputRow(title: "股价涨到", placeholder: String(format: "如 %.2f", quote.price * 1.05), unit: "元", field: priceUpField),
+            makeInputRow(title: "股价跌到", placeholder: String(format: "如 %.2f", quote.price * 0.95), unit: "元", field: priceDownField),
+            makeInputRow(title: "日涨幅超", placeholder: "如 5.0", unit: "%", field: pctUpField),
+            makeInputRow(title: "日跌幅超", placeholder: "如 5.0", unit: "%", field: pctDownField),
+        ])
+        formStack.axis = .vertical
+        formStack.spacing = 12
+        formStack.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(formStack)
+
+        let saveBtn = UIButton(type: .system)
+        saveBtn.setTitle("保存并开启通知", for: .normal)
+        saveBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        saveBtn.setTitleColor(.white, for: .normal)
+        saveBtn.backgroundColor = MarketTheme.primaryColor
+        saveBtn.layer.cornerRadius = 24
+        saveBtn.addTarget(self, action: #selector(saveTapped), for: .touchUpInside)
+        saveBtn.translatesAutoresizingMaskIntoConstraints = false
+        sheetView.addSubview(saveBtn)
+
+        let bottomC = sheetView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 460)
+        sheetBottomConstraint = bottomC
+
+        NSLayoutConstraint.activate([
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            sheetView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sheetView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomC,
+
+            titleLbl.topAnchor.constraint(equalTo: sheetView.topAnchor, constant: 18),
+            titleLbl.centerXAnchor.constraint(equalTo: sheetView.centerXAnchor),
+
+            closeBtn.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+            closeBtn.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -16),
+            closeBtn.widthAnchor.constraint(equalToConstant: 28),
+            closeBtn.heightAnchor.constraint(equalToConstant: 28),
+
+            subLbl.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 6),
+            subLbl.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor, constant: 18),
+            subLbl.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -18),
+
+            formStack.topAnchor.constraint(equalTo: subLbl.bottomAnchor, constant: 18),
+            formStack.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor, constant: 18),
+            formStack.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -18),
+
+            saveBtn.topAnchor.constraint(equalTo: formStack.bottomAnchor, constant: 22),
+            saveBtn.leadingAnchor.constraint(equalTo: sheetView.leadingAnchor, constant: 18),
+            saveBtn.trailingAnchor.constraint(equalTo: sheetView.trailingAnchor, constant: -18),
+            saveBtn.bottomAnchor.constraint(equalTo: sheetView.safeAreaLayoutGuide.bottomAnchor, constant: -14),
+            saveBtn.heightAnchor.constraint(equalToConstant: 48),
+        ])
+    }
+
+    private func makeInputRow(title: String, placeholder: String, unit: String, field: UITextField) -> UIView {
+        let box = UIView()
+        box.backgroundColor = MarketTheme.softFill
+        box.layer.cornerRadius = 10
+
+        let lbl = UILabel()
+        lbl.text = title
+        lbl.font = .systemFont(ofSize: 14.5, weight: .medium)
+        lbl.textColor = .label
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+
+        field.placeholder = placeholder
+        field.keyboardType = .decimalPad
+        field.textAlignment = .right
+        field.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        field.translatesAutoresizingMaskIntoConstraints = false
+
+        let unitLbl = UILabel()
+        unitLbl.text = unit
+        unitLbl.font = .systemFont(ofSize: 13.5)
+        unitLbl.textColor = .secondaryLabel
+        unitLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        box.addSubview(lbl)
+        box.addSubview(field)
+        box.addSubview(unitLbl)
+        NSLayoutConstraint.activate([
+            box.heightAnchor.constraint(equalToConstant: 46),
+            lbl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            lbl.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            unitLbl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -14),
+            unitLbl.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            field.leadingAnchor.constraint(equalTo: lbl.trailingAnchor, constant: 12),
+            field.trailingAnchor.constraint(equalTo: unitLbl.leadingAnchor, constant: -6),
+            field.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        return box
+    }
+
+    private func prefillExisting() {
+        guard let existing = MarketStore.shared.stockPriceAlert(for: quote.id) else { return }
+        if let v = existing.priceUp { priceUpField.text = String(format: "%.2f", v) }
+        if let v = existing.priceDown { priceDownField.text = String(format: "%.2f", v) }
+        if let v = existing.pctUp { pctUpField.text = String(format: "%.2f", v) }
+        if let v = existing.pctDown { pctDownField.text = String(format: "%.2f", v) }
+    }
+
+    @objc private func saveTapped() {
+        let alert = StockPriceAlert(
+            priceUp: Double((priceUpField.text ?? "").trimmingCharacters(in: .whitespaces)),
+            priceDown: Double((priceDownField.text ?? "").trimmingCharacters(in: .whitespaces)),
+            pctUp: Double((pctUpField.text ?? "").trimmingCharacters(in: .whitespaces)),
+            pctDown: Double((pctDownField.text ?? "").trimmingCharacters(in: .whitespaces)),
+            isEnabled: true
+        )
+        MarketStore.shared.saveStockPriceAlert(alert, quote: quote)
+        onSaved?()
+        dismissSheet()
+    }
+
+    @objc private func dismissSheet() {
+        view.endEditing(true)
+        sheetBottomConstraint?.constant = 460
+        UIView.animate(withDuration: 0.22, animations: {
+            self.dimView.alpha = 0
+            self.view.layoutIfNeeded()
+        }) { _ in
+            self.dismiss(animated: false)
         }
     }
 }

@@ -687,11 +687,12 @@ extension QRScannerViewController: PHPickerViewControllerDelegate {
     }
 }
 
-// MARK: - 扫码目标识别（支付宝 / 微信 / 普通网页 / 文本）
+// MARK: - 扫码目标识别（支付宝 / 微信 / QQ / 普通网页 / 文本）
 
 private enum QRScannedTarget {
     case alipay(raw: String, launchURL: URL)
     case wechat(raw: String, directSchemeURL: URL?)
+    case qq(raw: String, launchURL: URL)
     case webURL(String)
     case plainText(String)
 
@@ -708,6 +709,17 @@ private enum QRScannedTarget {
             }
         }
 
+        // 2. QQ 自定义协议（mqq://、mqqapi://、mqqwpa://、tim://）
+        if lowered.hasPrefix("mqq://")
+            || lowered.hasPrefix("mqqapi://")
+            || lowered.hasPrefix("mqqwpa://")
+            || lowered.hasPrefix("tim://")
+        {
+            if let direct = URL(string: trimmed) {
+                return .qq(raw: trimmed, launchURL: direct)
+            }
+        }
+
         if let url = URL(string: trimmed),
            let scheme = url.scheme?.lowercased(),
            scheme == "http" || scheme == "https",
@@ -719,10 +731,13 @@ private enum QRScannedTarget {
             if isWeChatHost(host) {
                 return .wechat(raw: trimmed, directSchemeURL: nil)
             }
+            if isQQHost(host), let launchURL = makeQQForwardLaunchURL(for: trimmed) {
+                return .qq(raw: trimmed, launchURL: launchURL)
+            }
             return .webURL(trimmed)
         }
 
-        // 2. 微信自定义协议（weixin://、wechat://、wxp:// 收款码）
+        // 3. 微信自定义协议（weixin://、wechat://、wxp:// 收款码）
         if lowered.hasPrefix("weixin://") || lowered.hasPrefix("wechat://") {
             return .wechat(raw: trimmed, directSchemeURL: URL(string: trimmed))
         }
@@ -753,6 +768,33 @@ private enum QRScannedTarget {
         return exactOrSuffix.contains { host == $0 || host.hasSuffix(".\($0)") }
     }
 
+    private static func isQQHost(_ host: String) -> Bool {
+        let exactOrSuffix = [
+            "txz.qq.com",
+            "qm.qq.com",
+            "qun.qq.com",
+            "jq.qq.com",
+            "ti.qq.com",
+            "q.qq.com",
+            "i.qianbao.qq.com",
+            "qpay.qq.com",
+            "ptlogin2.qq.com",
+        ]
+        return exactOrSuffix.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
+    /// QQ 内置浏览器/扫码跳转 Scheme（使用 base64 编码的 url_prefix）
+    private static func makeQQForwardLaunchURL(for rawURL: String) -> URL? {
+        guard let data = rawURL.data(using: .utf8) else { return URL(string: "mqq://") }
+        let base64 = data.base64EncodedString()
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+/=")
+        guard let encoded = base64.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            return URL(string: "mqq://")
+        }
+        return URL(string: "mqqapi://forward/url?url_prefix=\(encoded)&version=1&src_type=web")
+    }
+
     /// 支付宝官方扫码落地 Scheme，可直接拉起支付宝识别收款码、商家码及 H5 链接
     private static func makeAlipayQRCodeLaunchURL(for rawURL: String) -> URL? {
         var allowed = CharacterSet.urlQueryAllowed
@@ -768,7 +810,7 @@ private enum QRScannedTarget {
 
     var rawText: String {
         switch self {
-        case let .alipay(raw, _), let .wechat(raw, _), let .webURL(raw), let .plainText(raw):
+        case let .alipay(raw, _), let .wechat(raw, _), let .qq(raw, _), let .webURL(raw), let .plainText(raw):
             return raw
         }
     }
@@ -832,6 +874,13 @@ private final class QRScanResultSheetViewController: UIViewController {
             primaryTitle = directSchemeURL != nil ? "在微信中打开" : "复制并打开微信"
             primaryBg = badgeColor
             leftTitle = target.isHTTPURL ? "应用内打开网页" : "打开微信扫一扫"
+            rightTitle = "复制链接"
+        case .qq:
+            badgeColor = UIColor(red: 0.07, green: 0.72, blue: 0.96, alpha: 1)
+            badgeText = "  识别到QQ二维码  "
+            primaryTitle = "在QQ中打开"
+            primaryBg = badgeColor
+            leftTitle = target.isHTTPURL ? "应用内打开网页" : "复制内容"
             rightTitle = "复制链接"
         case .webURL:
             badgeColor = AppTheme.primaryColor
@@ -954,6 +1003,9 @@ private final class QRScanResultSheetViewController: UIViewController {
                     openExternalApp(wxURL, appName: "微信")
                 }
             }
+        case let .qq(raw, launchURL):
+            UIPasteboard.general.string = raw
+            openExternalApp(launchURL, appName: "QQ", fallbackURL: URL(string: "mqq://"))
         case .webURL:
             didTriggerNavigationAction = true
             let text = scannedText
@@ -968,7 +1020,7 @@ private final class QRScanResultSheetViewController: UIViewController {
 
     @objc private func leftSecondaryTapped() {
         switch target {
-        case .alipay:
+        case .alipay, .qq:
             if target.isHTTPURL {
                 didTriggerNavigationAction = true
                 let text = scannedText
@@ -1003,7 +1055,7 @@ private final class QRScanResultSheetViewController: UIViewController {
 
     @objc private func rightSecondaryTapped() {
         switch target {
-        case .alipay, .wechat, .webURL:
+        case .alipay, .wechat, .qq, .webURL:
             UIPasteboard.general.string = scannedText
             showCopiedAndClose(message: "已复制链接")
         case .plainText:
@@ -1014,7 +1066,7 @@ private final class QRScanResultSheetViewController: UIViewController {
         }
     }
 
-    private func openExternalApp(_ url: URL, appName: String) {
+    private func openExternalApp(_ url: URL, appName: String, fallbackURL: URL? = nil) {
         UIApplication.shared.open(url, options: [:]) { [weak self] success in
             guard let self else { return }
             if success {
@@ -1022,6 +1074,8 @@ private final class QRScanResultSheetViewController: UIViewController {
                 self.dismiss(animated: true) { [weak self] in
                     self?.onContinueScan?()
                 }
+            } else if let fallbackURL, fallbackURL != url {
+                self.openExternalApp(fallbackURL, appName: appName, fallbackURL: nil)
             } else {
                 let alert = UIAlertController(
                     title: "无法打开\(appName)",

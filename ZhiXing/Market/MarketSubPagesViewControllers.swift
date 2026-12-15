@@ -499,6 +499,7 @@ final class MarketSearchViewController: UIViewController {
     ]
 
     // 搜索结果表
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var results: [MarketQuote] = []
     private var currentKeyword = ""
@@ -508,12 +509,31 @@ final class MarketSearchViewController: UIViewController {
         title = "搜索股票"
         view.backgroundColor = MarketTheme.pageBackground
 
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.heightAnchor.constraint(equalToConstant: 240),
+        ])
+
         setupSearchBar()
         setupDiscoveryView()
         setupResultsTable()
         rebuildHistorySection()
         rebuildDiscoveryBoards()
         loadLiveDiscoveryBoards()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+        let navApp = UINavigationBarAppearance()
+        navApp.configureWithTransparentBackground()
+        navApp.titleTextAttributes = [.foregroundColor: UIColor.label]
+        navigationItem.standardAppearance = navApp
+        navigationItem.scrollEdgeAppearance = navApp
     }
 
     override func viewDidLayoutSubviews() {
@@ -525,6 +545,13 @@ final class MarketSearchViewController: UIViewController {
         searchBar.placeholder = "输入代码、名称或拼音（如 茅台、NVDA、KS11、N225）"
         searchBar.searchBarStyle = .minimal
         searchBar.delegate = self
+        searchBar.tintColor = MarketTheme.primaryColor
+        let tf = searchBar.searchTextField
+        tf.backgroundColor = MarketTheme.cardBackground
+        tf.layer.cornerRadius = 18
+        tf.layer.borderWidth = 1.2
+        tf.layer.borderColor = MarketTheme.primaryColor.cgColor
+        tf.clipsToBounds = true
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
 

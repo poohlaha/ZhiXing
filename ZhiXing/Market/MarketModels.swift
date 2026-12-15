@@ -146,8 +146,8 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             guard weekday >= 2, weekday <= 6 else { return false }
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            // 09:15–11:32（含集合竞价）或 13:00–15:05
-            return (mins >= 555 && mins <= 692) || (mins >= 780 && mins <= 905)
+            // 09:15–11:30（含集合竞价）或 13:00–14:59（15:00:00 准时收盘）
+            return (mins >= 555 && mins <= 690) || (mins >= 780 && mins < 900)
 
         case .hk:
             let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
@@ -155,8 +155,8 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             guard weekday >= 2, weekday <= 6 else { return false }
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            // 09:00–12:02 或 13:00–16:10
-            return (mins >= 540 && mins <= 722) || (mins >= 780 && mins <= 970)
+            // 09:00–12:00 或 13:00–16:08（含收市竞价）
+            return (mins >= 540 && mins <= 720) || (mins >= 780 && mins < 968)
 
         case .us:
             let tz = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -5 * 3600)!
@@ -251,16 +251,20 @@ enum MarketRegion: String, Codable {
             let comps = cal.dateComponents(in: tz, from: now)
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if weekday == 1 || weekday == 7 { return "休市 15:00" }
-            if (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900) {
-                return String(format: "交易中 %02d-%02d %02d:%02d", comps.month ?? 1, comps.day ?? 1, comps.hour ?? 9, comps.minute ?? 30)
+            let md = String(format: "%02d-%02d", comps.month ?? 1, comps.day ?? 1)
+            if weekday == 1 || weekday == 7 { return "休市 \(md)" }
+            if (mins >= 570 && mins <= 690) || (mins >= 780 && mins < 897) {
+                return String(format: "交易中 %@ %02d:%02d", md, comps.hour ?? 9, comps.minute ?? 30)
+            }
+            if mins >= 897 && mins < 900 {
+                return String(format: "收盘竞价中 %@ %02d:%02d", md, comps.hour ?? 14, comps.minute ?? 57)
             }
             if mins > 690 && mins < 780 { return "午间休市" }
             if mins >= 555 && mins < 570 {
-                return String(format: "盘前集合竞价中 %02d-%02d", comps.month ?? 1, comps.day ?? 1)
+                return "盘前集合竞价中 \(md)"
             }
             if mins < 555 { return "待开盘" }
-            return "已收盘 15:00"
+            return "已收盘 \(md)"
 
         case .hk:
             let cal = Calendar(identifier: .gregorian)
@@ -268,14 +272,20 @@ enum MarketRegion: String, Codable {
             let comps = cal.dateComponents(in: tz, from: now)
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if weekday == 1 || weekday == 7 { return "休市 16:00" }
-            if (mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960) { return "交易中" }
+            let md = String(format: "%02d-%02d", comps.month ?? 1, comps.day ?? 1)
+            if weekday == 1 || weekday == 7 { return "休市 \(md)" }
+            if (mins >= 570 && mins <= 720) || (mins >= 780 && mins < 960) {
+                return String(format: "交易中 %@ %02d:%02d", md, comps.hour ?? 9, comps.minute ?? 30)
+            }
+            if mins >= 960 && mins < 968 {
+                return String(format: "收市竞价中 %@ %02d:%02d", md, comps.hour ?? 16, comps.minute ?? 0)
+            }
             if mins > 720 && mins < 780 { return "午间休市" }
             if mins >= 540 && mins < 570 {
-                return String(format: "盘前集合竞价中 %02d-%02d", comps.month ?? 1, comps.day ?? 1)
+                return "盘前集合竞价中 \(md)"
             }
             if mins < 540 { return "待开盘" }
-            return "已收盘 16:00"
+            return "已收盘 \(md)"
 
         case .us:
             let cal = Calendar(identifier: .gregorian)
@@ -344,7 +354,7 @@ struct MarketHolding: Codable, Equatable {
     var costPrice: Double
 }
 
-struct MarketSector: Equatable {
+struct MarketSector: Codable, Equatable {
     let id: String
     let name: String
     let changePercent: Double
@@ -356,7 +366,241 @@ struct MarketSector: Equatable {
     let category: MarketChannel
 }
 
-enum MarketChannel: Int, CaseIterable {
+enum MarketSectorRankCategory: Int, CaseIterable {
+    case all = 0
+    case industry = 1
+    case concept = 2
+    case area = 3
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .industry: return "行业"
+        case .concept: return "概念"
+        case .area: return "地域"
+        }
+    }
+
+    var clsTypes: [String] {
+        switch self {
+        case .all: return ["industry", "concept", "area"]
+        case .industry: return ["industry"]
+        case .concept: return ["concept"]
+        case .area: return ["area"]
+        }
+    }
+}
+
+struct MarketSectorRankItem: Equatable {
+    let code: String
+    let displayCode: String
+    let name: String
+    let changePercent: Double
+    let mainNetInflowYi: Double
+    let upCount: Int
+    let downCount: Int
+    let limitUpCount: Int
+    let leadStockName: String
+    let leadStockChangePercent: Double
+
+    func toMarketSector() -> MarketSector {
+        MarketSector(
+            id: code,
+            name: name,
+            changePercent: changePercent,
+            leadStockName: leadStockName.isEmpty ? name : leadStockName,
+            leadStockChange: leadStockChangePercent,
+            upCount: upCount,
+            downCount: downCount,
+            mainNetInflowYi: mainNetInflowYi,
+            category: .stock
+        )
+    }
+}
+
+struct MarketMovementStock: Codable, Equatable {
+    let id: String
+    let name: String
+    let changePercent: Double
+}
+
+struct MarketMovementEvent: Codable, Equatable {
+    let id: String
+    let timeText: String
+    /// 相对 09:30 的交易分钟偏移（0 = 09:30, 120 = 11:30/13:00, 240 = 15:00）
+    let minuteOffset: Int
+    let sectorName: String
+    let sectorChangePercent: Double
+    let content: String
+    let stocks: [MarketMovementStock]
+}
+
+enum MarketCNBoardFilter: Int, CaseIterable {
+    case all = 0
+    case mainBoard = 1
+    case chiNext = 2
+    case star = 3
+    case bse = 4
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .mainBoard: return "沪深主板"
+        case .chiNext: return "创业板"
+        case .star: return "科创板"
+        case .bse: return "北交所"
+        }
+    }
+}
+
+struct MarketCNRankItem: Equatable {
+    let quote: MarketQuote
+    let isStarBoard: Bool
+    let min5Pct: Double
+    let turnoverRatio: Double
+    let amountYi: Double
+    let mainNetFlowWan: Double?
+    let marketCapYi: Double
+    let floatCapYi: Double
+    let peRatio: Double
+    let pbRatio: Double
+    let amplitudePct: Double
+    let day5Pct: Double?
+    let day20Pct: Double?
+    let day60Pct: Double?
+    let day120Pct: Double?
+    let day250Pct: Double?
+    let ytdPct: Double?
+}
+
+enum MarketETFCategory: Int, CaseIterable {
+    case all = 0
+    case cn = 1
+    case crossBorder = 2
+    case bond = 3
+    case commodity = 4
+    case money = 5
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .cn: return "沪深"
+        case .crossBorder: return "跨境"
+        case .bond: return "债券"
+        case .commodity: return "商品"
+        case .money: return "货币"
+        }
+    }
+
+    static func classify(code: String, name: String) -> MarketETFCategory {
+        let digits = code.components(separatedBy: ".").first ?? code
+        let n = name
+        if n.contains("货币") || n.contains("添益") || n.contains("日利") || n.contains("快线") || n.contains("现金") || n.contains("理财")
+            || (digits >= "511600" && digits <= "511999")
+        {
+            return .money
+        }
+        if n.contains("债") || n.contains("存单") || n.contains("城投") || n.contains("国开") || n.contains("政金") || n.contains("利率") || n.contains("信用")
+            || (digits >= "511010" && digits <= "511599")
+            || digits == "159649" || digits == "159650" || digits == "159651" || digits == "159816"
+        {
+            return .bond
+        }
+        if n.contains("黄金") || n.contains("金ETF") || n.contains("白银") || n.contains("豆粕") || n.contains("有色期货") || n.contains("能源化工") || n.contains("原油") || n.contains("商品")
+            || (digits >= "518800" && digits <= "518899")
+            || digits == "159934" || digits == "159937" || digits == "159980" || digits == "159981" || digits == "159985"
+        {
+            return .commodity
+        }
+        if n.contains("港") || n.contains("恒生") || n.contains("H股") || n.contains("纳指") || n.contains("纳斯达克")
+            || n.contains("标普") || n.contains("日经") || n.contains("德国") || n.contains("法国") || n.contains("沙特")
+            || n.contains("东南亚") || n.contains("亚太") || n.contains("美国") || n.contains("道琼斯") || n.contains("中概")
+            || n.contains("跨境") || n.contains("QDII") || n.contains("香港") || n.contains("东证") || n.contains("泛欧")
+            || (digits >= "513000" && digits <= "513999")
+            || (digits >= "520000" && digits <= "520999")
+        {
+            return .crossBorder
+        }
+        return .cn
+    }
+}
+
+struct MarketETFRankItem: Equatable {
+    let quote: MarketQuote
+    let category: MarketETFCategory
+    let min5Pct: Double
+    let premiumRate: Double
+    let amountYi: Double
+    let fundScaleYi: Double
+    let day5Pct: Double
+    let day20Pct: Double
+    let day60Pct: Double
+    let day120Pct: Double?
+    let day250Pct: Double?
+    let ytdPct: Double
+    let indexGroupKey: String
+
+    /// 提取跟踪指数名称分组键（如「半导体设备ETF易方达」「半导体设备ETF国泰」均归入「半导体设备」）
+    static func makeIndexGroupKey(from name: String) -> String {
+        let upper = name.uppercased()
+        if let range = upper.range(of: "ETF") {
+            let prefix = String(name[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty {
+                return prefix
+            }
+        }
+        return name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct MarketUSRankItem: Equatable {
+    let quote: MarketQuote
+    /// 成交额（亿美元）
+    let amountYi: Double
+    /// 总市值（亿美元，nil 表示 ETF 无市值展示「--」）
+    let marketCapYi: Double?
+    /// 持有该股票占比最高的关联 ETF（"-" 表示无）
+    let relatedETF: String
+}
+
+/// 美股首页指数条自定义股票持久化存储（四大指数固定不可删改，自定义美股支持添加、删除、拖拽排序）
+final class MarketUSCustomStore {
+    static let shared = MarketUSCustomStore()
+    static let didChangeNotification = Notification.Name("MarketUSCustomStocksDidChange")
+
+    private let storageKey = "zhixing_us_custom_stocks_v1"
+
+    private init() {}
+
+    func loadCustomQuotes() -> [MarketQuote] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([MarketQuote].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    func saveCustomQuotes(_ quotes: [MarketQuote]) {
+        if let data = try? JSONEncoder().encode(quotes) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+
+    func add(_ quote: MarketQuote) {
+        var list = loadCustomQuotes()
+        guard !list.contains(where: { $0.id == quote.id }) else { return }
+        list.append(quote)
+        saveCustomQuotes(list)
+    }
+
+    func remove(id: String) {
+        var list = loadCustomQuotes()
+        list.removeAll { $0.id == id }
+        saveCustomQuotes(list)
+    }
+}
+
+enum MarketChannel: Int, CaseIterable, Codable {
     case stock = 0
     case fund = 1
     case commodity = 2
@@ -370,20 +614,55 @@ enum MarketChannel: Int, CaseIterable {
     }
 }
 
-struct MarketOverviewSnapshot {
+struct MarketOverviewSnapshot: Codable {
     let mainNetInflowYi: Double
+    let yesterdayMainNetInflowYi: Double?
     let sentimentScore: Int
     let sentimentLabel: String
     let yesterdayLimitUpPct: Double
     let limitUpCount: Int
     let limitDownCount: Int
-    /// 9 档分布：涨停、>5%、5~1%、1~0%、平盘、0~-1%、-1~-5%、<-5%、跌停
+    /// 真实 11 档分布（财联社）或 9 档兜底
     let histogramCounts: [Int]
     let upTotal: Int
     let flatTotal: Int
     let downTotal: Int
     let totalVolumeYi: Double
     let volumeDeltaYi: Double
+    /// 财联社预测今日三市总成交额（亿元）
+    let predictedVolumeYi: Double?
+
+    init(
+        mainNetInflowYi: Double,
+        yesterdayMainNetInflowYi: Double? = nil,
+        sentimentScore: Int,
+        sentimentLabel: String,
+        yesterdayLimitUpPct: Double,
+        limitUpCount: Int,
+        limitDownCount: Int,
+        histogramCounts: [Int],
+        upTotal: Int,
+        flatTotal: Int,
+        downTotal: Int,
+        totalVolumeYi: Double,
+        volumeDeltaYi: Double,
+        predictedVolumeYi: Double? = nil
+    ) {
+        self.mainNetInflowYi = mainNetInflowYi
+        self.yesterdayMainNetInflowYi = yesterdayMainNetInflowYi
+        self.sentimentScore = sentimentScore
+        self.sentimentLabel = sentimentLabel
+        self.yesterdayLimitUpPct = yesterdayLimitUpPct
+        self.limitUpCount = limitUpCount
+        self.limitDownCount = limitDownCount
+        self.histogramCounts = histogramCounts
+        self.upTotal = upTotal
+        self.flatTotal = flatTotal
+        self.downTotal = downTotal
+        self.totalVolumeYi = totalVolumeYi
+        self.volumeDeltaYi = volumeDeltaYi
+        self.predictedVolumeYi = predictedVolumeYi
+    }
 }
 
 struct MarketSentimentDetail {

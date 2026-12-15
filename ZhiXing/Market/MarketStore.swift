@@ -28,6 +28,7 @@ final class MarketStore {
     private let fundBrowseRecordsKey = "ZhiXing.Market.fundBrowseRecords.v1"
     private let fundReminderSettingsKey = "ZhiXing.Market.fundReminderSettings.v1"
     private let fundWatchMetaKey = "ZhiXing.Market.fundWatchMeta.v1"
+    private let stockPriceAlertsKey = "ZhiXing.Market.stockPriceAlerts.v1"
 
     private let defaults = UserDefaults.standard
 
@@ -478,6 +479,139 @@ final class MarketStore {
         }
     }
 
+    func renameStockGroup(id: String, name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(6))
+        guard !trimmed.isEmpty else { return }
+        var list = stockGroups
+        guard let idx = list.firstIndex(where: { $0.id == id }), !list[idx].isSystem else { return }
+        list[idx].name = trimmed
+        stockGroups = list
+    }
+
+    func removeStock(id: String, fromGroupId groupId: String) {
+        var list = stockGroups
+        guard let idx = list.firstIndex(where: { $0.id == groupId }) else { return }
+        if list[idx].isSystem {
+            removeWatch(id: id)
+            return
+        }
+        list[idx].stockIds.removeAll { $0 == id }
+        stockGroups = list
+    }
+
+    func removeStockFromAllGroups(id: String) {
+        var list = stockGroups
+        for i in list.indices where !list[i].isSystem {
+            list[i].stockIds.removeAll { $0 == id }
+        }
+        stockGroups = list
+        removeWatch(id: id)
+    }
+
+    // MARK: - 股票价格/涨跌幅提醒（持久化 + 系统通知 + 应用内通知中心）
+
+    var stockPriceAlerts: [String: StockPriceAlert] {
+        get {
+            guard let data = defaults.data(forKey: stockPriceAlertsKey),
+                  let map = try? JSONDecoder().decode([String: StockPriceAlert].self, from: data)
+            else { return [:] }
+            return map
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: stockPriceAlertsKey)
+            }
+            notifyChange()
+        }
+    }
+
+    func stockPriceAlert(for stockId: String) -> StockPriceAlert? {
+        stockPriceAlerts[stockId]
+    }
+
+    func saveStockPriceAlert(_ alert: StockPriceAlert, quote: MarketQuote) {
+        var map = stockPriceAlerts
+        if alert.hasAnyRule {
+            map[quote.id] = alert
+        } else {
+            map.removeValue(forKey: quote.id)
+        }
+        stockPriceAlerts = map
+
+        guard alert.hasAnyRule else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+
+        let summary = alert.summaryText
+        _ = AppMessageDataStore.shared.addMessage(
+            sourceKey: "stock_alert_set_\(quote.id)_\(Int(Date().timeIntervalSince1970))",
+            category: .system,
+            title: "已设置「\(quote.name)」行情提醒",
+            body: "\(quote.name)（\(quote.code)）已开启提醒：\(summary)。行情触发时将第一时间通知您。"
+        )
+
+        let content = UNMutableNotificationContent()
+        content.title = "行情提醒已生效 · \(quote.name)"
+        content.body = "\(quote.name)（\(quote.code)）\(summary)"
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        let req = UNNotificationRequest(identifier: "stock_alert_set_\(quote.id)", content: content, trigger: trigger)
+        center.add(req)
+    }
+
+    func checkAndTriggerStockAlerts(for quotes: [MarketQuote]) {
+        var map = stockPriceAlerts
+        guard !map.isEmpty else { return }
+        var changed = false
+        for q in quotes {
+            guard var rule = map[q.id], rule.isEnabled, rule.hasAnyRule, q.price > 0 else { continue }
+            var hitReasons: [String] = []
+            if let up = rule.priceUp, q.price >= up {
+                hitReasons.append(String(format: "股价已涨至 %.2f（目标 %.2f）", q.price, up))
+                rule.priceUp = nil
+            }
+            if let down = rule.priceDown, q.price <= down {
+                hitReasons.append(String(format: "股价已跌至 %.2f（目标 %.2f）", q.price, down))
+                rule.priceDown = nil
+            }
+            if let pctUp = rule.pctUp, q.changePercent >= pctUp {
+                hitReasons.append(String(format: "日涨幅达 +%.2f%%（目标 +%.2f%%）", q.changePercent, pctUp))
+                rule.pctUp = nil
+            }
+            if let pctDown = rule.pctDown, q.changePercent <= -abs(pctDown) {
+                hitReasons.append(String(format: "日跌幅达 %.2f%%（目标 -%.2f%%）", q.changePercent, abs(pctDown)))
+                rule.pctDown = nil
+            }
+            guard !hitReasons.isEmpty else { continue }
+            changed = true
+            if rule.hasAnyRule {
+                map[q.id] = rule
+            } else {
+                map.removeValue(forKey: q.id)
+            }
+            let body = "\(q.name)（\(q.code)）" + hitReasons.joined(separator: "；")
+            _ = AppMessageDataStore.shared.addMessage(
+                sourceKey: "stock_alert_hit_\(q.id)_\(Int(Date().timeIntervalSince1970))",
+                category: .system,
+                title: "行情预警触发 · \(q.name)",
+                body: body
+            )
+            let content = UNMutableNotificationContent()
+            content.title = "行情预警 · \(q.name)"
+            content.body = body
+            content.sound = .default
+            let req = UNNotificationRequest(
+                identifier: "stock_alert_hit_\(q.id)_\(Int(Date().timeIntervalSince1970))",
+                content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+            )
+            UNUserNotificationCenter.current().add(req)
+        }
+        if changed {
+            stockPriceAlerts = map
+        }
+    }
+
     func reorderStockWatchlist(orderedStockIds: [String]) {
         let all = watchlist
         let funds = all.filter { $0.kind == .fund }
@@ -507,6 +641,27 @@ struct StockWatchColumnConfig: Codable, Equatable {
     let title: String
     let isLocked: Bool
     var isEnabled: Bool
+}
+
+struct StockPriceAlert: Codable, Equatable {
+    var priceUp: Double?
+    var priceDown: Double?
+    var pctUp: Double?
+    var pctDown: Double?
+    var isEnabled: Bool = true
+
+    var hasAnyRule: Bool {
+        priceUp != nil || priceDown != nil || pctUp != nil || pctDown != nil
+    }
+
+    var summaryText: String {
+        var parts: [String] = []
+        if let v = priceUp { parts.append(String(format: "涨到 %.2f", v)) }
+        if let v = priceDown { parts.append(String(format: "跌到 %.2f", v)) }
+        if let v = pctUp { parts.append(String(format: "日涨超 %.2f%%", v)) }
+        if let v = pctDown { parts.append(String(format: "日跌超 %.2f%%", abs(v))) }
+        return parts.joined(separator: "、")
+    }
 }
 
 struct FundBrowseRecord: Codable, Equatable {

@@ -18,6 +18,10 @@
 		<string>alipay</string>
 		<string>weixin</string>
 		<string>wechat</string>
+		<string>mqq</string>
+		<string>mqqapi</string>
+		<string>mqqwpa</string>
+		<string>tim</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
