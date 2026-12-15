@@ -12,6 +12,7 @@ import UIKit
 private final class WatchlistIndexCurveView: UIView {
     var candles: [MarketCandle] = [] { didSet { setNeedsDisplay() } }
     var prevClose: Double = 0 { didSet { setNeedsDisplay() } }
+    var isPreMarketEmpty: Bool = false { didSet { setNeedsDisplay() } }
     var midTimeText: String = "11:30/13:00"
     var endTimeText: String = "15:00"
 
@@ -52,6 +53,29 @@ private final class WatchlistIndexCurveView: UIView {
         dash.lineWidth = 0.8
         dash.stroke()
 
+        let smallAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]
+
+        // 时间轴
+        ("09:30" as NSString).draw(at: CGPoint(x: 2, y: axisY), withAttributes: smallAttrs)
+        let midW = (midTimeText as NSString).size(withAttributes: smallAttrs).width
+        (midTimeText as NSString).draw(at: CGPoint(x: (w - midW) / 2, y: axisY), withAttributes: smallAttrs)
+        let endW = (endTimeText as NSString).size(withAttributes: smallAttrs).width
+        (endTimeText as NSString).draw(at: CGPoint(x: w - endW - 2, y: axisY), withAttributes: smallAttrs)
+
+        if isPreMarketEmpty {
+            let emptyText = "暂未开盘" as NSString
+            let emptyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 12),
+                .foregroundColor: UIColor.tertiaryLabel,
+            ]
+            let sz = emptyText.size(withAttributes: emptyAttrs)
+            emptyText.draw(at: CGPoint(x: (w - sz.width) / 2, y: midY - sz.height / 2), withAttributes: emptyAttrs)
+            return
+        }
+
         let pts = candles.count >= 2 ? candles : (0 ..< 24).map { i in
             let p = max(1, prevClose) * (1 + sin(Double(i) * 0.35) * 0.004)
             return MarketCandle(date: "", open: p, close: p, high: p, low: p, volume: Double(100 + (i * 37) % 80))
@@ -82,10 +106,6 @@ private final class WatchlistIndexCurveView: UIView {
         linePath.stroke()
 
         // 高低价与涨跌幅文字
-        let smallAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
-            .foregroundColor: UIColor.secondaryLabel,
-        ]
         let highStr = String(format: "%.2f", highVal)
         let lowStr = String(format: "%.2f", lowVal)
         let pHighStr = String(format: "+%.2f%%", pctRange)
@@ -96,13 +116,6 @@ private final class WatchlistIndexCurveView: UIView {
         let pLowW = (pLowStr as NSString).size(withAttributes: smallAttrs).width
         (pHighStr as NSString).draw(at: CGPoint(x: w - pHighW - 2, y: 0), withAttributes: smallAttrs)
         (pLowStr as NSString).draw(at: CGPoint(x: w - pLowW - 2, y: priceH - 12), withAttributes: smallAttrs)
-
-        // 时间轴
-        ("09:30" as NSString).draw(at: CGPoint(x: 2, y: axisY), withAttributes: smallAttrs)
-        let midW = (midTimeText as NSString).size(withAttributes: smallAttrs).width
-        (midTimeText as NSString).draw(at: CGPoint(x: (w - midW) / 2, y: axisY), withAttributes: smallAttrs)
-        let endW = (endTimeText as NSString).size(withAttributes: smallAttrs).width
-        (endTimeText as NSString).draw(at: CGPoint(x: w - endW - 2, y: axisY), withAttributes: smallAttrs)
 
         // 底部成交量柱
         let maxVol = max(1.0, pts.map(\.volume).max() ?? 1.0)
@@ -731,21 +744,32 @@ final class MarketStockWatchlistViewController: UIViewController {
         idxPctLbl.text = MarketTheme.formatPercent(q.changePercent)
         idxPctLbl.textColor = col
 
+        let isBeforeOpen = q.region.isBeforeContinuousOpen()
+
         // 下拉面板统计胶囊
         idxStatsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let pills: [(String, String, UIColor)]
         if q.id == "sh000001" {
-            pills = [
-                ("成交额", "\(Int(liveOverview.totalVolumeYi))亿", .label),
-                ("上涨", "\(liveOverview.upTotal)", MarketTheme.upColor),
-                ("平盘", "\(liveOverview.flatTotal)", .label),
-                ("下跌", "\(liveOverview.downTotal)", MarketTheme.downColor),
-            ]
+            if isBeforeOpen {
+                pills = [
+                    ("状态", q.statusText, .label),
+                    ("成交额", "--", .label),
+                    ("上涨", "-", MarketTheme.upColor),
+                    ("下跌", "-", MarketTheme.downColor),
+                ]
+            } else {
+                pills = [
+                    ("成交额", "\(Int(liveOverview.totalVolumeYi))亿", .label),
+                    ("上涨", "\(liveOverview.upTotal)", MarketTheme.upColor),
+                    ("平盘", "\(liveOverview.flatTotal)", .label),
+                    ("下跌", "\(liveOverview.downTotal)", MarketTheme.downColor),
+                ]
+            }
         } else {
             pills = [
                 ("状态", q.statusText, .label),
-                ("最高", String(format: "%.2f", q.high), MarketTheme.upColor),
-                ("最低", String(format: "%.2f", q.low), MarketTheme.downColor),
+                ("最高", isBeforeOpen ? "--" : String(format: "%.2f", q.high), MarketTheme.upColor),
+                ("最低", isBeforeOpen ? "--" : String(format: "%.2f", q.low), MarketTheme.downColor),
             ]
         }
         for (k, v, vc) in pills {
@@ -770,7 +794,8 @@ final class MarketStockWatchlistViewController: UIViewController {
 
         // 分时曲线
         idxCurveView.prevClose = q.prevClose
-        idxCurveView.candles = topIndexCandles[q.id] ?? []
+        idxCurveView.isPreMarketEmpty = isBeforeOpen
+        idxCurveView.candles = isBeforeOpen ? [] : (topIndexCandles[q.id] ?? [])
         if q.region == .hk {
             idxCurveView.midTimeText = "12:00/13:00"
             idxCurveView.endTimeText = "16:00"
@@ -1037,9 +1062,11 @@ final class MarketStockWatchlistViewController: UIViewController {
 
         var arranged: [UIView] = [leftStack]
         if showSparkline {
+            let isCallAuction = q.region.isPreMarketCallAuction()
             let spark = MarketMiniSparklineView()
             spark.isUp = q.changePercent >= 0
-            spark.values = stockSparklines[q.id] ?? []
+            spark.isDashedPlaceholder = isCallAuction
+            spark.values = isCallAuction ? [] : (stockSparklines[q.id] ?? [])
             spark.isUserInteractionEnabled = false
             spark.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([

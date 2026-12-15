@@ -61,10 +61,10 @@ final class MarketHomeViewController: UIViewController {
     private var underlineCenterConstraint: NSLayoutConstraint?
     private let colorToggleButton = UIButton(type: .system)
 
-    // 吸顶 3 指数栏
-    private let stickyIndexBar = UIView()
-    private let stickyIndexStack = UIStackView()
-    private var stickyIndexHeightConstraint: NSLayoutConstraint?
+    // 顶部天蓝渐变氛围背景 + 吸顶市场胶囊栏
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
+    private let regionPillsBar = UIView()
+    private var regionPillsBarHeightConstraint: NSLayoutConstraint?
 
     // 滚动主体
     private let scrollView = UIScrollView()
@@ -86,7 +86,11 @@ final class MarketHomeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = MarketTheme.pageBackground
+        view.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? .systemGroupedBackground
+                : UIColor(red: 0.965, green: 0.969, blue: 0.976, alpha: 1)
+        }
 
         setupNavigationBar()
         setupLayout()
@@ -131,6 +135,11 @@ final class MarketHomeViewController: UIViewController {
     // MARK: - 导航栏（左侧「阅读窗口 + 股票 · 商品」大频道切换 + 右侧「★ 自选 + 🔍 + 红绿双色 ↑↓」）
 
     private func setupNavigationBar() {
+        let transparentAppearance = UINavigationBarAppearance()
+        transparentAppearance.configureWithTransparentBackground()
+        navigationItem.scrollEdgeAppearance = transparentAppearance
+        navigationItem.standardAppearance = transparentAppearance
+
         topTabsContainer.translatesAutoresizingMaskIntoConstraints = false
 
         stockTopBtn.setTitle("股票", for: .normal)
@@ -254,70 +263,21 @@ final class MarketHomeViewController: UIViewController {
     // MARK: - 页面布局
 
     private func setupLayout() {
-        stickyIndexBar.backgroundColor = MarketTheme.cardBackground
-        stickyIndexBar.clipsToBounds = true
-        stickyIndexBar.alpha = 0
-        stickyIndexBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stickyIndexBar)
+        // 顶部柔和天蓝渐隐氛围背景（贴合屏幕顶端，透过透明导航栏延伸至状态栏）
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
 
-        stickyIndexStack.axis = .horizontal
-        stickyIndexStack.distribution = .fillEqually
-        stickyIndexStack.spacing = 6
-        stickyIndexStack.translatesAutoresizingMaskIntoConstraints = false
-        stickyIndexBar.addSubview(stickyIndexStack)
+        // 吸顶市场切换胶囊栏（沪深京 / 港股 / 美股，下滑时固定在顶部）
+        regionPillsBar.backgroundColor = .clear
+        regionPillsBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(regionPillsBar)
 
-        let stickyLine = UIView()
-        stickyLine.backgroundColor = .separator
-        stickyLine.translatesAutoresizingMaskIntoConstraints = false
-        stickyIndexBar.addSubview(stickyLine)
-
-        scrollView.delegate = self
-        scrollView.alwaysBounceVertical = true
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scrollView)
-
-        refreshControl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
-        scrollView.refreshControl = refreshControl
-
-        contentStack.axis = .vertical
-        contentStack.spacing = 12
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(contentStack)
-
-        let stickyH = stickyIndexBar.heightAnchor.constraint(equalToConstant: 0)
-        stickyIndexHeightConstraint = stickyH
-
-        NSLayoutConstraint.activate([
-            stickyIndexBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            stickyIndexBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stickyIndexBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stickyH,
-
-            stickyIndexStack.topAnchor.constraint(equalTo: stickyIndexBar.topAnchor),
-            stickyIndexStack.leadingAnchor.constraint(equalTo: stickyIndexBar.leadingAnchor, constant: 10),
-            stickyIndexStack.trailingAnchor.constraint(equalTo: stickyIndexBar.trailingAnchor, constant: -10),
-            stickyIndexStack.bottomAnchor.constraint(equalTo: stickyIndexBar.bottomAnchor),
-
-            stickyLine.leadingAnchor.constraint(equalTo: stickyIndexBar.leadingAnchor),
-            stickyLine.trailingAnchor.constraint(equalTo: stickyIndexBar.trailingAnchor),
-            stickyLine.bottomAnchor.constraint(equalTo: stickyIndexBar.bottomAnchor),
-            stickyLine.heightAnchor.constraint(equalToConstant: 0.5),
-
-            scrollView.topAnchor.constraint(equalTo: stickyIndexBar.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 14),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -14),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
-        ])
-
-        // 1. 沪深京 / 港股 / 美股 胶囊栏
         regionPillsStack.axis = .horizontal
         regionPillsStack.spacing = 8
+        regionPillsStack.alignment = .center
+        regionPillsStack.translatesAutoresizingMaskIntoConstraints = false
+        regionPillsBar.addSubview(regionPillsStack)
+
         for region in StockRegionTab.allCases {
             let b = UIButton(type: .system)
             b.setTitle(region.rawValue, for: .normal)
@@ -336,7 +296,50 @@ final class MarketHomeViewController: UIViewController {
             regionPillsStack.addArrangedSubview(b)
         }
         regionPillsStack.addArrangedSubview(UIView())
-        contentStack.addArrangedSubview(regionPillsStack)
+
+        scrollView.delegate = self
+        scrollView.backgroundColor = .clear
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollView)
+
+        refreshControl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
+        scrollView.refreshControl = refreshControl
+
+        contentStack.axis = .vertical
+        contentStack.spacing = 10
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
+
+        let pillsH = regionPillsBar.heightAnchor.constraint(equalToConstant: 44)
+        regionPillsBarHeightConstraint = pillsH
+
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.heightAnchor.constraint(equalToConstant: 440),
+
+            regionPillsBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            regionPillsBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            regionPillsBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pillsH,
+
+            regionPillsStack.centerYAnchor.constraint(equalTo: regionPillsBar.centerYAnchor),
+            regionPillsStack.leadingAnchor.constraint(equalTo: regionPillsBar.leadingAnchor, constant: 12),
+            regionPillsStack.trailingAnchor.constraint(equalTo: regionPillsBar.trailingAnchor, constant: -12),
+
+            scrollView.topAnchor.constraint(equalTo: regionPillsBar.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 4),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 12),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -12),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+        ])
 
         // 2. 休市状态 + 沪深京「展开/收起」按钮（港股/美股不显示）
         let statusRow = UIStackView()
@@ -410,6 +413,9 @@ final class MarketHomeViewController: UIViewController {
         stopLiveTimer()
         let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
             guard let self, self.view.window != nil else { return }
+            if self.topMode == .stock {
+                self.renderRegionPills()
+            }
             let cur = self.indicesByRegion[self.selectedRegion.key] ?? []
             let trading = cur.contains { $0.region.isTradingNow() } || (self.topMode == .commodity && MarketRegion.commodity.isTradingNow())
             guard trading else { return }
@@ -460,6 +466,7 @@ final class MarketHomeViewController: UIViewController {
             }
             self.refreshControl.endRefreshing()
             let savedOffset = self.indexScrollView.contentOffset
+            self.renderRegionPills()
             self.renderIndexStrip()
             self.indexScrollView.setContentOffset(savedOffset, animated: false)
         }
@@ -537,7 +544,8 @@ final class MarketHomeViewController: UIViewController {
 
     private func renderAll() {
         let isStock = topMode == .stock
-        regionPillsStack.isHidden = !isStock
+        regionPillsBar.isHidden = !isStock
+        regionPillsBarHeightConstraint?.constant = isStock ? 44 : 0
         contentStack.viewWithTag(7701)?.isHidden = !isStock
         if !isStock {
             indexScrollView.isHidden = true
@@ -551,8 +559,6 @@ final class MarketHomeViewController: UIViewController {
             renderIndexStrip()
             renderRegionBody()
         } else {
-            stickyIndexHeightConstraint?.constant = 0
-            stickyIndexBar.alpha = 0
             renderCommodityBody()
         }
     }
@@ -561,10 +567,11 @@ final class MarketHomeViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let activeBg: UIColor = isDark ? MarketTheme.primaryColor : .label
         let activeFg: UIColor = isDark ? .white : .systemBackground
+        let inactiveBg: UIColor = isDark ? MarketTheme.softFill : UIColor.white.withAlphaComponent(0.62)
         for (i, r) in StockRegionTab.allCases.enumerated() {
             let on = r == selectedRegion
             let b = regionButtons[i]
-            b.backgroundColor = on ? activeBg : MarketTheme.softFill
+            b.backgroundColor = on ? activeBg : inactiveBg
             b.applyForegroundColor(on ? activeFg : .secondaryLabel)
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
@@ -581,7 +588,7 @@ final class MarketHomeViewController: UIViewController {
         let showGrid = (selectedRegion == .cn && cnIndicesExpanded)
 
         indexExpandBtn.isHidden = (selectedRegion != .cn)
-        indexExpandBtn.setTitle(cnIndicesExpanded ? "收起 ⌃" : "展开 ⌄", for: .normal)
+        updateIndexExpandButton()
 
         indexScrollView.isHidden = showGrid
         indexGridStack.isHidden = !showGrid
@@ -611,23 +618,25 @@ final class MarketHomeViewController: UIViewController {
                 indexStripStack.addArrangedSubview(makeSparkIndexCard(q, isGrid: false))
             }
         }
+    }
 
-        // 吸顶前 3 指数
-        stickyIndexStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for q in items.prefix(3) {
-            let btn = UIButton(type: .system)
-            let attr = NSMutableAttributedString(
-                string: "\(q.shortName) ",
-                attributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: UIColor.label]
-            )
-            attr.append(NSAttributedString(
-                string: "\(Int(q.price)) \(MarketTheme.formatPercent(q.changePercent))",
-                attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: MarketTheme.changeColor(for: q.changePercent)]
-            ))
-            btn.setAttributedTitle(attr, for: .normal)
-            btn.addAction(UIAction { [weak self] _ in self?.openStockDetail(q) }, for: .touchUpInside)
-            stickyIndexStack.addArrangedSubview(btn)
+    private func updateIndexExpandButton() {
+        var cfg = UIButton.Configuration.plain()
+        cfg.title = cnIndicesExpanded ? "收起" : "展开"
+        cfg.image = UIImage(
+            systemName: cnIndicesExpanded ? "chevron.up" : "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 3
+        cfg.baseForegroundColor = .secondaryLabel
+        cfg.contentInsets = .zero
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12.5, weight: .medium)
+            return out
         }
+        indexExpandBtn.configuration = cfg
     }
 
     private func indexBadgeText(for id: String) -> String? {
@@ -654,10 +663,15 @@ final class MarketHomeViewController: UIViewController {
             card.widthAnchor.constraint(equalToConstant: 114).isActive = true
         }
 
-        // 顶部柔和红/绿渐变层
-        let tintBg = UIView()
-        tintBg.backgroundColor = MarketTheme.changeSoftBackground(for: q.changePercent)
-        tintBg.isUserInteractionEnabled = false
+        let colorMetric = abs(q.changePercent) > 0.0001 ? q.changePercent : q.change
+        let isCallAuction = q.region.isPreMarketCallAuction()
+
+        // 整卡由上至下柔和渐隐背景（顶部浅色平滑融入卡片纯白底色，无发灰断层）
+        let tintBg = IndexCardGradientView()
+        let baseTint = MarketTheme.changeColor(for: colorMetric)
+        tintBg.topColor = abs(colorMetric) > 0.0001
+            ? baseTint.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.09)
+            : UIColor.systemGray.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.14 : 0.06)
         tintBg.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(tintBg)
 
@@ -668,7 +682,7 @@ final class MarketHomeViewController: UIViewController {
 
         let nameLbl = UILabel()
         nameLbl.text = q.name
-        nameLbl.font = .systemFont(ofSize: 12, weight: .semibold)
+        nameLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
         nameLbl.lineBreakMode = .byTruncatingTail
         titleRow.addArrangedSubview(nameLbl)
 
@@ -686,29 +700,35 @@ final class MarketHomeViewController: UIViewController {
             titleRow.addArrangedSubview(bLbl)
         }
 
-        let titleWrap = UIStackView(arrangedSubviews: [UIView(), titleRow, UIView()])
+        let leftSpacer = UIView()
+        let rightSpacer = UIView()
+        let titleWrap = UIStackView(arrangedSubviews: [leftSpacer, titleRow, rightSpacer])
         titleWrap.axis = .horizontal
         titleWrap.alignment = .center
+        leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor).isActive = true
 
         let priceLbl = UILabel()
         priceLbl.text = q.formattedPrice
-        priceLbl.font = .monospacedDigitSystemFont(ofSize: 15.5, weight: .heavy)
-        priceLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
+        priceLbl.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+        priceLbl.textColor = MarketTheme.changeColor(for: colorMetric)
         priceLbl.textAlignment = .center
         priceLbl.adjustsFontSizeToFitWidth = true
 
         let chgLbl = UILabel()
         chgLbl.text = "\(MarketTheme.formatSigned(q.change)) \(MarketTheme.formatPercent(q.changePercent))"
-        chgLbl.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        chgLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
+        chgLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        chgLbl.textColor = MarketTheme.changeColor(for: colorMetric)
         chgLbl.textAlignment = .center
         chgLbl.adjustsFontSizeToFitWidth = true
 
         let spark = MarketMiniSparklineView()
-        spark.isUp = q.changePercent >= 0
-        spark.values = sparklinesById[q.id] ?? []
+        spark.isUp = colorMetric >= 0
+        spark.isDashedPlaceholder = isCallAuction
+        spark.progressRatio = intradayProgress(for: q.region)
+        spark.showAreaFill = false
+        spark.values = isCallAuction ? [] : (sparklinesById[q.id] ?? [])
         spark.translatesAutoresizingMaskIntoConstraints = false
-        spark.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        spark.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         let s = UIStackView(arrangedSubviews: [titleWrap, priceLbl, chgLbl, spark])
         s.axis = .vertical
@@ -721,7 +741,7 @@ final class MarketHomeViewController: UIViewController {
             tintBg.topAnchor.constraint(equalTo: card.topAnchor),
             tintBg.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             tintBg.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            tintBg.heightAnchor.constraint(equalTo: card.heightAnchor, multiplier: 0.56),
+            tintBg.bottomAnchor.constraint(equalTo: card.bottomAnchor),
 
             s.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
             s.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 6),
@@ -750,65 +770,496 @@ final class MarketHomeViewController: UIViewController {
         }
     }
 
-    /// 1. 沪深京「市场总览」（温度计 + 2×2 可点击子卡弹出对应半屏底窗）
+    /// 1. 沪深京「市场总览」（温度计 + 2×2 独立白卡，贴合通透卡片风格）
     private func buildCNMarketOverviewCard() -> UIView {
-        let card = makeCard()
+        if MarketRegion.cnSH.isPreMarketCallAuction() {
+            return buildCNCallAuctionOverviewCard()
+        }
+
+        let container = UIView()
+        container.backgroundColor = .clear
+
         let ov = liveOverview
         let total = max(1, ov.upTotal + ov.downTotal + ov.flatTotal)
         let upPct = Int(round(Double(ov.upTotal) / Double(total) * 100))
 
+        // 标题行：市场总览 + 简短市场状态描述 ›
         let headCtrl = UIControl()
-        let t = UILabel(); t.text = "市场总览"; t.font = .systemFont(ofSize: 15.5, weight: .bold)
-        let sub = UILabel(); sub.text = "上涨占比\(upPct)%，点击查看全景 ›"; sub.font = .systemFont(ofSize: 12); sub.textColor = .secondaryLabel
-        let hRow = UIStackView(arrangedSubviews: [t, sub, UIView()]); hRow.axis = .horizontal; hRow.alignment = .lastBaseline; hRow.spacing = 8; hRow.isUserInteractionEnabled = false; hRow.translatesAutoresizingMaskIntoConstraints = false
+        let t = UILabel(); t.text = "市场总览"; t.font = .systemFont(ofSize: 16, weight: .bold)
+        let summaryHint = upPct >= 55 ? "多数股票上涨，市场情绪偏暖 ›" : (upPct <= 40 ? "指数震荡偏弱，多数股票在跌 ›" : "涨跌互现，上涨占比\(upPct)% ›")
+        let sub = UILabel(); sub.text = summaryHint; sub.font = .systemFont(ofSize: 12.5); sub.textColor = .secondaryLabel
+        let hRow = UIStackView(arrangedSubviews: [t, sub, UIView()])
+        hRow.axis = .horizontal; hRow.alignment = .lastBaseline; hRow.spacing = 8
+        hRow.isUserInteractionEnabled = false; hRow.translatesAutoresizingMaskIntoConstraints = false
         headCtrl.addSubview(hRow); pin(hRow, in: headCtrl, inset: 0)
         headCtrl.addAction(UIAction { [weak self] _ in self?.presentOverviewSheet(.breadth) }, for: .touchUpInside)
 
-        // 温度计 + 分时热度小图（点击进市场情绪）
+        // 温度计 + 分时温度走势图（点击弹出「市场温度计」底窗）
         let tempCtrl = UIControl()
-        let tempLbl = UILabel(); tempLbl.text = "\(ov.sentimentScore)℃"; tempLbl.font = .monospacedDigitSystemFont(ofSize: 22, weight: .heavy)
-        let tempTag = UILabel(); tempTag.text = ov.sentimentLabel; tempTag.font = .systemFont(ofSize: 11.5, weight: .bold); tempTag.textColor = .systemOrange
-        let tempCol = UIStackView(arrangedSubviews: [tempLbl, tempTag]); tempCol.axis = .vertical; tempCol.spacing = 2
-        let tempSpark = MarketMiniSparklineView(); tempSpark.isUp = true; tempSpark.values = [0.55, 0.42, 0.45, 0.48, 0.52, 0.58, 0.62, 0.60]
-        tempSpark.translatesAutoresizingMaskIntoConstraints = false; tempSpark.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        let tempRow = UIStackView(arrangedSubviews: [tempCol, tempSpark]); tempRow.axis = .horizontal; tempRow.alignment = .center; tempRow.spacing = 14; tempRow.isUserInteractionEnabled = false; tempRow.translatesAutoresizingMaskIntoConstraints = false
-        tempCtrl.addSubview(tempRow); pin(tempRow, in: tempCtrl, inset: 2)
-        tempCtrl.addAction(UIAction { [weak self] _ in self?.pushVC(MarketSentimentViewController()) }, for: .touchUpInside)
+        let gauge = MarketThermometerGaugeView()
+        gauge.score = ov.sentimentScore
+        gauge.translatesAutoresizingMaskIntoConstraints = false
+        gauge.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        gauge.heightAnchor.constraint(equalToConstant: 62).isActive = true
 
-        // 2×2 子卡
-        let box1 = makeOverviewSubBox(title: "涨跌分布 ›", big: "\(upPct)%家上涨", detail: "涨 \(ov.upTotal) · 跌 \(ov.downTotal)\n涨停 \(ov.limitUpCount) · 跌停 \(ov.limitDownCount)", accent: MarketTheme.upColor) { [weak self] in
+        let tempColor: UIColor = ov.sentimentScore >= 70 ? MarketTheme.upColor : (ov.sentimentScore >= 40 ? .systemOrange : .systemBlue)
+        let tempAttr = NSMutableAttributedString(string: "\(ov.sentimentScore)", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 28, weight: .medium), .foregroundColor: UIColor.label])
+        tempAttr.append(NSAttributedString(string: "℃", attributes: [.font: UIFont.systemFont(ofSize: 14, weight: .regular), .foregroundColor: UIColor.label]))
+        let tempLbl = UILabel(); tempLbl.attributedText = tempAttr
+        let tempTag = UILabel(); tempTag.text = ov.sentimentLabel; tempTag.font = .systemFont(ofSize: 12.5, weight: .medium); tempTag.textColor = tempColor
+        let tempCol = UIStackView(arrangedSubviews: [tempLbl, tempTag]); tempCol.axis = .vertical; tempCol.spacing = 2
+
+        let tempCurve = MarketIntradayTempCurveView()
+        tempCurve.score = ov.sentimentScore
+        tempCurve.accentColor = ov.sentimentScore >= 50 ? MarketTheme.upColor : MarketTheme.upColor
+        tempCurve.translatesAutoresizingMaskIntoConstraints = false
+        tempCurve.heightAnchor.constraint(equalToConstant: 56).isActive = true
+
+        let tempRow = UIStackView(arrangedSubviews: [gauge, tempCol, tempCurve])
+        tempRow.axis = .horizontal; tempRow.alignment = .center; tempRow.spacing = 10
+        tempRow.isUserInteractionEnabled = false; tempRow.translatesAutoresizingMaskIntoConstraints = false
+        tempCtrl.addSubview(tempRow); pin(tempRow, in: tempCtrl, inset: 2)
+        tempCtrl.addAction(UIAction { [weak self] _ in self?.presentThermometerSheet() }, for: .touchUpInside)
+
+        // 2×2 独立悬浮白卡
+        let box1 = makeLiveBreadthCard(ov: ov, upPct: upPct) { [weak self] in
             self?.presentOverviewSheet(.breadth)
         }
-        let box2 = makeOverviewSubBox(title: "成交额 ›", big: "三市共\(Int(ov.totalVolumeYi))亿", detail: "增量 +\(Int(ov.volumeDeltaYi))亿\n较上日 +3%", accent: MarketTheme.upColor) { [weak self] in
+        let box2 = makeLiveVolumeCard(ov: ov) { [weak self] in
             self?.presentOverviewSheet(.volume)
         }
-        let box3 = makeOverviewSubBox(title: "主力资金 ›", big: ov.mainNetInflowYi >= 0 ? "净流入" : "净流出", detail: String(format: "%.2f亿\n点击看分时对比", ov.mainNetInflowYi), accent: MarketTheme.changeColor(for: ov.mainNetInflowYi)) { [weak self] in
+        let box3 = makeLiveCapitalCard(ov: ov) { [weak self] in
             self?.presentOverviewSheet(.capital)
         }
-        let midCap = liveCapQuotes.count >= 2 ? liveCapQuotes[1] : nil
-        let capSub = midCap.map { "中盘 \(MarketTheme.formatPercent($0.changePercent))\n点击看4线对比" } ?? "中盘 -1.14%\n点击看4线对比"
-        let box4 = makeOverviewSubBox(title: "大小盘对比 ›", big: "大小盘分化", detail: capSub, accent: MarketTheme.downColor) { [weak self] in
+        let box4 = makeLiveCapSizeCard { [weak self] in
             self?.presentOverviewSheet(.capSize)
         }
 
-        let r1 = UIStackView(arrangedSubviews: [box1, box2]); r1.axis = .horizontal; r1.distribution = .fillEqually; r1.spacing = 8
-        let r2 = UIStackView(arrangedSubviews: [box3, box4]); r2.axis = .horizontal; r2.distribution = .fillEqually; r2.spacing = 8
+        let r1 = UIStackView(arrangedSubviews: [box1, box2]); r1.axis = .horizontal; r1.distribution = .fillEqually; r1.spacing = 10
+        let r2 = UIStackView(arrangedSubviews: [box3, box4]); r2.axis = .horizontal; r2.distribution = .fillEqually; r2.spacing = 10
 
         let stack = UIStackView(arrangedSubviews: [headCtrl, tempCtrl, r1, r2])
         stack.axis = .vertical; stack.spacing = 10; stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack); pin(stack, in: card, inset: 12)
-        return card
+        container.addSubview(stack); pin(stack, in: container, inset: 2)
+        return container
+    }
+
+    private func intradayProgress(for region: MarketRegion) -> CGFloat {
+        let cal = Calendar(identifier: .gregorian)
+        switch region {
+        case .cnSH, .cnSZ:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let c = cal.dateComponents(in: tz, from: Date())
+            guard let wd = c.weekday, wd >= 2, wd <= 6 else { return 1.0 }
+            let mins = (c.hour ?? 15) * 60 + (c.minute ?? 0)
+            if mins >= 570 && mins <= 690 { return max(0.08, CGFloat(mins - 570) / 240.0) }
+            if mins > 690 && mins < 780 { return 0.5 }
+            if mins >= 780 && mins <= 900 { return min(1.0, 0.5 + CGFloat(mins - 780) / 240.0) }
+            return 1.0
+        case .hk:
+            let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let c = cal.dateComponents(in: tz, from: Date())
+            guard let wd = c.weekday, wd >= 2, wd <= 6 else { return 1.0 }
+            let mins = (c.hour ?? 16) * 60 + (c.minute ?? 0)
+            if mins >= 570 && mins <= 720 { return max(0.08, CGFloat(mins - 570) / 330.0) }
+            if mins > 720 && mins < 780 { return 150.0 / 330.0 }
+            if mins >= 780 && mins <= 960 { return min(1.0, (150.0 + CGFloat(mins - 780)) / 330.0) }
+            return 1.0
+        default:
+            return 1.0
+        }
+    }
+
+    private func makeFloatingOverviewCard() -> UIControl {
+        let ctrl = UIControl()
+        ctrl.backgroundColor = MarketTheme.cardBackground
+        ctrl.layer.cornerRadius = 14
+        return ctrl
+    }
+
+    private func makeLiveBreadthCard(ov: MarketOverviewSnapshot, upPct: Int, action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+        let title = UILabel(); title.text = "涨跌分布 ›"; title.font = .systemFont(ofSize: 12.5); title.textColor = .secondaryLabel
+        let big = UILabel(); big.text = "\(upPct)%家上涨"; big.font = .monospacedDigitSystemFont(ofSize: 18, weight: .medium); big.adjustsFontSizeToFitWidth = true
+
+        let upAttr = NSMutableAttributedString(string: "涨 ", attributes: [.font: UIFont.systemFont(ofSize: 11.5), .foregroundColor: UIColor.secondaryLabel])
+        upAttr.append(NSAttributedString(string: "\(ov.upTotal)", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: MarketTheme.upColor]))
+        let upLbl = UILabel(); upLbl.attributedText = upAttr
+
+        let downAttr = NSMutableAttributedString(string: "\(ov.downTotal) ", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: MarketTheme.downColor])
+        downAttr.append(NSAttributedString(string: "跌", attributes: [.font: UIFont.systemFont(ofSize: 11.5), .foregroundColor: UIColor.secondaryLabel]))
+        let downLbl = UILabel(); downLbl.attributedText = downAttr; downLbl.textAlignment = .right
+
+        let midRow = UIStackView(arrangedSubviews: [upLbl, UIView(), downLbl])
+        midRow.axis = .horizontal; midRow.alignment = .center
+
+        let total = CGFloat(max(1, ov.upTotal + ov.downTotal + ov.flatTotal))
+        let upRatio = max(0.08, min(0.88, CGFloat(ov.upTotal) / total))
+        let flatRatio = max(0.03, min(0.10, CGFloat(ov.flatTotal) / total))
+
+        let barContainer = UIView()
+        barContainer.layer.cornerRadius = 4
+        barContainer.clipsToBounds = true
+        barContainer.backgroundColor = MarketTheme.downColor.withAlphaComponent(0.22)
+        barContainer.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.heightAnchor.constraint(equalToConstant: 8).isActive = true
+
+        let upBar = UIView()
+        upBar.backgroundColor = MarketTheme.upColor
+        upBar.layer.cornerRadius = 4
+        upBar.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.addSubview(upBar)
+
+        let flatBar = UIView()
+        flatBar.backgroundColor = UIColor.systemGray4
+        flatBar.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.addSubview(flatBar)
+
+        NSLayoutConstraint.activate([
+            upBar.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor),
+            upBar.topAnchor.constraint(equalTo: barContainer.topAnchor),
+            upBar.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+            upBar.widthAnchor.constraint(equalTo: barContainer.widthAnchor, multiplier: upRatio),
+
+            flatBar.leadingAnchor.constraint(equalTo: upBar.trailingAnchor, constant: 2),
+            flatBar.topAnchor.constraint(equalTo: barContainer.topAnchor),
+            flatBar.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+            flatBar.widthAnchor.constraint(equalTo: barContainer.widthAnchor, multiplier: flatRatio),
+        ])
+
+        let limUpAttr = NSMutableAttributedString(string: "涨停 ", attributes: [.font: UIFont.systemFont(ofSize: 11.5), .foregroundColor: UIColor.secondaryLabel])
+        limUpAttr.append(NSAttributedString(string: "\(ov.limitUpCount)", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: MarketTheme.upColor]))
+        let limUpLbl = UILabel(); limUpLbl.attributedText = limUpAttr
+
+        let limDownAttr = NSMutableAttributedString(string: "\(ov.limitDownCount) ", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: MarketTheme.downColor])
+        limDownAttr.append(NSAttributedString(string: "跌停", attributes: [.font: UIFont.systemFont(ofSize: 11.5), .foregroundColor: UIColor.secondaryLabel]))
+        let limDownLbl = UILabel(); limDownLbl.attributedText = limDownAttr; limDownLbl.textAlignment = .right
+
+        let botRow = UIStackView(arrangedSubviews: [limUpLbl, UIView(), limDownLbl])
+        botRow.axis = .horizontal; botRow.alignment = .center
+
+        let stack = UIStackView(arrangedSubviews: [title, big, UIView(), midRow, barContainer, botRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 12)
+        ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: 126).isActive = true
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    private func makeLiveVolumeCard(ov: MarketOverviewSnapshot, action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+        let title = UILabel(); title.text = "成交额 ›"; title.font = .systemFont(ofSize: 12.5); title.textColor = .secondaryLabel
+        let big = UILabel(); big.text = "三市共\(Int(ov.totalVolumeYi))亿"; big.font = .monospacedDigitSystemFont(ofSize: 18, weight: .medium); big.adjustsFontSizeToFitWidth = true
+
+        let isUp = ov.volumeDeltaYi >= 0
+        let deltaStr = isUp ? "增量+\(Int(ov.volumeDeltaYi))亿" : "缩量\(Int(ov.volumeDeltaYi))亿"
+        let yestVol = max(1, ov.totalVolumeYi - ov.volumeDeltaYi)
+        let deltaPct = Int(round(ov.volumeDeltaYi / yestVol * 100))
+        let pctStr = String(format: "较上日%@%d%%", deltaPct >= 0 ? "+" : "", deltaPct)
+
+        let l1 = UILabel(); l1.text = deltaStr; l1.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium); l1.textColor = isUp ? MarketTheme.upColor : MarketTheme.downColor; l1.adjustsFontSizeToFitWidth = true
+        let l2 = UILabel(); l2.text = pctStr; l2.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular); l2.textColor = .secondaryLabel
+        let leftCol = UIStackView(arrangedSubviews: [l1, l2]); leftCol.axis = .vertical; leftCol.spacing = 4
+
+        let bars = MarketVolumeCompareBarView()
+        bars.isIncrease = isUp
+        bars.todayRatio = CGFloat(max(0.32, min(1.0, ov.totalVolumeYi / max(1, max(ov.totalVolumeYi, yestVol)))))
+        bars.yesterdayRatio = CGFloat(max(0.32, min(1.0, yestVol / max(1, max(ov.totalVolumeYi, yestVol)))))
+        bars.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            bars.widthAnchor.constraint(equalToConstant: 62),
+            bars.heightAnchor.constraint(equalToConstant: 44),
+        ])
+
+        let botRow = UIStackView(arrangedSubviews: [leftCol, UIView(), bars])
+        botRow.axis = .horizontal; botRow.alignment = .bottom; botRow.spacing = 4
+
+        let stack = UIStackView(arrangedSubviews: [title, big, UIView(), botRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 12)
+        ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: 126).isActive = true
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    private func makeLiveCapitalCard(ov: MarketOverviewSnapshot, action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+        let title = UILabel(); title.text = "主力资金 ›"; title.font = .systemFont(ofSize: 12.5); title.textColor = .secondaryLabel
+        let isInflow = ov.mainNetInflowYi >= 0
+        let big = UILabel(); big.text = isInflow ? "净流入" : "净流出"; big.font = .systemFont(ofSize: 18, weight: .medium)
+
+        let valLbl = UILabel()
+        valLbl.text = String(format: "%@%.2f亿", isInflow ? "+" : "", ov.mainNetInflowYi)
+        valLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+        valLbl.textColor = MarketTheme.changeColor(for: ov.mainNetInflowYi)
+        valLbl.adjustsFontSizeToFitWidth = true
+        let subLbl = UILabel(); subLbl.text = "净流入"; subLbl.font = .systemFont(ofSize: 11); subLbl.textColor = .tertiaryLabel
+        let leftCol = UIStackView(arrangedSubviews: [valLbl, subLbl]); leftCol.axis = .vertical; leftCol.spacing = 3
+
+        let arc = MarketCapitalSemiArcView()
+        let ratio = max(0.18, min(0.82, 0.5 + ov.mainNetInflowYi / 500.0))
+        arc.inflowRatio = CGFloat(ratio)
+        arc.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            arc.widthAnchor.constraint(equalToConstant: 76),
+            arc.heightAnchor.constraint(equalToConstant: 44),
+        ])
+
+        let botRow = UIStackView(arrangedSubviews: [leftCol, UIView(), arc])
+        botRow.axis = .horizontal; botRow.alignment = .bottom; botRow.spacing = 4
+
+        let stack = UIStackView(arrangedSubviews: [title, big, UIView(), botRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 12)
+        ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: 122).isActive = true
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    private func makeLiveCapSizeCard(action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+        let title = UILabel(); title.text = "大小盘对比 ›"; title.font = .systemFont(ofSize: 12.5); title.textColor = .secondaryLabel
+
+        let defaults: [(String, Double)] = [
+            ("大盘股", liveCapQuotes.indices.contains(0) ? liveCapQuotes[0].changePercent : -0.28),
+            ("中盘股", liveCapQuotes.indices.contains(1) ? liveCapQuotes[1].changePercent : -0.30),
+            ("小盘股", liveCapQuotes.indices.contains(2) ? liveCapQuotes[2].changePercent : -0.70),
+        ]
+
+        let headline: String = {
+            if defaults.allSatisfy({ $0.1 < 0 }), let worst = defaults.min(by: { $0.1 < $1.1 }) {
+                return "\(worst.0)领跌"
+            }
+            if defaults.allSatisfy({ $0.1 > 0 }), let best = defaults.max(by: { $0.1 < $1.1 }) {
+                return "\(best.0)领涨"
+            }
+            return "大小盘分化"
+        }()
+        let big = UILabel(); big.text = headline; big.font = .systemFont(ofSize: 18, weight: .medium); big.adjustsFontSizeToFitWidth = true
+
+        let maxAbs = max(0.3, defaults.map { abs($0.1) }.max() ?? 1.0)
+        let colsRow = UIStackView()
+        colsRow.axis = .horizontal; colsRow.distribution = .fillEqually; colsRow.alignment = .bottom; colsRow.spacing = 6
+
+        for (name, pct) in defaults {
+            let pLbl = UILabel()
+            pLbl.text = MarketTheme.formatPercent(pct)
+            pLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
+            pLbl.textColor = MarketTheme.changeColor(for: pct)
+            pLbl.textAlignment = .center
+            pLbl.adjustsFontSizeToFitWidth = true
+
+            let barH = max(8, CGFloat(abs(pct) / maxAbs) * 22)
+            let bar = UIView()
+            bar.backgroundColor = (pct >= 0 ? MarketTheme.upColor : MarketTheme.downColor).withAlphaComponent(0.24)
+            bar.layer.cornerRadius = 3
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                bar.widthAnchor.constraint(equalToConstant: 26),
+                bar.heightAnchor.constraint(equalToConstant: barH),
+            ])
+
+            let nLbl = UILabel()
+            nLbl.text = name
+            nLbl.font = .systemFont(ofSize: 10.5)
+            nLbl.textColor = .secondaryLabel
+            nLbl.textAlignment = .center
+
+            let col = UIStackView(arrangedSubviews: [pLbl, bar, nLbl])
+            col.axis = .vertical; col.alignment = .center; col.spacing = 4
+            colsRow.addArrangedSubview(col)
+        }
+
+        let stack = UIStackView(arrangedSubviews: [title, big, UIView(), colsRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 12)
+        ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: 122).isActive = true
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    /// 盘前集合竞价状态下的沪深京「市场总览」占位卡片
+    private func buildCNCallAuctionOverviewCard() -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+
+        // 标题行：市场总览 ›
+        let headCtrl = UIControl()
+        let t = UILabel(); t.text = "市场总览"; t.font = .systemFont(ofSize: 16, weight: .bold)
+        let arrow = UILabel(); arrow.text = "›"; arrow.font = .systemFont(ofSize: 17, weight: .medium); arrow.textColor = .secondaryLabel
+        let hRow = UIStackView(arrangedSubviews: [t, arrow, UIView()])
+        hRow.axis = .horizontal; hRow.alignment = .center; hRow.spacing = 6
+        hRow.isUserInteractionEnabled = false; hRow.translatesAutoresizingMaskIntoConstraints = false
+        headCtrl.addSubview(hRow); pin(hRow, in: headCtrl, inset: 0)
+        headCtrl.addAction(UIAction { [weak self] _ in self?.presentOverviewSheet(.breadth) }, for: .touchUpInside)
+
+        // 温度计空态 + 时间轴（09:30 / 11:30/13:00 / 15:00）
+        let tempCtrl = UIControl()
+        let gauge = MarketThermometerGaugeView()
+        gauge.score = nil
+        gauge.translatesAutoresizingMaskIntoConstraints = false
+        gauge.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        gauge.heightAnchor.constraint(equalToConstant: 62).isActive = true
+
+        let tempLbl = UILabel(); tempLbl.text = "-℃"; tempLbl.font = .monospacedDigitSystemFont(ofSize: 24, weight: .bold)
+        let tempTag = UILabel(); tempTag.text = "-"; tempTag.font = .systemFont(ofSize: 12, weight: .bold); tempTag.textColor = MarketTheme.upColor.withAlphaComponent(0.75)
+        let tempValCol = UIStackView(arrangedSubviews: [tempLbl, tempTag]); tempValCol.axis = .vertical; tempValCol.spacing = 4
+
+        let timeLabels = ["09:30", "11:30/13:00", "15:00"].map { text -> UILabel in
+            let l = UILabel()
+            l.text = text
+            l.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            l.textColor = .tertiaryLabel
+            return l
+        }
+        timeLabels[0].textAlignment = .left
+        timeLabels[1].textAlignment = .center
+        timeLabels[2].textAlignment = .right
+        let axisRow = UIStackView(arrangedSubviews: timeLabels)
+        axisRow.axis = .horizontal; axisRow.distribution = .equalSpacing; axisRow.alignment = .bottom
+
+        let axisWrap = UIStackView(arrangedSubviews: [UIView(), axisRow])
+        axisWrap.axis = .vertical
+        axisWrap.translatesAutoresizingMaskIntoConstraints = false
+        axisWrap.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        let tempRow = UIStackView(arrangedSubviews: [gauge, tempValCol, axisWrap])
+        tempRow.axis = .horizontal; tempRow.alignment = .bottom; tempRow.spacing = 10
+        tempRow.isUserInteractionEnabled = false; tempRow.translatesAutoresizingMaskIntoConstraints = false
+        tempCtrl.addSubview(tempRow); pin(tempRow, in: tempCtrl, inset: 2)
+        tempCtrl.addAction(UIAction { [weak self] _ in self?.presentThermometerSheet() }, for: .touchUpInside)
+
+        // 子卡 1：涨跌分布（-- + 红绿占位条 + 涨/跌/涨停/跌停 -）
+        let box1 = makeCallAuctionBreadthBox { [weak self] in
+            self?.presentOverviewSheet(.breadth)
+        }
+
+        // 子卡 2：成交额（-- + 双柱占位方块）
+        let box2 = makeCallAuctionVolumeBox { [weak self] in
+            self?.presentOverviewSheet(.volume)
+        }
+
+        // 子卡 3：主力资金（--）
+        let box3 = makeOverviewSubBox(title: "主力资金 ›", big: "--", detail: " ", accent: .secondaryLabel) { [weak self] in
+            self?.presentOverviewSheet(.capital)
+        }
+
+        // 子卡 4：大小盘对比（--）
+        let box4 = makeOverviewSubBox(title: "大小盘对比 ›", big: "--", detail: " ", accent: .secondaryLabel) { [weak self] in
+            self?.presentOverviewSheet(.capSize)
+        }
+
+        let r1 = UIStackView(arrangedSubviews: [box1, box2]); r1.axis = .horizontal; r1.distribution = .fillEqually; r1.spacing = 10
+        let r2 = UIStackView(arrangedSubviews: [box3, box4]); r2.axis = .horizontal; r2.distribution = .fillEqually; r2.spacing = 10
+
+        let stack = UIStackView(arrangedSubviews: [headCtrl, tempCtrl, r1, r2])
+        stack.axis = .vertical; stack.spacing = 10; stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack); pin(stack, in: container, inset: 2)
+        return container
+    }
+
+    private func makeCallAuctionBreadthBox(action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+
+        let title = UILabel(); title.text = "涨跌分布 ›"; title.font = .systemFont(ofSize: 11.5); title.textColor = .secondaryLabel
+        let big = UILabel(); big.text = "--"; big.font = .monospacedDigitSystemFont(ofSize: 16, weight: .heavy)
+
+        let upAttr = NSMutableAttributedString(string: "涨 ", attributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.secondaryLabel])
+        upAttr.append(NSAttributedString(string: "-", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: MarketTheme.upColor]))
+        let upLbl = UILabel(); upLbl.attributedText = upAttr
+
+        let downAttr = NSMutableAttributedString(string: "- ", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: MarketTheme.downColor])
+        downAttr.append(NSAttributedString(string: "跌", attributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.secondaryLabel]))
+        let downLbl = UILabel(); downLbl.attributedText = downAttr; downLbl.textAlignment = .right
+
+        let midRow = UIStackView(arrangedSubviews: [upLbl, UIView(), downLbl])
+        midRow.axis = .horizontal; midRow.alignment = .center
+
+        let barContainer = UIView()
+        barContainer.layer.cornerRadius = 3.5
+        barContainer.clipsToBounds = true
+        barContainer.backgroundColor = MarketTheme.downColor.withAlphaComponent(0.22)
+        barContainer.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.heightAnchor.constraint(equalToConstant: 7).isActive = true
+
+        let leftBar = UIView()
+        leftBar.backgroundColor = MarketTheme.upColor
+        leftBar.layer.cornerRadius = 3.5
+        leftBar.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.addSubview(leftBar)
+        NSLayoutConstraint.activate([
+            leftBar.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor),
+            leftBar.topAnchor.constraint(equalTo: barContainer.topAnchor),
+            leftBar.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+            leftBar.widthAnchor.constraint(equalTo: barContainer.widthAnchor, multiplier: 0.5),
+        ])
+
+        let limUpAttr = NSMutableAttributedString(string: "涨停 ", attributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.secondaryLabel])
+        limUpAttr.append(NSAttributedString(string: "-", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: MarketTheme.upColor]))
+        let limUpLbl = UILabel(); limUpLbl.attributedText = limUpAttr
+
+        let limDownAttr = NSMutableAttributedString(string: "- ", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: MarketTheme.downColor])
+        limDownAttr.append(NSAttributedString(string: "跌停", attributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.secondaryLabel]))
+        let limDownLbl = UILabel(); limDownLbl.attributedText = limDownAttr; limDownLbl.textAlignment = .right
+
+        let botRow = UIStackView(arrangedSubviews: [limUpLbl, UIView(), limDownLbl])
+        botRow.axis = .horizontal; botRow.alignment = .center
+
+        let stack = UIStackView(arrangedSubviews: [title, big, midRow, barContainer, botRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 10)
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    private func makeCallAuctionVolumeBox(action: @escaping () -> Void) -> UIView {
+        let ctrl = makeFloatingOverviewCard()
+
+        let title = UILabel(); title.text = "成交额 ›"; title.font = .systemFont(ofSize: 11.5); title.textColor = .secondaryLabel
+        let big = UILabel(); big.text = "--"; big.font = .monospacedDigitSystemFont(ofSize: 16, weight: .heavy)
+
+        let dashTop = UILabel(); dashTop.text = "-"; dashTop.font = .systemFont(ofSize: 11); dashTop.textColor = .secondaryLabel
+        let dashBot = UILabel(); dashBot.text = "--"; dashBot.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold); dashBot.textColor = .label
+        let leftCol = UIStackView(arrangedSubviews: [dashTop, dashBot])
+        leftCol.axis = .vertical; leftCol.spacing = 2
+
+        let makePlaceholderBlock: () -> UIView = {
+            let v = UIView()
+            v.backgroundColor = UIColor.tertiaryLabel.withAlphaComponent(0.24)
+            v.layer.cornerRadius = 4
+            v.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                v.widthAnchor.constraint(equalToConstant: 24),
+                v.heightAnchor.constraint(equalToConstant: 24),
+            ])
+            return v
+        }
+        let blocksRow = UIStackView(arrangedSubviews: [makePlaceholderBlock(), makePlaceholderBlock()])
+        blocksRow.axis = .horizontal; blocksRow.spacing = 8; blocksRow.alignment = .bottom
+
+        let botRow = UIStackView(arrangedSubviews: [leftCol, UIView(), blocksRow])
+        botRow.axis = .horizontal; botRow.alignment = .bottom
+
+        let stack = UIStackView(arrangedSubviews: [title, big, UIView(), botRow])
+        stack.axis = .vertical; stack.spacing = 6
+        stack.isUserInteractionEnabled = false; stack.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(stack); pin(stack, in: ctrl, inset: 10)
+        ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return ctrl
     }
 
     private func makeOverviewSubBox(title: String, big: String, detail: String, accent: UIColor, action: @escaping () -> Void) -> UIView {
-        let ctrl = UIControl()
-        ctrl.backgroundColor = MarketTheme.softFill
-        ctrl.layer.cornerRadius = 12
-        let t = UILabel(); t.text = title; t.font = .systemFont(ofSize: 11.5); t.textColor = .secondaryLabel
-        let b = UILabel(); b.text = big; b.font = .monospacedDigitSystemFont(ofSize: 15, weight: .heavy); b.adjustsFontSizeToFitWidth = true
+        let ctrl = makeFloatingOverviewCard()
+        let t = UILabel(); t.text = title; t.font = .systemFont(ofSize: 12); t.textColor = .secondaryLabel
+        let b = UILabel(); b.text = big; b.font = .monospacedDigitSystemFont(ofSize: 16, weight: .bold); b.adjustsFontSizeToFitWidth = true
         let d = UILabel(); d.text = detail; d.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold); d.textColor = accent; d.numberOfLines = 2
         let s = UIStackView(arrangedSubviews: [t, b, d]); s.axis = .vertical; s.spacing = 4; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
-        ctrl.addSubview(s); pin(s, in: ctrl, inset: 10)
+        ctrl.addSubview(s); pin(s, in: ctrl, inset: 12)
         ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return ctrl
     }
@@ -829,24 +1280,32 @@ final class MarketHomeViewController: UIViewController {
 
         let body: UIView
         if !sectorByFlow {
-            let grid = UIStackView(); grid.axis = .vertical; grid.spacing = 6
+            let mosaicWrap = UIView()
+            mosaicWrap.layer.cornerRadius = 12
+            mosaicWrap.clipsToBounds = true
+            mosaicWrap.backgroundColor = MarketTheme.cardBackground
+
+            let grid = UIStackView(); grid.axis = .vertical; grid.spacing = 2
+            grid.translatesAutoresizingMaskIntoConstraints = false
+            mosaicWrap.addSubview(grid)
+            pin(grid, in: mosaicWrap, inset: 0)
+
             let list = Array(liveSectorsByChange.prefix(6))
             for start in stride(from: 0, to: list.count, by: 3) {
-                let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 6
+                let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 2
                 for sec in list[start ..< min(start + 3, list.count)] {
                     let tile = UIControl()
                     tile.backgroundColor = MarketTheme.changeSoftBackground(for: sec.changePercent)
-                    tile.layer.cornerRadius = 10
-                    let n = UILabel(); n.text = sec.name; n.font = .systemFont(ofSize: 12.5, weight: .bold)
-                    let p = UILabel(); p.text = MarketTheme.formatPercent(sec.changePercent); p.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .heavy); p.textColor = MarketTheme.changeColor(for: sec.changePercent)
-                    let s = UIStackView(arrangedSubviews: [n, p]); s.axis = .vertical; s.spacing = 3; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
-                    tile.addSubview(s); pin(s, in: tile, inset: 10)
+                    let n = UILabel(); n.text = sec.name; n.font = .systemFont(ofSize: 13, weight: .regular); n.lineBreakMode = .byTruncatingTail
+                    let p = UILabel(); p.text = MarketTheme.formatPercent(sec.changePercent); p.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold); p.textColor = MarketTheme.changeColor(for: sec.changePercent)
+                    let s = UIStackView(arrangedSubviews: [n, p]); s.axis = .vertical; s.spacing = 4; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
+                    tile.addSubview(s); pin(s, in: tile, inset: 11)
                     tile.addAction(UIAction { [weak self] _ in self?.pushVC(MarketSectorDetailViewController(sector: sec)) }, for: .touchUpInside)
                     row.addArrangedSubview(tile)
                 }
                 grid.addArrangedSubview(row)
             }
-            body = grid
+            body = mosaicWrap
         } else {
             let barsRow = UIStackView(); barsRow.axis = .horizontal; barsRow.distribution = .fillEqually; barsRow.alignment = .bottom; barsRow.spacing = 6
             barsRow.heightAnchor.constraint(equalToConstant: 126).isActive = true
@@ -879,7 +1338,11 @@ final class MarketHomeViewController: UIViewController {
     /// 3. 板块异动（可展开分时异动标注图）
     private func buildCNSectorMovementCard() -> UIView {
         let card = makeCard()
-        let head = makeCardHeader("板块异动", trailing: sectorMoveExpanded ? "收起 ⌃" : "展开 ⌄") { [weak self] in
+        let head = makeCardHeader(
+            "板块异动",
+            trailing: sectorMoveExpanded ? "收起" : "展开",
+            trailingSystemImage: sectorMoveExpanded ? "chevron.up" : "chevron.down"
+        ) { [weak self] in
             guard let self else { return }
             self.sectorMoveExpanded.toggle()
             self.renderRegionBody()
@@ -889,9 +1352,11 @@ final class MarketHomeViewController: UIViewController {
         stack.axis = .vertical; stack.spacing = 8; stack.translatesAutoresizingMaskIntoConstraints = false
 
         if sectorMoveExpanded {
+            let isCallAuction = MarketRegion.cnSH.isPreMarketCallAuction()
             let spark = MarketMiniSparklineView()
             spark.isUp = true
-            spark.values = sparklinesById["sh000001"] ?? [3610, 3622, 3618, 3628, 3625, 3635, 3642, 3638]
+            spark.isDashedPlaceholder = isCallAuction
+            spark.values = isCallAuction ? [] : (sparklinesById["sh000001"] ?? [3610, 3622, 3618, 3628, 3625, 3635, 3642, 3638])
             spark.translatesAutoresizingMaskIntoConstraints = false
             spark.heightAnchor.constraint(equalToConstant: 72).isActive = true
             stack.addArrangedSubview(spark)
@@ -1186,11 +1651,23 @@ final class MarketHomeViewController: UIViewController {
         return ctrl
     }
 
-    private func makeCardHeader(_ title: String, trailing: String, action: @escaping () -> Void) -> UIView {
+    private func makeCardHeader(_ title: String, trailing: String, trailingSystemImage: String? = nil, action: @escaping () -> Void) -> UIView {
         let ctrl = UIControl()
         let l = UILabel(); l.text = title; l.font = .systemFont(ofSize: 15.5, weight: .bold)
         let r = UILabel(); r.text = trailing; r.font = .systemFont(ofSize: 12); r.textColor = .secondaryLabel
-        let s = UIStackView(arrangedSubviews: [l, UIView(), r]); s.axis = .horizontal; s.alignment = .center; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
+        var arranged: [UIView] = [l, UIView(), r]
+        if let iconName = trailingSystemImage {
+            let iv = UIImageView(image: UIImage(
+                systemName: iconName,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+            ))
+            iv.tintColor = .secondaryLabel
+            iv.contentMode = .scaleAspectFit
+            arranged.append(iv)
+        }
+        let s = UIStackView(arrangedSubviews: arranged)
+        s.axis = .horizontal; s.alignment = .center; s.spacing = 3
+        s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
         ctrl.addSubview(s); pin(s, in: ctrl, inset: 0)
         ctrl.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return ctrl
@@ -1204,7 +1681,10 @@ final class MarketHomeViewController: UIViewController {
     }
 
     private func makeCard() -> UIView {
-        let v = UIView(); v.backgroundColor = MarketTheme.cardBackground; v.layer.cornerRadius = 16; return v
+        let v = UIView()
+        v.backgroundColor = MarketTheme.cardBackground
+        v.layer.cornerRadius = 14
+        return v
     }
 
     private func pin(_ sub: UIView, in parent: UIView, inset: CGFloat) {
@@ -1214,6 +1694,13 @@ final class MarketHomeViewController: UIViewController {
             sub.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -inset),
             sub.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -inset),
         ])
+    }
+
+    private func presentThermometerSheet() {
+        let sheet = MarketThermometerSheetViewController(overview: liveOverview)
+        sheet.modalPresentationStyle = .overFullScreen
+        sheet.modalTransitionStyle = .crossDissolve
+        present(sheet, animated: true)
     }
 
     private func presentOverviewSheet(_ kind: MarketOverviewSheetKind) {
@@ -1247,15 +1734,351 @@ final class MarketHomeViewController: UIViewController {
 extension MarketHomeViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard topMode == .stock else { return }
-        let shouldShow = scrollView.contentOffset.y > 120
-        let targetH: CGFloat = shouldShow ? 34 : 0
-        if stickyIndexHeightConstraint?.constant != targetH {
-            stickyIndexHeightConstraint?.constant = targetH
-            UIView.animate(withDuration: 0.18) {
-                self.stickyIndexBar.alpha = shouldShow ? 1 : 0
-                self.view.layoutIfNeeded()
+        let offsetY = scrollView.contentOffset.y
+
+        // 下滑时顶部胶囊栏渐显柔和白底，保持通透清爽（不吸顶三大指数）
+        let scrolled = offsetY > 10
+        let targetBarBg: UIColor = scrolled
+            ? UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? UIColor.systemGroupedBackground.withAlphaComponent(0.96)
+                    : UIColor(red: 0.965, green: 0.975, blue: 0.992, alpha: 0.96)
+            }
+            : .clear
+        if regionPillsBar.backgroundColor != targetBarBg {
+            UIView.animate(withDuration: 0.16) {
+                self.regionPillsBar.backgroundColor = targetBarBg
             }
         }
+    }
+}
+
+// MARK: - 顶部柔和天蓝氛围背景
+
+private final class MarketSkyHeaderBackdropView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        if let grad = layer as? CAGradientLayer {
+            grad.startPoint = CGPoint(x: 0.5, y: 0.0)
+            grad.endPoint = CGPoint(x: 0.5, y: 1.0)
+            grad.locations = [0.0, 0.24, 0.42, 0.80, 1.0]
+        }
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateColors()
+    }
+
+    private func updateColors() {
+        guard let grad = layer as? CAGradientLayer else { return }
+        if traitCollection.userInterfaceStyle == .dark {
+            let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
+            grad.colors = [
+                navy.withAlphaComponent(0.40).cgColor,
+                navy.withAlphaComponent(0.16).cgColor,
+                navy.withAlphaComponent(0.0).cgColor,
+                navy.withAlphaComponent(0.0).cgColor,
+                navy.withAlphaComponent(0.0).cgColor,
+            ]
+        } else {
+            grad.colors = [
+                UIColor(red: 0.77, green: 0.90, blue: 0.99, alpha: 1.0).cgColor,
+                UIColor(red: 0.91, green: 0.96, blue: 1.00, alpha: 1.0).cgColor,
+                UIColor.white.cgColor,
+                UIColor.white.cgColor,
+                UIColor.white.withAlphaComponent(0.0).cgColor,
+            ]
+        }
+    }
+}
+
+// MARK: - 市场总览可视化组件（温度计 / 分时温度曲线 / 成交额柱对比 / 主力资金半圆弧）
+
+private final class MarketThermometerGaugeView: UIView {
+    var score: Int? { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let lbl = "100℃" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
+            .foregroundColor: UIColor.tertiaryLabel,
+        ]
+        let sz = lbl.size(withAttributes: attrs)
+        lbl.draw(at: CGPoint(x: (rect.width - sz.width) / 2, y: 0), withAttributes: attrs)
+
+        let cx = rect.midX
+        let tubeTop: CGFloat = sz.height + 4
+        let bulbR: CGFloat = 7.5
+        let bulbCenterY = rect.height - bulbR - 2
+        let tubeW: CGFloat = 7.5
+        let tubeBottom = bulbCenterY - bulbR * 0.55
+
+        let outlineColor = UIColor.tertiaryLabel.withAlphaComponent(0.45)
+
+        // 外轮廓（细管 + 底部圆球）
+        let tubeRect = CGRect(x: cx - tubeW / 2, y: tubeTop, width: tubeW, height: max(12, tubeBottom - tubeTop + 4))
+        let tubePath = UIBezierPath(roundedRect: tubeRect, cornerRadius: tubeW / 2)
+        let bulbPath = UIBezierPath(ovalIn: CGRect(x: cx - bulbR, y: bulbCenterY - bulbR, width: bulbR * 2, height: bulbR * 2))
+
+        UIColor.systemBackground.withAlphaComponent(0.8).setFill()
+        tubePath.fill()
+        bulbPath.fill()
+
+        outlineColor.setStroke()
+        tubePath.lineWidth = 1.3
+        bulbPath.lineWidth = 1.3
+        tubePath.stroke()
+        bulbPath.stroke()
+
+        // 填充液柱
+        guard let score else { return }
+        let clamped = CGFloat(max(0, min(100, score))) / 100.0
+        let fillColor: UIColor = score >= 70 ? MarketTheme.upColor : (score >= 40 ? .systemOrange : .systemBlue)
+
+        let innerBulbR = bulbR - 2.6
+        let innerBulb = UIBezierPath(ovalIn: CGRect(x: cx - innerBulbR, y: bulbCenterY - innerBulbR, width: innerBulbR * 2, height: innerBulbR * 2))
+        fillColor.setFill()
+        innerBulb.fill()
+
+        let usableH = max(8, tubeBottom - tubeTop - 4)
+        let fillH = usableH * clamped
+        if fillH > 1 {
+            let innerW: CGFloat = 3.2
+            let fillRect = CGRect(x: cx - innerW / 2, y: tubeBottom - fillH, width: innerW, height: fillH + 3)
+            UIBezierPath(roundedRect: fillRect, cornerRadius: innerW / 2).fill()
+        }
+    }
+}
+
+private final class MarketIntradayTempCurveView: UIView {
+    var score: Int = 50 { didSet { setNeedsDisplay() } }
+    var accentColor: UIColor = MarketTheme.upColor { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        guard rect.width > 40, rect.height > 28 else { return }
+        let plotH = rect.height - 16
+        let midY = plotH * 0.45
+
+        // 水平参考虚线
+        let dash = UIBezierPath()
+        dash.move(to: CGPoint(x: 0, y: midY))
+        dash.addLine(to: CGPoint(x: rect.width, y: midY))
+        dash.setLineDash([3, 3], count: 2, phase: 0)
+        UIColor.separator.withAlphaComponent(0.55).setStroke()
+        dash.lineWidth = 0.8
+        dash.stroke()
+
+        // 根据当前交易进度确定曲线长度
+        let progress: CGFloat = {
+            let cal = Calendar(identifier: .gregorian)
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: Date())
+            let mins = (comps.hour ?? 15) * 60 + (comps.minute ?? 0)
+            if mins >= 570, mins <= 690 {
+                return max(0.08, CGFloat(mins - 570) / 240.0)
+            }
+            if mins > 690, mins < 780 { return 0.5 }
+            if mins >= 780, mins <= 900 {
+                return max(0.5, min(1.0, 0.5 + CGFloat(mins - 780) / 240.0))
+            }
+            return 0.92
+        }()
+
+        let endX = max(18, rect.width * progress)
+        let normScore = CGFloat(max(8, min(92, score))) / 100.0
+        let endY = plotH * (1 - normScore * 0.85 - 0.08)
+
+        let steps = 8
+        let path = UIBezierPath()
+        var lastPt = CGPoint(x: endX, y: endY)
+        for i in 0 ... steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let x = endX * t
+            let wave = sin(t * .pi * 2.2) * (1 - t) * 5.0
+            let y = max(4, min(plotH - 4, endY + (1 - t) * (midY - endY) * 0.5 + wave))
+            let pt = CGPoint(x: x, y: y)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+            lastPt = pt
+        }
+        accentColor.setStroke()
+        path.lineWidth = 1.6
+        path.lineJoinStyle = .round
+        path.lineCapStyle = .round
+        path.stroke()
+
+        // 末端发光圆点
+        let halo = UIBezierPath(ovalIn: CGRect(x: lastPt.x - 6, y: lastPt.y - 6, width: 12, height: 12))
+        accentColor.withAlphaComponent(0.22).setFill()
+        halo.fill()
+
+        let dot = UIBezierPath(ovalIn: CGRect(x: lastPt.x - 3, y: lastPt.y - 3, width: 6, height: 6))
+        accentColor.setFill()
+        dot.fill()
+
+        // 底部时间轴
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
+            .foregroundColor: UIColor.tertiaryLabel,
+        ]
+        ("09:30" as NSString).draw(at: CGPoint(x: 0, y: rect.height - 13), withAttributes: attrs)
+        let midStr = "11:30/13:00" as NSString
+        midStr.draw(at: CGPoint(x: (rect.width - midStr.size(withAttributes: attrs).width) / 2, y: rect.height - 13), withAttributes: attrs)
+        let endStr = "15:00" as NSString
+        endStr.draw(at: CGPoint(x: rect.width - endStr.size(withAttributes: attrs).width, y: rect.height - 13), withAttributes: attrs)
+    }
+}
+
+private final class MarketVolumeCompareBarView: UIView {
+    var isIncrease: Bool = true { didSet { setNeedsDisplay() } }
+    var yesterdayRatio: CGFloat = 0.85 { didSet { setNeedsDisplay() } }
+    var todayRatio: CGFloat = 0.55 { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let barW: CGFloat = 22
+        let maxBarH: CGFloat = rect.height - 16
+        let leftH = max(10, maxBarH * yesterdayRatio)
+        let rightH = max(10, maxBarH * todayRatio)
+
+        let leftRect = CGRect(x: 2, y: rect.height - leftH, width: barW, height: leftH)
+        let rightRect = CGRect(x: rect.width - barW - 2, y: rect.height - rightH, width: barW, height: rightH)
+
+        UIColor.tertiaryLabel.withAlphaComponent(0.22).setFill()
+        UIBezierPath(roundedRect: leftRect, cornerRadius: 4).fill()
+
+        let accent = isIncrease ? MarketTheme.upColor : MarketTheme.downColor
+        accent.withAlphaComponent(0.26).setFill()
+        UIBezierPath(roundedRect: rightRect, cornerRadius: 4).fill()
+
+        // 顶部趋势弧形箭头（带小箭尖）
+        let startPt = CGPoint(x: leftRect.midX + 4, y: isIncrease ? leftRect.minY - 3 : min(leftRect.minY - 7, 7))
+        let endPt = CGPoint(x: rightRect.maxX - 1, y: isIncrease ? max(5, rightRect.minY - 7) : rightRect.minY - 5)
+        let ctrlPt = CGPoint(x: (startPt.x + endPt.x) / 2, y: isIncrease ? startPt.y : endPt.y)
+
+        let arrow = UIBezierPath()
+        arrow.move(to: startPt)
+        arrow.addQuadCurve(to: endPt, controlPoint: ctrlPt)
+        accent.setStroke()
+        arrow.lineWidth = 1.6
+        arrow.lineCapStyle = .round
+        arrow.stroke()
+
+        let head = UIBezierPath()
+        head.move(to: CGPoint(x: endPt.x - 5.5, y: isIncrease ? endPt.y - 1.5 : endPt.y - 3.5))
+        head.addLine(to: endPt)
+        head.addLine(to: CGPoint(x: endPt.x - 4.5, y: isIncrease ? endPt.y + 3.5 : endPt.y + 1.5))
+        head.lineWidth = 1.5
+        head.lineCapStyle = .round
+        head.lineJoinStyle = .round
+        accent.setStroke()
+        head.stroke()
+    }
+}
+
+private final class MarketCapitalSemiArcView: UIView {
+    var inflowRatio: CGFloat = 0.45 { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let lineW: CGFloat = 20
+        let radius = min(rect.width / 2 - lineW / 2 - 1, rect.height - lineW / 2 - 1)
+        guard radius > 4 else { return }
+        let center = CGPoint(x: rect.midX, y: rect.height - 1)
+
+        let splitAngle = CGFloat.pi + CGFloat.pi * max(0.20, min(0.80, inflowRatio))
+        let gap: CGFloat = 0.05
+
+        let leftArc = UIBezierPath(arcCenter: center, radius: radius, startAngle: .pi, endAngle: splitAngle - gap / 2, clockwise: true)
+        MarketTheme.upColor.setStroke()
+        leftArc.lineWidth = lineW
+        leftArc.lineCapStyle = .butt
+        leftArc.stroke()
+
+        let rightArc = UIBezierPath(arcCenter: center, radius: radius, startAngle: splitAngle + gap / 2, endAngle: CGFloat.pi * 2, clockwise: true)
+        MarketTheme.downColor.withAlphaComponent(0.20).setStroke()
+        rightArc.lineWidth = lineW
+        rightArc.lineCapStyle = .butt
+        rightArc.stroke()
+    }
+}
+
+// MARK: - 指数卡片柔和渐变背景
+
+private final class IndexCardGradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    var topColor: UIColor = .clear {
+        didSet { updateColors() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        if let grad = layer as? CAGradientLayer {
+            grad.startPoint = CGPoint(x: 0.5, y: 0.0)
+            grad.endPoint = CGPoint(x: 0.5, y: 1.0)
+            grad.locations = [0.0, 0.72, 1.0]
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateColors()
+    }
+
+    private func updateColors() {
+        guard let grad = layer as? CAGradientLayer else { return }
+        let resolved = topColor.resolvedColor(with: traitCollection)
+        grad.colors = [
+            resolved.cgColor,
+            resolved.withAlphaComponent(resolved.cgColor.alpha * 0.35).cgColor,
+            resolved.withAlphaComponent(0.0).cgColor,
+        ]
     }
 }
 

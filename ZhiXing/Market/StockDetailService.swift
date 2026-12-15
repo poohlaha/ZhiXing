@@ -30,16 +30,37 @@ final class StockDetailService {
 
     // MARK: - 代码映射工具
 
-    func eastMoneySecID(for quote: MarketQuote) -> String? {
+    func eastMoneyCandidateSecIDs(for quote: MarketQuote) -> [String] {
         if quote.id.hasPrefix("em_") {
             let parts = quote.id.dropFirst(3).split(separator: "_", maxSplits: 1)
-            if parts.count == 2 { return "\(parts[0]).\(parts[1])" }
+            if parts.count == 2 { return ["\(parts[0]).\(parts[1])"] }
         }
-        if quote.id.hasPrefix("sh") { return "1.\(quote.id.dropFirst(2))" }
-        if quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") { return "0.\(quote.id.dropFirst(2))" }
-        if quote.id.hasPrefix("hk") { return "116.\(quote.id.dropFirst(2))" }
-        if quote.id.hasPrefix("us") { return "105.\(quote.id.dropFirst(2))" }
-        return nil
+        switch quote.id {
+        case "hkHSI": return ["100.HSI"]
+        case "hkHSCEI": return ["100.HSCEI"]
+        case "hkHSTECH": return ["124.HSTECH"]
+        case "hkHSCCI": return ["100.HSCCI"]
+        case "usDJI": return ["100.DJIA"]
+        case "usIXIC": return ["100.IXIC"]
+        case "usINX": return ["100.SPX"]
+        case "usNDX": return ["100.NDX"]
+        default: break
+        }
+        if quote.id.hasPrefix("sh") { return ["1.\(quote.id.dropFirst(2))"] }
+        if quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") { return ["0.\(quote.id.dropFirst(2))"] }
+        if quote.id.hasPrefix("hk") { return ["116.\(quote.id.dropFirst(2))"] }
+        if quote.id.hasPrefix("us") {
+            let sym = String(quote.id.dropFirst(2))
+                .replacingOccurrences(of: ".US", with: "")
+                .replacingOccurrences(of: ".OQ", with: "")
+                .replacingOccurrences(of: ".N", with: "")
+            return ["105.\(sym)", "106.\(sym)", "107.\(sym)"]
+        }
+        return []
+    }
+
+    func eastMoneySecID(for quote: MarketQuote) -> String? {
+        eastMoneyCandidateSecIDs(for: quote).first
     }
 
     /// 东财 F10 代码，如 `SZ300308` / `SH600519`
@@ -376,7 +397,8 @@ final class StockDetailService {
             }
         }()
 
-        if quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us"),
+        if quote.region != .us,
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk"),
            let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/day/query?code=\(quote.id)")
         {
             session.zxDataTask(with: url) { [weak self] data, _, _ in
@@ -481,50 +503,77 @@ final class StockDetailService {
         defaultLabels: [String],
         completion: @escaping (IntradaySeriesResult) -> Void
     ) {
+        let candidates = eastMoneyCandidateSecIDs(for: quote)
+        tryEastMoneyIntraday(
+            secIDs: candidates,
+            index: 0,
+            quote: quote,
+            isFiveDay: isFiveDay,
+            slotsPerDay: slotsPerDay,
+            defaultLabels: defaultLabels,
+            completion: completion
+        )
+    }
+
+    private func tryEastMoneyIntraday(
+        secIDs: [String],
+        index: Int,
+        quote: MarketQuote,
+        isFiveDay: Bool,
+        slotsPerDay: Int,
+        defaultLabels: [String],
+        completion: @escaping (IntradaySeriesResult) -> Void
+    ) {
         let ndays = isFiveDay ? 5 : 1
-        if let secID = eastMoneySecID(for: quote),
-           let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=\(ndays)&iscr=0&secid=\(secID)")
-        {
-            session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
-                if let self,
-                   let data,
-                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let dataObj = root["data"] as? [String: Any],
-                   let trends = dataObj["trends"] as? [String],
-                   !trends.isEmpty
-                {
-                    let pre = self.num(dataObj["preClose"]) ?? quote.prevClose
-                    var prevPrice = pre
-                    var labels: [String] = []
-                    let parsed: [MarketCandle] = trends.compactMap { line in
-                        let p = line.components(separatedBy: ",")
-                        guard p.count >= 6, let close = Double(p[2]), close > 0 else { return nil }
-                        let fullDT = p[0]
-                        let dayPart = String(fullDT.prefix(10).suffix(5))
-                        if isFiveDay, !labels.contains(dayPart) { labels.append(dayPart) }
-                        let timeLabel = isFiveDay ? String(fullDT.suffix(11)) : (fullDT.components(separatedBy: " ").last ?? fullDT)
-                        let c = MarketCandle(date: timeLabel, open: prevPrice, close: close, high: Double(p[3]) ?? close, low: Double(p[4]) ?? close, volume: Double(p[5]) ?? 0)
-                        prevPrice = close
-                        return c
-                    }
-                    if !parsed.isEmpty {
-                        let total = max(parsed.count, slotsPerDay * ndays)
-                        DispatchQueue.main.async {
-                            completion(IntradaySeriesResult(candles: parsed, prevClose: pre, totalSlots: total, axisLabels: isFiveDay ? labels : defaultLabels))
-                        }
-                        return
-                    }
-                }
-                DispatchQueue.main.async {
-                    completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: slotsPerDay * ndays, axisLabels: defaultLabels))
-                }
-            }.resume()
+        guard index < secIDs.count,
+              let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=\(ndays)&iscr=0&secid=\(secIDs[index])")
+        else {
+            DispatchQueue.main.async {
+                completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: slotsPerDay * ndays, axisLabels: defaultLabels))
+            }
             return
         }
 
-        DispatchQueue.main.async {
-            completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: slotsPerDay * ndays, axisLabels: defaultLabels))
-        }
+        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            if let self,
+               let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let trends = dataObj["trends"] as? [String],
+               !trends.isEmpty
+            {
+                let pre = self.num(dataObj["preClose"]) ?? quote.prevClose
+                var prevPrice = pre
+                var labels: [String] = []
+                let parsed: [MarketCandle] = trends.compactMap { line in
+                    let p = line.components(separatedBy: ",")
+                    guard p.count >= 6, let close = Double(p[2]), close > 0 else { return nil }
+                    let fullDT = p[0]
+                    let dayPart = String(fullDT.prefix(10).suffix(5))
+                    if isFiveDay, !labels.contains(dayPart) { labels.append(dayPart) }
+                    let timeLabel = isFiveDay ? String(fullDT.suffix(11)) : (fullDT.components(separatedBy: " ").last ?? fullDT)
+                    let c = MarketCandle(date: timeLabel, open: prevPrice, close: close, high: Double(p[3]) ?? close, low: Double(p[4]) ?? close, volume: Double(p[5]) ?? 0)
+                    prevPrice = close
+                    return c
+                }
+                if !parsed.isEmpty {
+                    let total = max(parsed.count, slotsPerDay * ndays)
+                    DispatchQueue.main.async {
+                        completion(IntradaySeriesResult(candles: parsed, prevClose: pre, totalSlots: total, axisLabels: isFiveDay ? labels : defaultLabels))
+                    }
+                    return
+                }
+            }
+            self?.tryEastMoneyIntraday(
+                secIDs: secIDs,
+                index: index + 1,
+                quote: quote,
+                isFiveDay: isFiveDay,
+                slotsPerDay: slotsPerDay,
+                defaultLabels: defaultLabels,
+                completion: completion
+            )
+        }.resume()
     }
 
     func fetchChartCandles(
@@ -540,14 +589,15 @@ final class StockDetailService {
             return
         }
 
-        // 日K / 周K / 月K 优先走腾讯 fqkline（拉取 240 根支持向左滑动查看更早历史）
+        // 日K / 周K / 月K 优先走腾讯 fqkline（美股直接走东财多市场 secid）
         if !period.isMinuteSub,
-           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us")
+           quote.region != .us,
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk")
         {
             let fq = adjust == .qfq ? "qfq" : ""
             let pKey = period == .week ? "week" : (period == .month ? "month" : "day")
             if let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),\(pKey),,,240,\(fq)") {
-                session.zxDataTask(with: url) { data, _, _ in
+                session.zxDataTask(with: url) { [weak self] data, _, _ in
                     if let data,
                        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let dataDict = root["data"] as? [String: Any],
@@ -570,15 +620,16 @@ final class StockDetailService {
                             return
                         }
                     }
-                    MarketService.shared.fetchCandles(for: quote, period: pKey, completion: completion)
+                    self?.fetchEastMoneyKLineFallback(for: quote, period: period, adjust: adjust, completion: completion)
                 }.resume()
                 return
             }
         }
 
-        // 分钟K（1/5/15/30/60分）优先走腾讯 mkline（毫秒级返回，支持 180 根左右滑动）
+        // 分钟K（1/5/15/30/60分）优先走腾讯 mkline（美股直接走东财 kline/get）
         if period.isMinuteSub,
-           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us")
+           quote.region != .us,
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk")
         {
             let mKey: String = {
                 switch period {
@@ -591,7 +642,7 @@ final class StockDetailService {
             }()
             let isStarMarket = quote.code.hasPrefix("688")
             if let url = URL(string: "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=\(quote.id),\(mKey),,180") {
-                session.zxDataTask(with: url) { data, _, _ in
+                session.zxDataTask(with: url) { [weak self] data, _, _ in
                     if let data,
                        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let dataDict = root["data"] as? [String: Any],
@@ -627,45 +678,67 @@ final class StockDetailService {
                             return
                         }
                     }
-                    MarketService.shared.fetchCandles(for: quote, period: "day", completion: completion)
+                    self?.fetchEastMoneyKLineFallback(for: quote, period: period, adjust: adjust, completion: completion)
                 }.resume()
                 return
             }
         }
 
-        // 分钟K（1/5/15/30/60分） -> 东方财富 kline/get
-        if let secID = eastMoneySecID(for: quote),
-           let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(secID)&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=\(period.eastMoneyKlt)&fqt=\(adjust.rawValue)&end=20500101&lmt=80")
-        {
-            session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
-                if let data,
-                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let dataObj = root["data"] as? [String: Any],
-                   let lines = dataObj["klines"] as? [String],
-                   !lines.isEmpty
-                {
-                    let parsed: [MarketCandle] = lines.compactMap { line in
-                        let p = line.components(separatedBy: ",")
-                        guard p.count >= 6,
-                              let o = Double(p[1]),
-                              let c = Double(p[2]),
-                              let h = Double(p[3]),
-                              let l = Double(p[4])
-                        else { return nil }
-                        let v = Double(p[5]) ?? 0
-                        return MarketCandle(date: p[0], open: o, close: c, high: h, low: l, volume: v)
-                    }
-                    if !parsed.isEmpty {
-                        DispatchQueue.main.async { completion(parsed) }
-                        return
-                    }
-                }
-                MarketService.shared.fetchCandles(for: quote, period: "day", completion: completion)
-            }.resume()
+        // 美股 / 港股指数 / 东财直连回退 -> 东方财富 kline/get
+        fetchEastMoneyKLineFallback(for: quote, period: period, adjust: adjust, completion: completion)
+    }
+
+    private func fetchEastMoneyKLineFallback(
+        for quote: MarketQuote,
+        period: StockDetailChartPeriod,
+        adjust: StockAdjustType,
+        completion: @escaping ([MarketCandle]) -> Void
+    ) {
+        let candidates = eastMoneyCandidateSecIDs(for: quote)
+        tryEastMoneyKLine(secIDs: candidates, index: 0, quote: quote, period: period, adjust: adjust, completion: completion)
+    }
+
+    private func tryEastMoneyKLine(
+        secIDs: [String],
+        index: Int,
+        quote: MarketQuote,
+        period: StockDetailChartPeriod,
+        adjust: StockAdjustType,
+        completion: @escaping ([MarketCandle]) -> Void
+    ) {
+        let lmt = period.isMinuteSub ? 180 : 240
+        guard index < secIDs.count,
+              let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(secIDs[index])&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=\(period.eastMoneyKlt)&fqt=\(adjust.rawValue)&end=20500101&lmt=\(lmt)")
+        else {
+            MarketService.shared.fetchCandles(for: quote, period: "day", completion: completion)
             return
         }
 
-        MarketService.shared.fetchCandles(for: quote, period: "day", completion: completion)
+        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+            if let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let lines = dataObj["klines"] as? [String],
+               !lines.isEmpty
+            {
+                let parsed: [MarketCandle] = lines.compactMap { line in
+                    let p = line.components(separatedBy: ",")
+                    guard p.count >= 6,
+                          let o = Double(p[1]),
+                          let c = Double(p[2]),
+                          let h = Double(p[3]),
+                          let l = Double(p[4])
+                    else { return nil }
+                    let v = Double(p[5]) ?? 0
+                    return MarketCandle(date: p[0], open: o, close: c, high: h, low: l, volume: v)
+                }
+                if !parsed.isEmpty {
+                    DispatchQueue.main.async { completion(parsed) }
+                    return
+                }
+            }
+            self?.tryEastMoneyKLine(secIDs: secIDs, index: index + 1, quote: quote, period: period, adjust: adjust, completion: completion)
+        }.resume()
     }
 
     // MARK: - 3. 相关板块 & 底部快捷大盘弹层

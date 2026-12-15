@@ -192,6 +192,56 @@ enum MarketRegion: String, Codable {
         }
     }
 
+    /// 判断当前是否处于盘前集合竞价时段（沪深京 09:15–09:30，港股 09:00–09:30）
+    func isPreMarketCallAuction(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        switch self {
+        case .cnSH, .cnSZ:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 555 && mins < 570
+
+        case .hk:
+            let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 540 && mins < 570
+
+        default:
+            return false
+        }
+    }
+
+    /// 判断当前是否处于工作日开盘前（含待开盘与盘前集合竞价，即尚未进入 09:30 连续竞价）
+    func isBeforeContinuousOpen(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        switch self {
+        case .cnSH, .cnSZ:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins < 570
+
+        case .hk:
+            let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2, weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins < 570
+
+        default:
+            return false
+        }
+    }
+
     /// 自动根据当前当地时间（含美东时区自动夏令时）生成交易/收盘状态文案
     func currentSessionStatusText(now: Date = Date()) -> String {
         switch self {
@@ -202,9 +252,14 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             if weekday == 1 || weekday == 7 { return "休市 15:00" }
-            if (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900) { return "交易中" }
+            if (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900) {
+                return String(format: "交易中 %02d-%02d %02d:%02d", comps.month ?? 1, comps.day ?? 1, comps.hour ?? 9, comps.minute ?? 30)
+            }
             if mins > 690 && mins < 780 { return "午间休市" }
-            if mins < 570 { return "待开盘" }
+            if mins >= 555 && mins < 570 {
+                return String(format: "盘前集合竞价中 %02d-%02d", comps.month ?? 1, comps.day ?? 1)
+            }
+            if mins < 555 { return "待开盘" }
             return "已收盘 15:00"
 
         case .hk:
@@ -216,7 +271,10 @@ enum MarketRegion: String, Codable {
             if weekday == 1 || weekday == 7 { return "休市 16:00" }
             if (mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960) { return "交易中" }
             if mins > 720 && mins < 780 { return "午间休市" }
-            if mins < 570 { return "待开盘" }
+            if mins >= 540 && mins < 570 {
+                return String(format: "盘前集合竞价中 %02d-%02d", comps.month ?? 1, comps.day ?? 1)
+            }
+            if mins < 540 { return "待开盘" }
             return "已收盘 16:00"
 
         case .us:
