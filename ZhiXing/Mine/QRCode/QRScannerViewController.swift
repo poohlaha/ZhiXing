@@ -687,11 +687,98 @@ extension QRScannerViewController: PHPickerViewControllerDelegate {
     }
 }
 
+// MARK: - 扫码目标识别（支付宝 / 微信 / 普通网页 / 文本）
+
+private enum QRScannedTarget {
+    case alipay(raw: String, launchURL: URL)
+    case wechat(raw: String, directSchemeURL: URL?)
+    case webURL(String)
+    case plainText(String)
+
+    static func classify(_ text: String) -> QRScannedTarget {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+
+        // 1. 支付宝（alipays://、alipay://、alipayqr:// 或 alipay.com / alipay.com.cn 域名）
+        if lowered.hasPrefix("alipays://") || lowered.hasPrefix("alipay://") || lowered.hasPrefix("alipayqr://") {
+            let direct = URL(string: trimmed)
+                ?? URL(string: trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            if let direct {
+                return .alipay(raw: trimmed, launchURL: direct)
+            }
+        }
+
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           let host = url.host?.lowercased()
+        {
+            if isAlipayHost(host), let launchURL = makeAlipayQRCodeLaunchURL(for: trimmed) {
+                return .alipay(raw: trimmed, launchURL: launchURL)
+            }
+            if isWeChatHost(host) {
+                return .wechat(raw: trimmed, directSchemeURL: nil)
+            }
+            return .webURL(trimmed)
+        }
+
+        // 2. 微信自定义协议（weixin://、wechat://、wxp:// 收款码）
+        if lowered.hasPrefix("weixin://") || lowered.hasPrefix("wechat://") {
+            return .wechat(raw: trimmed, directSchemeURL: URL(string: trimmed))
+        }
+        if lowered.hasPrefix("wxp://") {
+            return .wechat(raw: trimmed, directSchemeURL: nil)
+        }
+
+        return .plainText(trimmed)
+    }
+
+    private static func isAlipayHost(_ host: String) -> Bool {
+        host == "alipay.com"
+            || host.hasSuffix(".alipay.com")
+            || host == "alipay.com.cn"
+            || host.hasSuffix(".alipay.com.cn")
+            || host == "alipayobjects.com"
+            || host.hasSuffix(".alipayobjects.com")
+    }
+
+    private static func isWeChatHost(_ host: String) -> Bool {
+        let exactOrSuffix = [
+            "weixin.qq.com",
+            "wechat.com",
+            "wx.qq.com",
+            "wx.tenpay.com",
+            "weixin110.qq.com",
+        ]
+        return exactOrSuffix.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
+    /// 支付宝官方扫码落地 Scheme，可直接拉起支付宝识别收款码、商家码及 H5 链接
+    private static func makeAlipayQRCodeLaunchURL(for rawURL: String) -> URL? {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=?+#/%")
+        guard let encoded = rawURL.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return URL(string: "alipays://platformapi/startapp?saId=10000007&qrcode=\(encoded)")
+    }
+
+    var isHTTPURL: Bool {
+        let lower = rawText.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+
+    var rawText: String {
+        switch self {
+        case let .alipay(raw, _), let .wechat(raw, _), let .webURL(raw), let .plainText(raw):
+            return raw
+        }
+    }
+}
+
 // MARK: - 扫描结果半屏卡片
 
 private final class QRScanResultSheetViewController: UIViewController {
     private let scannedText: String
-    private let isURLResult: Bool
+    private let target: QRScannedTarget
     private var didTriggerNavigationAction = false
 
     var onOpenURL: ((String) -> Void)?
@@ -701,8 +788,7 @@ private final class QRScanResultSheetViewController: UIViewController {
 
     init(scannedText: String) {
         self.scannedText = scannedText
-        let lowered = scannedText.lowercased()
-        isURLResult = lowered.hasPrefix("http://") || lowered.hasPrefix("https://")
+        target = QRScannedTarget.classify(scannedText)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -725,11 +811,49 @@ private final class QRScanResultSheetViewController: UIViewController {
     }
 
     private func setupUI() {
+        let badgeColor: UIColor
+        let badgeText: String
+        let primaryTitle: String
+        let primaryBg: UIColor
+        let leftTitle: String
+        let rightTitle: String
+
+        switch target {
+        case .alipay:
+            badgeColor = UIColor(red: 0.09, green: 0.47, blue: 1.0, alpha: 1)
+            badgeText = "  识别到支付宝二维码  "
+            primaryTitle = "在支付宝中打开"
+            primaryBg = badgeColor
+            leftTitle = target.isHTTPURL ? "应用内打开网页" : "复制内容"
+            rightTitle = "复制链接"
+        case let .wechat(_, directSchemeURL):
+            badgeColor = UIColor(red: 0.03, green: 0.76, blue: 0.38, alpha: 1)
+            badgeText = "  识别到微信二维码  "
+            primaryTitle = directSchemeURL != nil ? "在微信中打开" : "复制并打开微信"
+            primaryBg = badgeColor
+            leftTitle = target.isHTTPURL ? "应用内打开网页" : "打开微信扫一扫"
+            rightTitle = "复制链接"
+        case .webURL:
+            badgeColor = AppTheme.primaryColor
+            badgeText = "  识别到网址链接  "
+            primaryTitle = "直接打开网页"
+            primaryBg = AppTheme.primaryColor
+            leftTitle = "添加到网址管理"
+            rightTitle = "复制链接"
+        case .plainText:
+            badgeColor = AppTheme.primaryColor
+            badgeText = "  识别到文本内容  "
+            primaryTitle = "复制全部内容"
+            primaryBg = AppTheme.primaryColor
+            leftTitle = "记入首页待办"
+            rightTitle = "继续扫描"
+        }
+
         let badgeLabel = UILabel()
-        badgeLabel.text = isURLResult ? "  识别到网址链接  " : "  识别到文本内容  "
+        badgeLabel.text = badgeText
         badgeLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        badgeLabel.textColor = AppTheme.primaryColor
-        badgeLabel.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.12)
+        badgeLabel.textColor = badgeColor
+        badgeLabel.backgroundColor = badgeColor.withAlphaComponent(0.12)
         badgeLabel.layer.cornerRadius = 12
         badgeLabel.clipsToBounds = true
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -750,20 +874,20 @@ private final class QRScanResultSheetViewController: UIViewController {
         contentBox.addSubview(contentTextView)
 
         let primaryButton = UIButton(type: .system)
-        primaryButton.setTitle(isURLResult ? "直接打开网页" : "复制全部内容", for: .normal)
+        primaryButton.setTitle(primaryTitle, for: .normal)
         primaryButton.setTitleColor(.white, for: .normal)
         primaryButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        primaryButton.backgroundColor = AppTheme.primaryColor
+        primaryButton.backgroundColor = primaryBg
         primaryButton.layer.cornerRadius = 12
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
         primaryButton.translatesAutoresizingMaskIntoConstraints = false
 
         let leftSecondary = makeSecondaryButton(
-            title: isURLResult ? "添加到网址管理" : "记入首页待办",
+            title: leftTitle,
             action: #selector(leftSecondaryTapped)
         )
         let rightSecondary = makeSecondaryButton(
-            title: isURLResult ? "复制链接" : "继续扫描",
+            title: rightTitle,
             action: #selector(rightSecondaryTapped)
         )
 
@@ -817,39 +941,95 @@ private final class QRScanResultSheetViewController: UIViewController {
     }
 
     @objc private func primaryTapped() {
-        if isURLResult {
+        switch target {
+        case let .alipay(_, launchURL):
+            openExternalApp(launchURL, appName: "支付宝")
+        case let .wechat(raw, directSchemeURL):
+            if let directSchemeURL {
+                openExternalApp(directSchemeURL, appName: "微信")
+            } else {
+                // iOS 微信未向第三方开放直接传入外部 HTTPS 链接的通用 Scheme，先复制链接再拉起微信
+                UIPasteboard.general.string = raw
+                if let wxURL = URL(string: "weixin://") {
+                    openExternalApp(wxURL, appName: "微信")
+                }
+            }
+        case .webURL:
             didTriggerNavigationAction = true
             let text = scannedText
             dismiss(animated: true) { [weak self] in
                 self?.onOpenURL?(text)
             }
-        } else {
+        case .plainText:
             UIPasteboard.general.string = scannedText
             showCopiedAndClose(message: "已复制到剪贴板")
         }
     }
 
     @objc private func leftSecondaryTapped() {
-        if isURLResult {
+        switch target {
+        case .alipay:
+            if target.isHTTPURL {
+                didTriggerNavigationAction = true
+                let text = scannedText
+                dismiss(animated: true) { [weak self] in
+                    self?.onOpenURL?(text)
+                }
+            } else {
+                UIPasteboard.general.string = scannedText
+                showCopiedAndClose(message: "已复制到剪贴板")
+            }
+        case .wechat:
+            if target.isHTTPURL {
+                didTriggerNavigationAction = true
+                let text = scannedText
+                dismiss(animated: true) { [weak self] in
+                    self?.onOpenURL?(text)
+                }
+            } else if let scanURL = URL(string: "weixin://scanqrcode") {
+                openExternalApp(scanURL, appName: "微信")
+            }
+        case .webURL:
             didTriggerNavigationAction = true
             let text = scannedText
             dismiss(animated: true) { [weak self] in
                 self?.onAddWebsite?(text)
             }
-        } else {
+        case .plainText:
             HomeTodoDataStore.shared.addItem(title: scannedText)
             showCopiedAndClose(message: "已记入首页今日待办")
         }
     }
 
     @objc private func rightSecondaryTapped() {
-        if isURLResult {
+        switch target {
+        case .alipay, .wechat, .webURL:
             UIPasteboard.general.string = scannedText
             showCopiedAndClose(message: "已复制链接")
-        } else {
+        case .plainText:
             didTriggerNavigationAction = true
             dismiss(animated: true) { [weak self] in
                 self?.onContinueScan?()
+            }
+        }
+    }
+
+    private func openExternalApp(_ url: URL, appName: String) {
+        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+            guard let self else { return }
+            if success {
+                self.didTriggerNavigationAction = true
+                self.dismiss(animated: true) { [weak self] in
+                    self?.onContinueScan?()
+                }
+            } else {
+                let alert = UIAlertController(
+                    title: "无法打开\(appName)",
+                    message: "请确认已安装\(appName)，或选择在应用内打开网页/复制链接。",
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                self.present(alert, animated: true)
             }
         }
     }
