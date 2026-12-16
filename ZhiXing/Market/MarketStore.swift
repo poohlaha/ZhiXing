@@ -25,6 +25,7 @@ final class MarketStore {
     private let selectedStockGroupIdKey = "ZhiXing.Market.selectedStockGroupId.v1"
     private let stockFilterBarVisibleKey = "ZhiXing.Market.stockWatchFilterBarVisible.v1"
     private let selectedStockFilterRuleIdKey = "ZhiXing.Market.selectedStockFilterRuleId.v1"
+    private let selectedUSSessionKey = "ZhiXing.Market.selectedUSSession.v1"
     private let legacyStockGroupsV2Key = "ZhiXing.Market.stockGroups.v2"
     private let legacyStockGroupsKey = "ZhiXing.Market.stockGroups.v1"
     private let stockViewModeKey = "ZhiXing.Market.stockWatchViewMode.v1"
@@ -393,6 +394,19 @@ final class MarketStore {
         }
     }
 
+    /// 记忆美股分时时段选择（自动切换 / 盘前 / 盘中 / 盘后 / 夜盘 / 全部），下次进入任意美股自动沿用
+    var selectedUSSession: USMarketSession {
+        get {
+            if let raw = defaults.string(forKey: selectedUSSessionKey),
+               let session = USMarketSession(rawValue: raw)
+            {
+                return session
+            }
+            return .auto
+        }
+        set { defaults.set(newValue.rawValue, forKey: selectedUSSessionKey) }
+    }
+
     var stockGroups: [StockWatchGroup] {
         get {
             if let data = defaults.data(forKey: stockGroupsKey),
@@ -514,20 +528,21 @@ final class MarketStore {
 
     func stocks(inGroup group: StockWatchGroup) -> [MarketQuote] {
         let allStocks = watchlist.filter { $0.kind != .fund }
+        let manualSet = Set(group.stockIds)
         switch group.id {
         case "all":
             return allStocks
         case "cn":
-            return allStocks.filter { $0.region == .cnSH || $0.region == .cnSZ }
+            return allStocks.filter { $0.region == .cnSH || $0.region == .cnSZ || manualSet.contains($0.id) }
         case "hk":
-            return allStocks.filter { $0.region == .hk }
+            return allStocks.filter { $0.region == .hk || manualSet.contains($0.id) }
         case "us":
-            return allStocks.filter { $0.region == .us }
+            return allStocks.filter { $0.region == .us || manualSet.contains($0.id) }
         case "hold":
             let h = holdings
             return allStocks.filter { (h[$0.id]?.shares ?? 0) > 0 }
         default:
-            let map = Dictionary(uniqueKeysWithValues: allStocks.map { ($0.id, $0) })
+            let map = Dictionary(allStocks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
             return group.stockIds.compactMap { map[$0] }
         }
     }
@@ -543,8 +558,9 @@ final class MarketStore {
         if !isWatched(quote.id) {
             toggleWatch(quote)
         }
+        guard groupId != "all" else { return }
         var list = stockGroups
-        guard let idx = list.firstIndex(where: { $0.id == groupId }), !list[idx].isSystem else { return }
+        guard let idx = list.firstIndex(where: { $0.id == groupId }) else { return }
         if !list[idx].stockIds.contains(quote.id) {
             list[idx].stockIds.insert(quote.id, at: 0)
             stockGroups = list

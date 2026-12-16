@@ -174,17 +174,33 @@ final class StockDetailService {
         }
         let group = DispatchGroup()
         var yahooData: Data?
+        var emKlineData: Data?
         var relFundPriceText: String?
         var relFundPct: Double?
         let relFund = matchedOverseasRelatedFund(for: quote)
 
-        var req = URLRequest(url: url, timeoutInterval: 6)
+        var req = URLRequest(url: url, timeoutInterval: 3.5)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
         group.enter()
         session.zxDataTask(with: req) { data, _, _ in
             yahooData = data
             group.leave()
         }.resume()
+
+        // 国内 5G 兜底：同步拉取东方财富 250 日 K 线以补全 52 周最高/最低与当日总量（受熔断器保护，代理下 0ms 跳过）
+        if quote.id.hasPrefix("em_"),
+           let emCode = quote.id.split(separator: "_").last,
+           let emMkt = quote.id.split(separator: "_").dropFirst().first,
+           let emUrl = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(emMkt).\(emCode)&klt=101&fqt=1&lmt=250&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57")
+        {
+            var emReq = URLRequest(url: emUrl, timeoutInterval: 4)
+            emReq.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            group.enter()
+            session.zxDataTask(with: emReq) { data, _, _ in
+                emKlineData = data
+                group.leave()
+            }.resume()
+        }
 
         if let rf = relFund {
             if rf.isOpenFund, let fUrl = URL(string: "https://hq.sinajs.cn/list=f_\(rf.id)") {
@@ -263,7 +279,39 @@ final class StockDetailService {
                 detail.fiftyTwoWeekHigh = w52H
                 detail.fiftyTwoWeekLow = w52L
             }
+            // 若 Yahoo 在国内 5G 不可达，从东方财富 250 日 K 线补齐 52 周最高/最低、总量与成交额
+            if let data = emKlineData,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let d = root["data"] as? [String: Any],
+               let klines = d["klines"] as? [String],
+               !klines.isEmpty
+            {
+                var maxH: Double = 0
+                var minL: Double = .greatestFiniteMagnitude
+                var lastVol: Double = 0
+                var lastAmt: Double = 0
+                for line in klines {
+                    let p = line.components(separatedBy: ",")
+                    if p.count > 4 {
+                        if let h = Double(p[3]), h > maxH { maxH = h }
+                        if let l = Double(p[4]), l > 0, l < minL { minL = l }
+                    }
+                    if p.count > 5, let v = Double(p[5]), v > 0 { lastVol = v }
+                    if p.count > 6, let a = Double(p[6]), a > 0 { lastAmt = a }
+                }
+                detail.isLive = true
+                if detail.fiftyTwoWeekHigh == nil, maxH > 0 { detail.fiftyTwoWeekHigh = maxH }
+                if detail.fiftyTwoWeekLow == nil, minL < .greatestFiniteMagnitude { detail.fiftyTwoWeekLow = minL }
+                if detail.volumeText == "--" || detail.volumeText.isEmpty, lastVol > 0 {
+                    detail.volumeText = self.formatShares(lastVol)
+                }
+                if detail.amountText == "--" || detail.amountText.isEmpty, lastAmt > 0 {
+                    detail.amountText = self.formatYi(lastAmt)
+                }
+                detail.amplitudeText = self.calcAmplitude(high: detail.high, low: detail.low, prev: detail.prevClose)
+            }
             if let rf = relFund, let pct = relFundPct {
+                detail.isLive = true
                 detail.relatedETFId = rf.isOpenFund ? "fund_\(rf.id)" : rf.id
                 detail.relatedETFName = rf.name
                 detail.relatedETFChangePct = pct
@@ -1402,7 +1450,7 @@ final class StockDetailService {
         if let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
            let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=\(interval)&range=\(range)&includePrePost=true")
         {
-            var req = URLRequest(url: url, timeoutInterval: 6)
+            var req = URLRequest(url: url, timeoutInterval: 3.5)
             req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
             group.enter()
             session.zxDataTask(with: req) { data, _, _ in
@@ -1789,8 +1837,8 @@ final class StockDetailService {
                 return
             }
 
-            // 夜盘无真实成交时不拿盘后假冒，直接返回空结果保留时间轴
-            if effective == .overnight {
+            // 美股正股夜盘无真实成交时不拿盘后假冒；期货（NQ00Y/ES00Y/YM00Y）在 Yahoo 不可达时继续走国内东方财富 trends2 实时分时兜底
+            if effective == .overnight, !isFuture {
                 let res = IntradaySeriesResult(
                     candles: [],
                     prevClose: regCloseRef,
@@ -1802,7 +1850,56 @@ final class StockDetailService {
                 return
             }
 
-            // Yahoo 不可达或无数据时，回退腾讯 UsMinute/query（盘中分时）
+            // Yahoo 不可达（如国内 5G 无代理）或无数据时，全球指数/期货优先走东方财富 trends2/get 实时分时，美股正股回退腾讯 UsMinute/query
+            let schedSlots = quote.globalIndexSchedule?.slots ?? (isFuture ? slots : 391)
+            let localIsLive: Bool = {
+                if isFuture { return !isWeekend }
+                if let sched = quote.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
+                    var cal = Calendar(identifier: .gregorian)
+                    cal.timeZone = tz
+                    let comps = cal.dateComponents([.weekday, .hour, .minute], from: Date())
+                    let wd = comps.weekday ?? 2
+                    guard wd >= 2, wd <= 6 else { return false }
+                    let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
+                    let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
+                    let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                    return m >= startMin && m < (startMin + sched.slots)
+                }
+                return !isWeekend && liveSession == .regular
+            }()
+
+            if quote.id.hasPrefix("em_") || isFuture {
+                self.fetchEastMoneyIntradayFallback(
+                    for: quote,
+                    isFiveDay: isFiveDay,
+                    slotsPerDay: schedSlots,
+                    defaultLabels: axisLabels.isEmpty ? defaultLabels : axisLabels
+                ) { emRes in
+                    if !emRes.candles.isEmpty {
+                        let fixed = IntradaySeriesResult(
+                            candles: emRes.candles,
+                            prevClose: emRes.prevClose > 0 ? emRes.prevClose : (quote.prevClose > 0 ? quote.prevClose : emRes.candles.first?.close ?? 1),
+                            totalSlots: max(emRes.candles.count, schedSlots),
+                            axisLabels: axisLabels.isEmpty ? defaultLabels : axisLabels,
+                            isLiveSession: localIsLive
+                        )
+                        completion(fixed)
+                    } else {
+                        MarketService.shared.fetchMinutePoints(for: quote) { candles in
+                            let res = IntradaySeriesResult(
+                                candles: candles,
+                                prevClose: quote.prevClose,
+                                totalSlots: max(candles.count, schedSlots),
+                                axisLabels: axisLabels.isEmpty ? defaultLabels : axisLabels,
+                                isLiveSession: localIsLive
+                            )
+                            completion(res)
+                        }
+                    }
+                }
+                return
+            }
+
             MarketService.shared.fetchMinutePoints(for: quote) { candles in
                 if !candles.isEmpty {
                     let res = IntradaySeriesResult(

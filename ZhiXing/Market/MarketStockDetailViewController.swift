@@ -132,8 +132,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private var ahTopConstraint: NSLayoutConstraint!
     private let quoteHeaderRow = UIStackView()
 
-    // 美股 23 小时盘前/盘后/夜盘可展开报价区 & 跨市场联动（图5）
-    private var selectedUSSession: USMarketSession = .auto
+    /// 美股 23 小时盘前/盘后/夜盘可展开报价区 & 跨市场联动（图5）
+    private var selectedUSSession: USMarketSession = MarketStore.shared.selectedUSSession {
+        didSet {
+            if oldValue != selectedUSSession {
+                MarketStore.shared.selectedUSSession = selectedUSSession
+            }
+        }
+    }
+
     private let usExtSectionStack = UIStackView()
     private var expandedUSSessionTags: Set<String> = []
     private var latestUSCrossLink: CrossMarketQuoteLink?
@@ -177,7 +184,11 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         super.viewWillAppear(animated)
         liveTimer?.invalidate()
         let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
-            guard let self, self.view.window != nil, self.quote.region.isTradingNow() else { return }
+            guard let self, self.view.window != nil else { return }
+            let isLive = self.quote.region.isTradingNow()
+                || self.quote.supportsUSExtendedSessions
+                || self.quote.globalIndexSchedule != nil
+            guard isLive else { return }
             self.refreshLiveQuote()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -723,7 +734,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         let italicDesc = UIFont.systemFont(ofSize: 11, weight: .heavy).fontDescriptor.withSymbolicTraits(.traitItalic)
         let etfItalicFont = italicDesc.map { UIFont(descriptor: $0, size: 11) } ?? UIFont.italicSystemFont(ofSize: 11)
         let etfTagAttr = NSMutableAttributedString(string: "ETF ", attributes: [.font: etfItalicFont, .foregroundColor: MarketTheme.primaryColor])
-        etfTagAttr.append(NSAttributedString(string: "关联重仓基金 ›", attributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: MarketTheme.primaryColor]))
+        etfTagAttr.append(NSAttributedString(string: "关联重仓基金", attributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: MarketTheme.primaryColor]))
         etfTagLbl.attributedText = etfTagAttr
         etfTagLbl.translatesAutoresizingMaskIntoConstraints = false
         etfTagBox.addSubview(etfTagLbl)

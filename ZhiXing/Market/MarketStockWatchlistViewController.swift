@@ -2674,6 +2674,9 @@ final class MarketStockWatchlistViewController: UIViewController {
 
     private func openCurrentGroupStockEdit(preselectStockId: String?) {
         closeAllOverlays()
+        // 进入手动编辑/排序时清除列排序，确保返回后严格按手动拖动顺序展示
+        sortKey = nil
+        sortDir = 0
         let grp = MarketStore.shared.stockGroups.first(where: { $0.id == activeGroupId })
         navigationController?.pushViewController(
             MarketWatchlistStockEditViewController(group: grp, initialSelectedStockId: preselectStockId),
@@ -3421,8 +3424,9 @@ final class MarketAddToGroupSheetViewController: UIViewController {
     init(quotes: [MarketQuote]) {
         self.quotes = quotes
         let ids = Set(quotes.map(\.id))
-        for g in MarketStore.shared.stockGroups where !g.isSystem {
-            if !ids.isEmpty, ids.isSubset(of: Set(g.stockIds)) {
+        for g in MarketStore.shared.stockGroups where g.id != "all" {
+            let groupIds = Set(MarketStore.shared.stocks(inGroup: g).map(\.id))
+            if !ids.isEmpty, ids.isSubset(of: groupIds) {
                 selectedCustomGroupIds.insert(g.id)
             }
         }
@@ -3565,7 +3569,8 @@ final class MarketAddToGroupSheetViewController: UIViewController {
         // 全部（默认选中且置灰不可取消）
         listStack.addArrangedSubview(makeGroupRow(title: "全部 (\(allCnt))", isChecked: true, isDisabled: true, onTap: nil))
 
-        for g in groups where !g.isSystem {
+        // 展示「港股 / 沪深京 / 美股」默认市场分组及全部自定义分组
+        for g in groups where g.id != "all" {
             let cnt = MarketStore.shared.stocks(inGroup: g).count
             let checked = selectedCustomGroupIds.contains(g.id)
             listStack.addArrangedSubview(makeGroupRow(title: "\(g.name) (\(cnt))", isChecked: checked, isDisabled: false) { [weak self] in
@@ -3633,8 +3638,8 @@ final class MarketAddToGroupSheetViewController: UIViewController {
     }
 
     @objc private func confirmTapped() {
-        let customGroups = MarketStore.shared.stockGroups.filter { !$0.isSystem }
-        for g in customGroups {
+        let editableGroups = MarketStore.shared.stockGroups.filter { $0.id != "all" }
+        for g in editableGroups {
             if selectedCustomGroupIds.contains(g.id) {
                 for q in quotes {
                     MarketStore.shared.addStock(q, toGroupId: g.id)
