@@ -147,6 +147,52 @@ struct StockPankouDetail {
     var mainOutflow: Double
     var retailInflow: Double
     var retailOutflow: Double
+    // 扩展字段：停牌状态、52周高低、美股指数涨跌家数、场内 ETF 实时盘口与净值指标
+    var isSuspended: Bool = false
+    var fiftyTwoWeekHigh: Double?
+    var fiftyTwoWeekLow: Double?
+    var indexUpCount: Int?
+    var indexFlatCount: Int?
+    var indexDownCount: Int?
+    var etfScaleText: String?
+    var etfPremiumPct: Double?
+    var etfUnitNavText: String?
+    var etfAccNavText: String?
+    var etfSharesText: String?
+    var etfIOPVText: String?
+    var etfTrackIndexId: String?
+    var etfTrackIndexName: String?
+    var etfTrackIndexPct: Double?
+    var etfTrackErrorText: String?
+}
+
+/// 实时逐笔成交明细（图3：时间倒序，买红/卖绿/中性灰）
+struct StockTickItem {
+    let time: String // "13:52"
+    let price: Double
+    let hands: Int
+    let direction: String // "B" / "S" / "M"
+}
+
+/// 美股盘前 / 盘后 / 夜盘可展开实时行情条（图5）
+struct USExtendedSessionRow {
+    let sessionTag: String // "盘前" / "盘后" / "夜盘"
+    let price: Double
+    let change: Double
+    let changePercent: Double
+    let timeText: String // "20:00 美东" / "01:03 美东"
+    let high: Double
+    let low: Double
+    let amountText: String
+    let volumeText: String
+}
+
+/// 跨市场联动报价（图5：如韩股报价 / 港股报价 / 台股报价 / 美股报价）
+struct CrossMarketQuoteLink {
+    let marketTitle: String
+    let targetQuote: MarketQuote
+    let priceText: String
+    let changePercent: Double
 }
 
 struct StockBoardChip {

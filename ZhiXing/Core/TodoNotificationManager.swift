@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UIKit
 import UserNotifications
 
 /// 待办本地通知提醒管理器
@@ -328,13 +329,60 @@ extension TodoNotificationManager: UNUserNotificationCenterDelegate {
         completionHandler([.banner, .list, .sound])
     }
 
-    /// 用户点击系统通知进入 App 时同步写入消息中心
+    /// 用户点击系统通知进入 App 时同步写入消息中心，若为股票提醒通知则直接跳转该股票详情页
     func userNotificationCenter(
         _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         recordNotificationAsMessage(response.notification)
+        let info = response.notification.request.content.userInfo
+        if let type = info["type"] as? String, type == "stock_alert",
+           let stockId = info["stockId"] as? String
+        {
+            DispatchQueue.main.async {
+                Self.openStockDetail(stockId: stockId)
+            }
+        }
         completionHandler()
+    }
+
+    private static func openStockDetail(stockId: String) {
+        let quote: MarketQuote? =
+            MarketStore.shared.watchlist.first(where: { $0.id == stockId })
+                ?? MarketService.shared.allIndicesCatalog.first(where: { $0.id == stockId })
+                ?? MarketService.shared.hotStocksCatalog.first(where: { $0.id == stockId })
+        guard let quote,
+              let scene = UIApplication.shared.connectedScenes
+                  .compactMap({ $0 as? UIWindowScene })
+                  .first(where: { $0.activationState == .foregroundActive })
+                  ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+              ?? scene.windows.first?.rootViewController
+        else { return }
+
+        if let nav = findTopNavigationController(from: root) {
+            nav.pushViewController(MarketStockDetailViewController(quote: quote), animated: true)
+        }
+    }
+
+    private static func findTopNavigationController(from vc: UIViewController) -> UINavigationController? {
+        if let presented = vc.presentedViewController,
+           let nav = findTopNavigationController(from: presented)
+        {
+            return nav
+        }
+        if let tab = vc as? UITabBarController, let selected = tab.selectedViewController {
+            return findTopNavigationController(from: selected)
+        }
+        if let nav = vc as? UINavigationController {
+            return nav
+        }
+        for child in vc.children {
+            if let nav = findTopNavigationController(from: child) {
+                return nav
+            }
+        }
+        return vc.navigationController
     }
 }

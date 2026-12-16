@@ -222,7 +222,7 @@ final class StockPankouDropdownView: UIView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(pankou: StockPankouDetail, stockCode: String) {
+    func configure(pankou: StockPankouDetail, stockCode: String, isETF: Bool = false) {
         gridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let title = UILabel()
         title.text = "盘口信息"
@@ -231,6 +231,8 @@ final class StockPankouDropdownView: UIView {
         gridStack.setCustomSpacing(12, after: title)
 
         let openColor = MarketTheme.changeColor(for: pankou.open - pankou.prevClose)
+        let highColor = MarketTheme.changeColor(for: pankou.high - pankou.prevClose)
+        let lowColor = MarketTheme.changeColor(for: pankou.low - pankou.prevClose)
         let isRegBoard = stockCode.hasPrefix("688") || stockCode.hasPrefix("300") || stockCode.hasPrefix("301")
 
         let peStaticTip = ("市盈（静）", "市盈率(静)=总市值/最近一期年报的净利润\n含义：是股价除以最新年报披露的每股收益后的比值。静态市盈率使用最近一期年度报告财务数据计算，忽略了短时间的企业经营状况变化，具有明显滞后性。")
@@ -247,26 +249,42 @@ final class StockPankouDropdownView: UIView {
             let tip: (String, String)?
         }
 
-        var rows: [(FieldSpec, FieldSpec)] = [
-            (FieldSpec(title: "最  高", value: String(format: "%.2f", pankou.high), color: MarketTheme.upColor, tip: nil),
-             FieldSpec(title: "今  开", value: String(format: "%.2f", pankou.open), color: openColor, tip: nil)),
-            (FieldSpec(title: "最  低", value: String(format: "%.2f", pankou.low), color: MarketTheme.downColor, tip: nil),
-             FieldSpec(title: "昨  收", value: String(format: "%.2f", pankou.prevClose), color: .label, tip: nil)),
-            (FieldSpec(title: "成交量", value: pankou.volumeText, color: .label, tip: nil),
-             FieldSpec(title: "换手率", value: pankou.turnoverRateText, color: .label, tip: nil)),
-            (FieldSpec(title: "成交额", value: pankou.amountText, color: .label, tip: nil),
-             FieldSpec(title: "振  幅", value: pankou.amplitudeText, color: .label, tip: nil)),
-            (FieldSpec(title: "市盈(静)", value: pankou.peStaticText, color: .label, tip: peStaticTip),
-             FieldSpec(title: "每股收益", value: pankou.epsText, color: .label, tip: nil)),
-            (FieldSpec(title: "市盈(TTM)", value: pankou.peTTMText, color: .label, tip: peTTMTip),
-             FieldSpec(title: "每股净资产", value: pankou.bvpsText, color: .label, tip: nil)),
-            (FieldSpec(title: "流通股本", value: pankou.floatSharesText, color: .label, tip: nil),
-             FieldSpec(title: "总市值", value: pankou.totalMarketCapText, color: .label, tip: capTip)),
-            (FieldSpec(title: "流通市值", value: pankou.floatMarketCapText, color: .label, tip: nil),
-             FieldSpec(title: "市净率", value: pankou.pbText, color: .label, tip: pbTip)),
-        ]
+        var rows: [(FieldSpec, FieldSpec)]
+        if isETF {
+            rows = [
+                (FieldSpec(title: "最  高", value: String(format: "%.3f", pankou.high), color: highColor, tip: nil),
+                 FieldSpec(title: "今  开", value: String(format: "%.3f", pankou.open), color: openColor, tip: nil)),
+                (FieldSpec(title: "最  低", value: String(format: "%.3f", pankou.low), color: lowColor, tip: nil),
+                 FieldSpec(title: "昨  收", value: String(format: "%.3f", pankou.prevClose), color: .label, tip: nil)),
+                (FieldSpec(title: "成交量", value: pankou.volumeText, color: .label, tip: nil),
+                 FieldSpec(title: "振  幅", value: pankou.amplitudeText, color: .label, tip: nil)),
+                (FieldSpec(title: "单位净值", value: pankou.etfUnitNavText ?? "--", color: .label, tip: nil),
+                 FieldSpec(title: "基金份额", value: pankou.etfSharesText ?? "--", color: .label, tip: nil)),
+                (FieldSpec(title: "累计净值", value: pankou.etfAccNavText ?? "--", color: .label, tip: nil),
+                 FieldSpec(title: "实时参考净值(IOPV)", value: pankou.etfIOPVText ?? "--", color: .label, tip: nil)),
+            ]
+        } else {
+            rows = [
+                (FieldSpec(title: "最  高", value: String(format: "%.2f", pankou.high), color: MarketTheme.upColor, tip: nil),
+                 FieldSpec(title: "今  开", value: String(format: "%.2f", pankou.open), color: openColor, tip: nil)),
+                (FieldSpec(title: "最  低", value: String(format: "%.2f", pankou.low), color: MarketTheme.downColor, tip: nil),
+                 FieldSpec(title: "昨  收", value: String(format: "%.2f", pankou.prevClose), color: .label, tip: nil)),
+                (FieldSpec(title: "成交量", value: pankou.volumeText, color: .label, tip: nil),
+                 FieldSpec(title: "换手率", value: pankou.turnoverRateText, color: .label, tip: nil)),
+                (FieldSpec(title: "成交额", value: pankou.amountText, color: .label, tip: nil),
+                 FieldSpec(title: "振  幅", value: pankou.amplitudeText, color: .label, tip: nil)),
+                (FieldSpec(title: "市盈(静)", value: pankou.peStaticText, color: .label, tip: peStaticTip),
+                 FieldSpec(title: "每股收益", value: pankou.epsText, color: .label, tip: nil)),
+                (FieldSpec(title: "市盈(TTM)", value: pankou.peTTMText, color: .label, tip: peTTMTip),
+                 FieldSpec(title: "每股净资产", value: pankou.bvpsText, color: .label, tip: nil)),
+                (FieldSpec(title: "流通股本", value: pankou.floatSharesText, color: .label, tip: nil),
+                 FieldSpec(title: "总市值", value: pankou.totalMarketCapText, color: .label, tip: capTip)),
+                (FieldSpec(title: "流通市值", value: pankou.floatMarketCapText, color: .label, tip: nil),
+                 FieldSpec(title: "市净率", value: pankou.pbText, color: .label, tip: pbTip)),
+            ]
+        }
 
-        if isRegBoard {
+        if !isETF, isRegBoard {
             rows.append((
                 FieldSpec(title: "注册制", value: "是", color: .label, tip: nil),
                 FieldSpec(title: "是否盈利", value: "是", color: .label, tip: nil)
@@ -286,8 +304,11 @@ final class StockPankouDropdownView: UIView {
             row.distribution = .fillEqually
             row.spacing = 20
             gridStack.addArrangedSubview(row)
-            // 每两行一组，组间空距加大（参考图2 & 图9）
-            if i % 2 == 1, i < rows.count - 1 {
+            if isETF {
+                if i == 1 || i == 2 {
+                    gridStack.setCustomSpacing(16, after: row)
+                }
+            } else if i % 2 == 1, i < rows.count - 1 {
                 gridStack.setCustomSpacing(18, after: row)
             }
         }
@@ -904,6 +925,603 @@ final class StockFinanceRadarSheetViewController: UIViewController {
                 fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: max(0.05, min(1.0, CGFloat(b.percent / 100.0)))),
             ])
             detailStack.addArrangedSubview(track)
+        }
+    }
+}
+
+// MARK: - 中国大 A 指数「更多 >」详情页（图6/7：全量盘口无下划线+灰底分段条；图8：分时成交支持下拉刷新）
+
+final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDelegate {
+    private let quote: MarketQuote
+    private var pankou: StockPankouDetail?
+    private var overview: MarketOverviewSnapshot?
+    private var breadth: (up: Int, flat: Int, down: Int)?
+
+    // 实时补全的扩展字段（沪/深/北成交额、量比、内外盘、市值、股本、估值、260日区间涨幅与52周高低）
+    private var shAmtYi: Double = 0
+    private var szAmtYi: Double = 0
+    private var bjAmtYi: Double = 0
+    private var outerVol: Double = 0
+    private var innerVol: Double = 0
+    private var avgPrice: Double = 0
+    private var volRatio: Double = 0
+    private var totalCapYi: Double = 0
+    private var floatCapYi: Double = 0
+    private var floatSharesRaw: Double = 0
+    private var peTTM: Double?
+    private var pbVal: Double?
+    private var w52HighLive: Double?
+    private var w52LowLive: Double?
+    private var pct5Live: Double?
+    private var pct10Live: Double?
+    private var pct20Live: Double?
+    private var pct60Live: Double?
+    private var pct1YLive: Double?
+    private var pctYtdLive: Double?
+    private var dailyCandles: [MarketCandle] = []
+
+    private let tabBar = UIStackView()
+    private let pankouTabBtn = UIButton(type: .system)
+    private let tickTabBtn = UIButton(type: .system)
+    private let tabIndicator = UIView()
+    private var indicatorCenterX: NSLayoutConstraint!
+    private var selectedTab = 0
+
+    private let pankouScroll = UIScrollView()
+    private let pankouStack = UIStackView()
+    private let pankouDotsHeader = MarketDotsRefreshHeaderView()
+    private var isPankouRefreshing = false
+
+    private let tickContainer = UIView()
+    private let tickScroll = UIScrollView()
+    private let tickStack = UIStackView()
+    private let tickDotsHeader = MarketDotsRefreshHeaderView()
+    private var isTickRefreshing = false
+
+    init(quote: MarketQuote, pankou: StockPankouDetail?, overview: MarketOverviewSnapshot?, breadth: (up: Int, flat: Int, down: Int)?) {
+        self.quote = quote
+        self.pankou = pankou
+        self.overview = overview
+        self.breadth = breadth
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = MarketTheme.pageBackground
+
+        let titleStack = UIStackView()
+        titleStack.axis = .vertical
+        titleStack.alignment = .center
+        titleStack.spacing = 1
+        let t1 = UILabel()
+        t1.text = quote.name
+        t1.font = .systemFont(ofSize: 16, weight: .semibold)
+        let t2 = UILabel()
+        t2.text = "\(quote.formattedPrice)  \(MarketTheme.formatPercent(quote.changePercent))"
+        t2.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        t2.textColor = MarketTheme.changeColor(for: quote.changePercent)
+        titleStack.addArrangedSubview(t1)
+        titleStack.addArrangedSubview(t2)
+        navigationItem.titleView = titleStack
+
+        setupTabs()
+        setupPankouView()
+        setupTickView()
+        renderPankou()
+        loadExtraPankouMetrics()
+        loadTicks()
+    }
+
+    private func setupTabs() {
+        let tabWrap = UIView()
+        tabWrap.backgroundColor = MarketTheme.cardBackground
+        tabWrap.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabWrap)
+
+        tabBar.axis = .horizontal
+        tabBar.distribution = .fillEqually
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        tabWrap.addSubview(tabBar)
+
+        pankouTabBtn.setTitle("盘口", for: .normal)
+        pankouTabBtn.addAction(UIAction { [weak self] _ in self?.selectTab(0) }, for: .touchUpInside)
+        tickTabBtn.setTitle("分时成交", for: .normal)
+        tickTabBtn.addAction(UIAction { [weak self] _ in self?.selectTab(1) }, for: .touchUpInside)
+        tabBar.addArrangedSubview(pankouTabBtn)
+        tabBar.addArrangedSubview(tickTabBtn)
+
+        tabIndicator.backgroundColor = MarketTheme.primaryColor
+        tabIndicator.layer.cornerRadius = 1.5
+        tabIndicator.translatesAutoresizingMaskIntoConstraints = false
+        tabWrap.addSubview(tabIndicator)
+        indicatorCenterX = tabIndicator.centerXAnchor.constraint(equalTo: pankouTabBtn.centerXAnchor)
+
+        NSLayoutConstraint.activate([
+            tabWrap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tabWrap.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabWrap.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabWrap.heightAnchor.constraint(equalToConstant: 42),
+
+            tabBar.topAnchor.constraint(equalTo: tabWrap.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: tabWrap.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: tabWrap.trailingAnchor),
+            tabBar.bottomAnchor.constraint(equalTo: tabWrap.bottomAnchor),
+
+            indicatorCenterX,
+            tabIndicator.bottomAnchor.constraint(equalTo: tabWrap.bottomAnchor, constant: -2),
+            tabIndicator.widthAnchor.constraint(equalToConstant: 24),
+            tabIndicator.heightAnchor.constraint(equalToConstant: 3),
+        ])
+        updateTabStyles()
+    }
+
+    private func setupPankouView() {
+        pankouScroll.backgroundColor = MarketTheme.pageBackground
+        pankouScroll.alwaysBounceVertical = true
+        pankouScroll.delegate = self
+        pankouScroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(pankouScroll)
+
+        pankouDotsHeader.translatesAutoresizingMaskIntoConstraints = false
+        pankouScroll.addSubview(pankouDotsHeader)
+
+        pankouStack.axis = .vertical
+        pankouStack.spacing = 8
+        pankouStack.translatesAutoresizingMaskIntoConstraints = false
+        pankouScroll.addSubview(pankouStack)
+
+        NSLayoutConstraint.activate([
+            pankouScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 42),
+            pankouScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            pankouScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pankouScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            pankouDotsHeader.leadingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.leadingAnchor),
+            pankouDotsHeader.trailingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.trailingAnchor),
+            pankouDotsHeader.bottomAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.topAnchor),
+            pankouDotsHeader.heightAnchor.constraint(equalToConstant: 56),
+
+            pankouStack.topAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.topAnchor),
+            pankouStack.leadingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.leadingAnchor),
+            pankouStack.trailingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.trailingAnchor),
+            pankouStack.bottomAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.bottomAnchor, constant: -24),
+        ])
+    }
+
+    private func setupTickView() {
+        tickContainer.backgroundColor = MarketTheme.cardBackground
+        tickContainer.isHidden = true
+        tickContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tickContainer)
+
+        let header = UIStackView()
+        header.axis = .horizontal
+        header.distribution = .fillEqually
+        header.translatesAutoresizingMaskIntoConstraints = false
+        for (i, t) in ["时间", "成交价", "成交量"].enumerated() {
+            let l = UILabel()
+            l.text = t
+            l.font = .systemFont(ofSize: 12.5)
+            l.textColor = .secondaryLabel
+            l.textAlignment = i == 0 ? .left : (i == 1 ? .center : .right)
+            header.addArrangedSubview(l)
+        }
+        tickContainer.addSubview(header)
+
+        tickScroll.backgroundColor = MarketTheme.pageBackground
+        tickScroll.alwaysBounceVertical = true
+        tickScroll.delegate = self
+        tickScroll.translatesAutoresizingMaskIntoConstraints = false
+        tickContainer.addSubview(tickScroll)
+
+        tickDotsHeader.translatesAutoresizingMaskIntoConstraints = false
+        tickScroll.addSubview(tickDotsHeader)
+
+        let tickCard = UIView()
+        tickCard.backgroundColor = MarketTheme.cardBackground
+        tickCard.translatesAutoresizingMaskIntoConstraints = false
+        tickScroll.addSubview(tickCard)
+
+        tickStack.axis = .vertical
+        tickStack.spacing = 11
+        tickStack.translatesAutoresizingMaskIntoConstraints = false
+        tickCard.addSubview(tickStack)
+
+        NSLayoutConstraint.activate([
+            tickContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 42),
+            tickContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tickContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tickContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            header.topAnchor.constraint(equalTo: tickContainer.topAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: tickContainer.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(equalTo: tickContainer.trailingAnchor, constant: -16),
+
+            tickScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
+            tickScroll.leadingAnchor.constraint(equalTo: tickContainer.leadingAnchor),
+            tickScroll.trailingAnchor.constraint(equalTo: tickContainer.trailingAnchor),
+            tickScroll.bottomAnchor.constraint(equalTo: tickContainer.bottomAnchor),
+
+            tickDotsHeader.leadingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.leadingAnchor),
+            tickDotsHeader.trailingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.trailingAnchor),
+            tickDotsHeader.bottomAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.topAnchor),
+            tickDotsHeader.heightAnchor.constraint(equalToConstant: 56),
+
+            tickCard.topAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.topAnchor),
+            tickCard.leadingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.leadingAnchor),
+            tickCard.trailingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.trailingAnchor),
+            tickCard.bottomAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.bottomAnchor),
+            tickCard.heightAnchor.constraint(greaterThanOrEqualTo: tickScroll.frameLayoutGuide.heightAnchor),
+
+            tickStack.topAnchor.constraint(equalTo: tickCard.topAnchor, constant: 10),
+            tickStack.leadingAnchor.constraint(equalTo: tickCard.leadingAnchor, constant: 16),
+            tickStack.trailingAnchor.constraint(equalTo: tickCard.trailingAnchor, constant: -16),
+            tickStack.bottomAnchor.constraint(lessThanOrEqualTo: tickCard.bottomAnchor, constant: -24),
+        ])
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let offsetY = -scrollView.contentOffset.y
+        if scrollView === pankouScroll, !isPankouRefreshing {
+            pankouDotsHeader.updatePullProgress(offsetY / 48.0)
+        } else if scrollView === tickScroll, !isTickRefreshing {
+            tickDotsHeader.updatePullProgress(offsetY / 48.0)
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate _: Bool) {
+        let offsetY = -scrollView.contentOffset.y
+        guard offsetY >= 46 else { return }
+        if scrollView === pankouScroll, !isPankouRefreshing {
+            isPankouRefreshing = true
+            pankouDotsHeader.state = .refreshing
+            UIView.animate(withDuration: 0.2) { self.pankouScroll.contentInset.top = 56 }
+            loadExtraPankouMetrics()
+        } else if scrollView === tickScroll, !isTickRefreshing {
+            isTickRefreshing = true
+            tickDotsHeader.state = .refreshing
+            UIView.animate(withDuration: 0.2) { self.tickScroll.contentInset.top = 56 }
+            loadTicks()
+        }
+    }
+
+    private func endPankouRefresh() {
+        guard isPankouRefreshing else { return }
+        isPankouRefreshing = false
+        pankouDotsHeader.state = .idle
+        UIView.animate(withDuration: 0.22) { self.pankouScroll.contentInset.top = 0 }
+    }
+
+    private func endTickRefresh() {
+        guard isTickRefreshing else { return }
+        isTickRefreshing = false
+        tickDotsHeader.state = .idle
+        UIView.animate(withDuration: 0.22) { self.tickScroll.contentInset.top = 0 }
+    }
+
+    private func selectTab(_ idx: Int) {
+        selectedTab = idx
+        pankouScroll.isHidden = (idx != 0)
+        tickContainer.isHidden = (idx != 1)
+        indicatorCenterX.isActive = false
+        indicatorCenterX = tabIndicator.centerXAnchor.constraint(equalTo: idx == 0 ? pankouTabBtn.centerXAnchor : tickTabBtn.centerXAnchor)
+        indicatorCenterX.isActive = true
+        updateTabStyles()
+    }
+
+    private func updateTabStyles() {
+        pankouTabBtn.setTitleColor(selectedTab == 0 ? .label : .secondaryLabel, for: .normal)
+        pankouTabBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: selectedTab == 0 ? .semibold : .regular)
+        tickTabBtn.setTitleColor(selectedTab == 1 ? .label : .secondaryLabel, for: .normal)
+        tickTabBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: selectedTab == 1 ? .semibold : .regular)
+    }
+
+    private func makeSectionCard(_ rows: [UIView]) -> UIView {
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        let s = UIStackView(arrangedSubviews: rows)
+        s.axis = .vertical
+        s.spacing = 12
+        s.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(s)
+        NSLayoutConstraint.activate([
+            s.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            s.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            s.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            s.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+        ])
+        return card
+    }
+
+    private func makeKVRow(_ lk: String, _ lv: String, _ lc: UIColor, _ rk: String, _ rv: String, _ rc: UIColor) -> UIView {
+        makeAttrKVRow(
+            lk, NSAttributedString(string: lv, attributes: [.foregroundColor: lc, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)]),
+            rk, NSAttributedString(string: rv, attributes: [.foregroundColor: rc, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)])
+        )
+    }
+
+    private func makeAttrKVRow(_ lk: String, _ lv: NSAttributedString, _ rk: String, _ rv: NSAttributedString) -> UIView {
+        func half(_ k: String, _ v: NSAttributedString) -> UIView {
+            let r = UIStackView()
+            r.axis = .horizontal
+            r.spacing = 4
+            let kl = UILabel()
+            kl.text = k
+            kl.font = .systemFont(ofSize: 13.5)
+            kl.textColor = .secondaryLabel
+            kl.setContentHuggingPriority(.required, for: .horizontal)
+            kl.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let vl = UILabel()
+            vl.attributedText = v
+            vl.textAlignment = .right
+            vl.adjustsFontSizeToFitWidth = true
+            vl.minimumScaleFactor = 0.78
+            r.addArrangedSubview(kl)
+            r.addArrangedSubview(vl)
+            return r
+        }
+        let row = UIStackView(arrangedSubviews: [half(lk, lv), half(rk, rv)])
+        row.axis = .horizontal
+        row.distribution = .fillEqually
+        row.spacing = 22
+        return row
+    }
+
+    private func formatYiText(_ yi: Double) -> String {
+        guard yi > 0 else { return "--" }
+        return yi >= 10000 ? String(format: "%.2f万亿", yi / 10000) : String(format: "%.0f亿", yi)
+    }
+
+    private func formatVolHands(_ hands: Double) -> String {
+        guard hands > 0 else { return "--" }
+        if hands >= 1e8 { return String(format: "%.2f亿", hands / 1e8) }
+        if hands >= 1e4 { return String(format: "%.1f万", hands / 1e4) }
+        return String(format: "%.0f", hands)
+    }
+
+    private func periodChangePct(daysBack: Int) -> Double? {
+        guard dailyCandles.count > daysBack else { return nil }
+        let ref = dailyCandles[dailyCandles.count - 1 - daysBack].close
+        guard ref > 0 else { return nil }
+        return (quote.price - ref) / ref * 100.0
+    }
+
+    private func ytdChangePct() -> Double? {
+        let curYear = String(Calendar(identifier: .gregorian).component(.year, from: Date()))
+        guard let firstThisYear = dailyCandles.first(where: { $0.date.hasPrefix(curYear) }) else { return nil }
+        let idx = dailyCandles.firstIndex(where: { $0.date == firstThisYear.date }) ?? 0
+        let ref = idx > 0 ? dailyCandles[idx - 1].close : firstThisYear.open
+        guard ref > 0 else { return nil }
+        return (quote.price - ref) / ref * 100.0
+    }
+
+    private func renderPankou() {
+        pankouStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let pk = pankou
+        let prev = pk?.prevClose ?? quote.prevClose
+        let open = pk?.open ?? quote.open
+        let high = pk?.high ?? quote.high
+        let low = pk?.low ?? quote.low
+        let mainCol = MarketTheme.changeColor(for: quote.changePercent)
+
+        // 第一段：基础盘口（对齐图1/2）
+        var sec1: [UIView] = [
+            makeKVRow("最新", quote.formattedPrice, mainCol, "均价", avgPrice > 0 ? String(format: "%.2f", avgPrice) : "--", avgPrice > 0 ? MarketTheme.changeColor(for: avgPrice - prev) : .label),
+            makeKVRow("涨幅", MarketTheme.formatPercent(quote.changePercent), mainCol, "涨跌", MarketTheme.formatSigned(quote.change, decimals: 2), mainCol),
+            makeKVRow("今开", String(format: "%.2f", open), MarketTheme.changeColor(for: open - prev), "昨收", String(format: "%.2f", prev), .label),
+            makeKVRow("最高", String(format: "%.2f", high), MarketTheme.changeColor(for: high - prev), "最低", String(format: "%.2f", low), MarketTheme.changeColor(for: low - prev)),
+            makeKVRow("总手", pk?.volumeText ?? quote.volumeText, .label, "金额", pk?.amountText ?? "--", .label),
+            makeKVRow("换手", pk?.turnoverRateText ?? quote.turnoverRateText, .label, "量比", volRatio > 0 ? String(format: "%.2f", volRatio) : "--", .label),
+            makeKVRow("振幅", pk?.amplitudeText ?? "--", .label, "外盘", formatVolHands(outerVol), outerVol > 0 ? MarketTheme.upColor : .label),
+        ]
+        if let ov = overview {
+            let flowStr = String(format: "%@%.2f亿", ov.mainNetInflowYi >= 0 ? "+" : "", ov.mainNetInflowYi)
+            sec1.append(makeKVRow("内盘", formatVolHands(innerVol), innerVol > 0 ? MarketTheme.downColor : .label, "主力净流入", flowStr, MarketTheme.changeColor(for: ov.mainNetInflowYi)))
+        }
+        pankouStack.addArrangedSubview(makeSectionCard(sec1))
+
+        // 第二段：市场宽度与成交额（图1/2）
+        if let ov = overview {
+            let upCnt = breadth?.up ?? ov.upTotal
+            let flCnt = breadth?.flat ?? ov.flatTotal
+            let dnCnt = breadth?.down ?? ov.downTotal
+
+            let limitAttr = NSMutableAttributedString(string: "\(ov.limitUpCount)", attributes: [.foregroundColor: MarketTheme.upColor, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)])
+            limitAttr.append(NSAttributedString(string: "/", attributes: [.foregroundColor: UIColor.secondaryLabel, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)]))
+            limitAttr.append(NSAttributedString(string: "\(ov.limitDownCount)", attributes: [.foregroundColor: MarketTheme.downColor, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)]))
+
+            let breadthAttr = NSMutableAttributedString(string: "\(upCnt)", attributes: [.foregroundColor: MarketTheme.upColor, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)])
+            breadthAttr.append(NSAttributedString(string: "/\(flCnt)/", attributes: [.foregroundColor: UIColor.secondaryLabel, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)]))
+            breadthAttr.append(NSAttributedString(string: "\(dnCnt)", attributes: [.foregroundColor: MarketTheme.downColor, .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)]))
+
+            let twoYi = (shAmtYi + szAmtYi) > 0 ? (shAmtYi + szAmtYi) : ov.totalVolumeYi
+            let threeYi = (shAmtYi + szAmtYi + bjAmtYi) > 0 ? (shAmtYi + szAmtYi + bjAmtYi) : ov.totalVolumeYi
+            let deltaPct = (ov.totalVolumeYi - ov.volumeDeltaYi) > 1 ? (ov.volumeDeltaYi / (ov.totalVolumeYi - ov.volumeDeltaYi) * 100.0) : 0
+            let predText = ov.predictedVolumeYi.map { formatYiText($0) } ?? "--"
+
+            let sec2: [UIView] = [
+                makeAttrKVRow("涨跌停", limitAttr, "涨跌家数", breadthAttr),
+                makeKVRow("沪市成交额", formatYiText(shAmtYi), .label, "深市成交额", formatYiText(szAmtYi), .label),
+                makeKVRow("两市成交额", formatYiText(twoYi), .label, "较上一日增长", MarketTheme.formatPercent(deltaPct), MarketTheme.changeColor(for: deltaPct)),
+                makeKVRow("三市成交额", formatYiText(threeYi), .label, "预计两市成交", predText, .label),
+            ]
+            pankouStack.addArrangedSubview(makeSectionCard(sec2))
+        }
+
+        // 第三段：区间涨幅、52周高低与历史高低（图1/2）
+        func fmtPct(_ v: Double?) -> (String, UIColor) {
+            guard let v else { return ("--", .secondaryLabel) }
+            return (MarketTheme.formatPercent(v), MarketTheme.changeColor(for: v))
+        }
+        let p3 = fmtPct(periodChangePct(daysBack: 3))
+        let p5 = fmtPct(pct5Live ?? periodChangePct(daysBack: 5))
+        let p10 = fmtPct(pct10Live ?? periodChangePct(daysBack: 10))
+        let p20 = fmtPct(pct20Live ?? periodChangePct(daysBack: 20))
+        let p60 = fmtPct(pct60Live ?? periodChangePct(daysBack: 60))
+        let p120 = fmtPct(periodChangePct(daysBack: 120))
+        let p250 = fmtPct(pct1YLive ?? periodChangePct(daysBack: 245))
+        let pYtd = fmtPct(pctYtdLive ?? ytdChangePct())
+        let h52 = w52HighLive ?? dailyCandles.map(\.high).max() ?? pk?.fiftyTwoWeekHigh
+        let l52 = w52LowLive ?? dailyCandles.map(\.low).filter { $0 > 0 }.min() ?? pk?.fiftyTwoWeekLow
+        let histHL: (String, String) = {
+            switch quote.id {
+            case "sh000001": return ("6124.04", "95.79")
+            case "sz399001": return ("19600.03", "396.52")
+            case "sz399006": return ("4037.96", "585.44")
+            case "sh000300": return ("5930.91", "807.78")
+            default: return ("--", "--")
+            }
+        }()
+
+        let sec3: [UIView] = [
+            makeKVRow("3日涨幅", p3.0, p3.1, "5日涨幅", p5.0, p5.1),
+            makeKVRow("10日涨幅", p10.0, p10.1, "20日涨幅", p20.0, p20.1),
+            makeKVRow("60日涨幅", p60.0, p60.1, "近半年涨幅", p120.0, p120.1),
+            makeKVRow("近1年涨幅", p250.0, p250.1, "今年涨幅", pYtd.0, pYtd.1),
+            makeKVRow("52周最高", h52.map { String(format: "%.2f", $0) } ?? "--", MarketTheme.upColor, "52周最低", l52.map { String(format: "%.2f", $0) } ?? "--", MarketTheme.downColor),
+            makeKVRow("历史最高", histHL.0, .label, "历史最低", histHL.1, .label),
+        ]
+        pankouStack.addArrangedSubview(makeSectionCard(sec3))
+
+        // 第四段：估值、股本、市值与交易状态（图2）
+        let floatSharesYi = floatSharesRaw > 0 ? (floatSharesRaw / 1e8) : 0
+        let totalSharesYi = (floatSharesYi > 0 && floatCapYi > 0 && totalCapYi > 0) ? (floatSharesYi * totalCapYi / floatCapYi) : 0
+        let shortStatus = quote.region.isTradingNow() ? "交易中" : "已收盘"
+        let sec4: [UIView] = [
+            makeKVRow("市盈率(TTM)", peTTM.map { String(format: "%.2f", $0) } ?? "--", .label, "市净率(最新)", pbVal.map { String(format: "%.2f", $0) } ?? "--", .label),
+            makeKVRow("总股本", formatYiText(totalSharesYi), .label, "总值", formatYiText(totalCapYi), .label),
+            makeKVRow("流通股", formatYiText(floatSharesYi), .label, "流通市值", formatYiText(floatCapYi), .label),
+            makeKVRow("交易状态", shortStatus, .label, "", "", .clear),
+        ]
+        pankouStack.addArrangedSubview(makeSectionCard(sec4))
+    }
+
+    private func loadExtraPankouMetrics() {
+        let group = DispatchGroup()
+
+        if let url = URL(string: "https://qt.gtimg.cn/q=sh000001,sz399001,bj899050,\(quote.id)") {
+            group.enter()
+            URLSession.shared.zxDataTask(with: url) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self, let data else { return }
+                let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                let raw = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                for line in raw.components(separatedBy: ";") {
+                    guard let eq = line.firstIndex(of: "="), let s = line.firstIndex(of: "\""), let e = line.lastIndex(of: "\""), s < e else { continue }
+                    let key = line[..<eq].trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "v_", with: "")
+                    let f = String(line[line.index(after: s) ..< e]).components(separatedBy: "~")
+                    guard f.count > 37 else { continue }
+                    let amtYi = (Double(f[37]) ?? 0) / 1e4
+                    if key == "sh000001" { self.shAmtYi = amtYi }
+                    if key == "sz399001" { self.szAmtYi = amtYi }
+                    if key == "bj899050" { self.bjAmtYi = amtYi }
+                    if key == self.quote.id {
+                        self.outerVol = Double(f[7]) ?? 0
+                        self.innerVol = Double(f[8]) ?? 0
+                        if f.count > 39, let pe = Double(f[39]), pe > 0 { self.peTTM = pe }
+                        if f.count > 44, let fc = Double(f[44]), fc > 0 { self.floatCapYi = fc }
+                        if f.count > 45, let tc = Double(f[45]), tc > 0 { self.totalCapYi = tc }
+                        if f.count > 46, let pb = Double(f[46]), pb > 0 { self.pbVal = pb }
+                        if f.count > 49, let vr = Double(f[49]), vr > 0 { self.volRatio = vr }
+                        if f.count > 51, let avg = Double(f[51]), avg > 0 { self.avgPrice = avg }
+                        if f.count > 62, let ytd = Double(f[62]) { self.pctYtdLive = ytd }
+                        if f.count > 63, let p5 = Double(f[63]) { self.pct5Live = p5 }
+                        if f.count > 67, let h52 = Double(f[67]), h52 > 0 { self.w52HighLive = h52 }
+                        if f.count > 68, let l52 = Double(f[68]), l52 > 0 { self.w52LowLive = l52 }
+                        if f.count > 69, let p10 = Double(f[69]) { self.pct10Live = p10 }
+                        if f.count > 70, let p20 = Double(f[70]) { self.pct20Live = p20 }
+                        if f.count > 71, let p60 = Double(f[71]) { self.pct60Live = p60 }
+                        if f.count > 72, let fs = Double(f[72]), fs > 0 { self.floatSharesRaw = fs }
+                        if f.count > 75, let p1y = Double(f[75]) { self.pct1YLive = p1y }
+                    }
+                }
+            }.resume()
+        }
+
+        // 直拉腾讯 260 日真实日K，准确计算 3/5/10/20/60日、近半年、近1年、今年涨幅及52周高低
+        if let kUrl = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),day,,,260,qfq") {
+            group.enter()
+            URLSession.shared.zxDataTask(with: kUrl) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self, let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let d = root["data"] as? [String: Any],
+                      let sym = d[self.quote.id] as? [String: Any],
+                      let rows = (sym["qfqday"] as? [[Any]]) ?? (sym["day"] as? [[Any]])
+                else { return }
+                var list: [MarketCandle] = []
+                for r in rows where r.count >= 6 {
+                    guard let date = r[0] as? String,
+                          let o = Double("\(r[1])"),
+                          let c = Double("\(r[2])"),
+                          let h = Double("\(r[3])"),
+                          let l = Double("\(r[4])")
+                    else { continue }
+                    let v = Double("\(r[5])") ?? 0
+                    list.append(MarketCandle(date: date, open: o, close: c, high: h, low: l, volume: v))
+                }
+                if !list.isEmpty { self.dailyCandles = list }
+            }.resume()
+        }
+
+        group.enter()
+        MarketService.shared.fetchLiveMarketOverview { [weak self] snap in
+            self?.overview = snap
+            group.leave()
+        }
+
+        group.enter()
+        MarketService.shared.fetchCNIndexBreadth { [weak self] map in
+            if let self, let b = map[self.quote.id] {
+                self.breadth = b
+            }
+            group.leave()
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            self?.endPankouRefresh()
+            self?.renderPankou()
+        }
+    }
+
+    private func loadTicks() {
+        StockDetailService.shared.fetchRealTimeTicks(for: quote, limit: 120) { [weak self] ticks in
+            guard let self else { return }
+            self.endTickRefresh()
+            self.tickStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            let prev = self.pankou?.prevClose ?? self.quote.prevClose
+            for t in ticks {
+                let r = UIStackView()
+                r.axis = .horizontal
+                r.distribution = .fillEqually
+
+                let tl = UILabel()
+                tl.text = t.time
+                tl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+                tl.textColor = .label
+
+                let pl = UILabel()
+                let arrow = t.direction == "B" ? "↑" : (t.direction == "S" ? "↓" : "")
+                pl.text = String(format: "%.2f%@", t.price, arrow)
+                pl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+                pl.textColor = MarketTheme.changeColor(for: t.price - prev)
+                pl.textAlignment = .center
+
+                let vl = UILabel()
+                vl.text = t.hands >= 10000 ? String(format: "%.1f万", Double(t.hands) / 10000.0) : "\(t.hands)"
+                vl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+                vl.textColor = t.direction == "B" ? MarketTheme.upColor : (t.direction == "S" ? MarketTheme.downColor : .secondaryLabel)
+                vl.textAlignment = .right
+
+                r.addArrangedSubview(tl)
+                r.addArrangedSubview(pl)
+                r.addArrangedSubview(vl)
+                self.tickStack.addArrangedSubview(r)
+            }
         }
     }
 }

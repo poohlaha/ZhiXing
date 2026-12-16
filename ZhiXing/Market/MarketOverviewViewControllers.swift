@@ -1348,6 +1348,11 @@ final class SectorSortHeaderControl: UIControl {
         didSet { updateArrows() }
     }
 
+    var title: String {
+        get { titleLabel.text ?? "" }
+        set { titleLabel.text = newValue }
+    }
+
     private let titleLabel = UILabel()
     private let upArrow = UILabel()
     private let downArrow = UILabel()
@@ -3978,8 +3983,7 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
         title = "美股自定义管理"
         view.backgroundColor = .systemGroupedBackground
 
-        searchBar.placeholder = "搜索美股代码或名称（如 NVDA / 特斯拉）"
-        searchBar.searchBarStyle = .minimal
+        MarketTheme.styleStockSearchBar(searchBar, placeholder: "搜索美股代码或名称（如 NVDA / 特斯拉）")
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)

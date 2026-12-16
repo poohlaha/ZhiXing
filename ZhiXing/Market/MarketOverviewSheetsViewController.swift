@@ -18,6 +18,8 @@ final class MarketMiniSparklineView: UIView {
     var progressRatio: CGFloat = 1.0 { didSet { setNeedsDisplay() } }
     /// 是否绘制线下方淡色渐变填充（清爽风格大盘卡默认关闭）
     var showAreaFill: Bool = false { didSet { setNeedsDisplay() } }
+    /// 昨收参考价（设置后在图中绘制全宽水平虚线基线，对齐图3）
+    var prevClose: Double? { didSet { setNeedsDisplay() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -43,15 +45,42 @@ final class MarketMiniSparklineView: UIView {
             return
         }
 
-        let pts = values.count >= 2 ? values : (isUp ? [1.0, 1.003, 1.002, 1.007, 1.006, 1.011, 1.010, 1.014] : [1.01, 1.008, 1.009, 1.004, 1.005, 1.001, 1.002, 1.000])
-        let minV = pts.min() ?? 0
-        let maxV = pts.max() ?? 1
+        guard !values.isEmpty else { return }
+
+        let pts = values
+        let col = isUp ? MarketTheme.upColor : MarketTheme.downColor
+        let padX: CGFloat = 4
+        let padY: CGFloat = 3
+        let drawW = max(3, (rect.width - padX * 2) * max(0.03, min(1.0, progressRatio)))
+        let h = max(1, rect.height - padY * 2)
+
+        if pts.count == 1 {
+            col.setFill()
+            UIBezierPath(ovalIn: CGRect(x: padX, y: rect.midY - 1.5, width: 3, height: 3)).fill()
+            return
+        }
+
+        var minV = pts.min() ?? 0
+        var maxV = pts.max() ?? 1
+        if let ref = prevClose, ref > 0 {
+            minV = min(minV, ref)
+            maxV = max(maxV, ref)
+        }
         let span = max(0.0001, maxV - minV)
 
-        let padX: CGFloat = 6
-        let padY: CGFloat = 3
-        let drawW = max(10, (rect.width - padX * 2) * max(0.06, min(1.0, progressRatio)))
-        let h = max(1, rect.height - padY * 2)
+        // 昨收水平虚线（对齐图3）
+        if let ref = prevClose, ref > 0 {
+            let refY = padY + h * (1 - CGFloat((ref - minV) / span))
+            let refDash = UIBezierPath()
+            refDash.move(to: CGPoint(x: padX, y: refY))
+            refDash.addLine(to: CGPoint(x: max(padX, rect.width - padX), y: refY))
+            refDash.lineWidth = 0.8
+            let pattern: [CGFloat] = [2.5, 2.5]
+            refDash.setLineDash(pattern, count: pattern.count, phase: 0)
+            UIColor.tertiaryLabel.withAlphaComponent(0.55).setStroke()
+            refDash.stroke()
+        }
+
         let line = UIBezierPath()
         let fill = UIBezierPath()
 
@@ -69,8 +98,6 @@ final class MarketMiniSparklineView: UIView {
         }
         fill.addLine(to: CGPoint(x: padX + drawW, y: rect.height))
         fill.close()
-
-        let col = isUp ? MarketTheme.upColor : MarketTheme.downColor
 
         if showAreaFill {
             if let ctx = UIGraphicsGetCurrentContext() {

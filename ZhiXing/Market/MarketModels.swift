@@ -16,8 +16,8 @@ enum MarketTheme {
         return UIColor { trait in
             if greenUp {
                 return trait.userInterfaceStyle == .dark
-                    ? UIColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1)
-                    : UIColor(red: 0.09, green: 0.63, blue: 0.35, alpha: 1)
+                    ? UIColor(red: 0.09, green: 0.72, blue: 0.50, alpha: 1)
+                    : UIColor(red: 0.055, green: 0.608, blue: 0.431, alpha: 1)
             } else {
                 return trait.userInterfaceStyle == .dark
                     ? UIColor(red: 1.0, green: 0.36, blue: 0.36, alpha: 1)
@@ -35,8 +35,8 @@ enum MarketTheme {
                     : UIColor(red: 0.90, green: 0.27, blue: 0.27, alpha: 1)
             } else {
                 return trait.userInterfaceStyle == .dark
-                    ? UIColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1)
-                    : UIColor(red: 0.09, green: 0.63, blue: 0.35, alpha: 1)
+                    ? UIColor(red: 0.09, green: 0.72, blue: 0.50, alpha: 1)
+                    : UIColor(red: 0.055, green: 0.608, blue: 0.431, alpha: 1)
             }
         }
     }
@@ -53,6 +53,26 @@ enum MarketTheme {
         .systemGroupedBackground
     }
 
+    /// 统一股票搜索框样式（圆角胶囊 + 主题色边框 + 小号 13pt 占位文案）
+    static func styleStockSearchBar(_ searchBar: UISearchBar, placeholder: String) {
+        searchBar.searchBarStyle = .minimal
+        searchBar.tintColor = primaryColor
+        let tf = searchBar.searchTextField
+        tf.font = .systemFont(ofSize: 13.5, weight: .regular)
+        tf.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: UIColor.tertiaryLabel,
+            ]
+        )
+        tf.backgroundColor = cardBackground
+        tf.layer.cornerRadius = 18
+        tf.layer.borderWidth = 1.2
+        tf.layer.borderColor = primaryColor.cgColor
+        tf.clipsToBounds = true
+    }
+
     static var cardBackground: UIColor {
         .secondarySystemGroupedBackground
     }
@@ -67,6 +87,15 @@ enum MarketTheme {
 
     static var primarySoftBackground: UIColor {
         AppTheme.primaryColor.withAlphaComponent(0.14)
+    }
+
+    /// 停牌 / 平盘统一灰底胶囊色（图6）
+    static var suspendedGrayColor: UIColor {
+        UIColor { tc in
+            tc.userInterfaceStyle == .dark
+                ? UIColor(red: 0.36, green: 0.38, blue: 0.41, alpha: 1.0)
+                : UIColor(red: 0.62, green: 0.63, blue: 0.64, alpha: 1.0)
+        }
     }
 
     static func changeColor(for value: Double) -> UIColor {
@@ -242,6 +271,29 @@ enum MarketRegion: String, Codable {
         }
     }
 
+    /// 当日是否仍处于盘中交易日时段（含午间休市，仅收盘后返回 false），用于控制分时图横轴按全天槽位比例绘制，避免午休时把上午半天拉满整条曲线
+    func isIntradaySessionInProgress(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        switch self {
+        case .cnSH, .cnSZ:
+            let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2 && weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 570 && mins < 900 // 09:30 ~ 15:00（含 11:30~13:00 午间休市）
+        case .hk:
+            let tz = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2 && weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 570 && mins < 960 // 09:30 ~ 16:00（含 12:00~13:00 午间休市）
+        default:
+            return isTradingNow(now: now)
+        }
+    }
+
     /// 自动根据当前当地时间（含美东时区自动夏令时）生成交易/收盘状态文案
     func currentSessionStatusText(now: Date = Date()) -> String {
         switch self {
@@ -293,11 +345,12 @@ enum MarketRegion: String, Codable {
             let comps = cal.dateComponents(in: tz, from: now)
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if weekday == 1 || weekday == 7 { return "已收盘 美东16:00" }
-            if mins >= 570 && mins <= 960 { return "交易中 美东" }
-            if mins >= 240 && mins < 570 { return "盘前 美东" }
-            if mins > 960 && mins <= 1200 { return "盘后 美东" }
-            return "已收盘 美东16:00"
+            let hm = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+            if weekday == 7 || (weekday == 1 && mins < 1200) { return "已收盘 美东16:00" }
+            if mins >= 570 && mins <= 960 { return "盘中 \(hm) 美东" }
+            if mins >= 240 && mins < 570 { return "盘前 \(hm) 美东" }
+            if mins > 960 && mins <= 1200 { return "盘后 \(hm) 美东" }
+            return "夜盘 \(hm) 美东"
 
         case .jp:
             return isTradingNow(now: now) ? "交易中 东京" : "已收盘 东京15:30"
@@ -334,13 +387,78 @@ struct MarketQuote: Codable, Equatable, Identifiable {
     var peText: String
     var marketCapText: String
     var customStatusText: String?
+    var isSuspended: Bool?
+
+    var isSuspendedNow: Bool {
+        isSuspended == true
+    }
+
+    /// A 股场内 ETF / LOF（0.001 元最小变动单位，价格展示 3 位小数）
+    var isExchangeETF: Bool {
+        guard region == .cnSH || region == .cnSZ else { return false }
+        let c = code.filter(\.isNumber)
+        return c.hasPrefix("51") || c.hasPrefix("56") || c.hasPrefix("58")
+            || c.hasPrefix("159") || c.hasPrefix("16") || c.hasPrefix("50")
+    }
+
+    /// 海外大盘指数（英/欧/日/韩/澳等）与美股指数本地交易时区（自动处理冬令时/夏令时）
+    var globalIndexSchedule: (tzIdentifier: String, tzLabel: String, startHM: String, endHM: String, slots: Int)? {
+        let upper = code.uppercased()
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "^", with: "")
+        switch upper {
+        case "FTSE", "UKX":
+            return ("Europe/London", "伦敦时间", "08:00", "16:30", 510)
+        case "GDAXI", "DAX":
+            return ("Europe/Berlin", "法兰克福时间", "09:00", "17:30", 510)
+        case "FCHI", "CAC":
+            return ("Europe/Paris", "巴黎时间", "09:00", "17:30", 510)
+        case "SX5E", "STOXX50E":
+            return ("Europe/Berlin", "欧洲中部时间", "09:00", "17:30", 510)
+        case "N225", "NI225":
+            return ("Asia/Tokyo", "东京时间", "09:00", "15:30", 390)
+        case "KS11", "KOSPI":
+            return ("Asia/Seoul", "首尔时间", "09:00", "15:30", 390)
+        case "AS51", "AXJO":
+            return ("Australia/Sydney", "悉尼时间", "10:00", "16:00", 360)
+        case "SENSEX", "BSESN":
+            return ("Asia/Kolkata", "孟买时间", "09:15", "15:30", 375)
+        case "TWII":
+            return ("Asia/Taipei", "台北时间", "09:00", "13:30", 270)
+        case "DJI", "DJIA", "IXIC", "INX", "SPX", "NDX", "NDX100":
+            return ("America/New_York", "美东时间", "09:30", "16:00", 390)
+        default:
+            return nil
+        }
+    }
+
+    /// 是否为美股大盘指数（图3：道琼斯/纳斯达克/标普500/纳斯达克100）
+    var isUSMajorIndex: Bool {
+        let upper = code.uppercased().replacingOccurrences(of: ".", with: "")
+        return (region == .us && kind == .index)
+            || ["DJI", "DJIA", "IXIC", "INX", "SPX", "NDX", "NDX100"].contains(upper)
+    }
+
+    /// 是否为中国大 A 指数（图8：上证指数/深证成指/创业板指/沪深300等）
+    var isCNMajorIndex: Bool {
+        (region == .cnSH || region == .cnSZ) && kind == .index
+    }
+
+    /// 是否为海外非美股大盘指数（图2/4/5：英国富时100/韩国KOSPI/日经225/德国DAX等，不含大A）
+    var isOverseasMajorIndex: Bool {
+        guard !isUSMajorIndex, !isUSFuture else { return false }
+        if region == .cnSH || region == .cnSZ || region == .hk { return false }
+        return globalIndexSchedule != nil || (kind == .index && (region == .jp || region == .kr || region == .commodity))
+    }
 
     var statusText: String {
         customStatusText ?? region.currentSessionStatusText()
     }
 
     var priceDecimals: Int {
-        kind == .fund ? 4 : 2
+        if kind == .fund { return 4 }
+        if isExchangeETF { return 3 }
+        return 2
     }
 
     var formattedPrice: String {
@@ -864,4 +982,98 @@ struct FundDetailBundle {
     let buyFeeDiscountText: String
     let buyFeeRows: [FundRuleFeeRow]
     let sellFeeRows: [FundRuleFeeRow]
+}
+
+/// 美股 23 小时分时时段（对齐图4：自动切换 / 盘前 / 盘中 / 盘后 / 夜盘 / 全部分时）
+enum USMarketSession: String, CaseIterable {
+    case auto = "自动切换"
+    case preMarket = "盘前分时"
+    case regular = "盘中分时"
+    case postMarket = "盘后分时"
+    case overnight = "夜盘分时"
+    case all = "全部分时"
+
+    var shortTabTitle: String {
+        switch self {
+        case .auto: return Self.currentLiveSession().shortTabTitle
+        case .preMarket: return "盘前"
+        case .regular: return "盘中"
+        case .postMarket: return "盘后"
+        case .overnight: return "夜盘"
+        case .all: return "全部"
+        }
+    }
+
+    var axisLabels: [String] {
+        switch self {
+        case .auto: return Self.currentLiveSession().axisLabels
+        case .preMarket: return ["04:00", "美东时间", "09:30"]
+        case .regular: return ["09:30", "美东时间", "16:00"]
+        case .postMarket: return ["16:00", "美东时间", "20:00"]
+        case .overnight: return ["20:00", "美东时间", "04:00"]
+        case .all: return ["20:00", "04:00", "美东时间", "20:00"]
+        }
+    }
+
+    var totalSlots: Int {
+        switch self {
+        case .auto: return Self.currentLiveSession().totalSlots
+        case .preMarket: return 330
+        case .regular: return 390
+        case .postMarket: return 240
+        case .overnight: return 480
+        case .all: return 1440
+        }
+    }
+
+    static func isWeekend(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        let tz = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -5 * 3600)!
+        let comps = cal.dateComponents(in: tz, from: now)
+        let weekday = comps.weekday ?? 2
+        let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        // 周五 20:00 后、周六全天、周日 20:00 前为休市周末
+        if weekday == 7 { return true }
+        if weekday == 6, mins >= 1200 { return true }
+        if weekday == 1, mins < 1200 { return true }
+        return false
+    }
+
+    static func currentETMinutes(now: Date = Date()) -> Int {
+        let cal = Calendar(identifier: .gregorian)
+        let tz = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -5 * 3600)!
+        let comps = cal.dateComponents(in: tz, from: now)
+        return (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+    }
+
+    static func currentLiveSession(now: Date = Date()) -> USMarketSession {
+        if isWeekend(now: now) { return .regular }
+        let mins = currentETMinutes(now: now)
+        if mins >= 240, mins < 570 { return .preMarket }
+        if mins >= 570, mins <= 960 { return .regular }
+        if mins > 960, mins < 1200 { return .postMarket }
+        return .overnight
+    }
+}
+
+extension MarketQuote {
+    /// 是否为美股指期货（23 小时连续交易，支持夜盘/全时段分时）
+    var isUSFuture: Bool {
+        let upper = code.uppercased()
+        return ["NQ00Y", "YM00Y", "ES00Y", "NQ", "YM", "ES", "NQMAIN", "YMMAIN", "ESMAIN"].contains(upper)
+    }
+
+    /// 是否支持美股 23 小时分时下拉（美股个股/ETF 及美股指期货统一支持）
+    var supportsUSExtendedSessions: Bool {
+        (region == .us && kind != .index) || isUSFuture
+    }
+}
+
+/// 美股盘前 / 盘后 / 夜盘实时扩展报价（自选行下方与详情顶部展示）
+struct USExtendedQuote: Equatable {
+    let sessionTag: String // "盘前" / "盘后" / "夜盘"
+    let price: Double
+    let change: Double
+    let changePercent: Double
+    let timeText: String // 美东时间 e.g. "20:00"
 }

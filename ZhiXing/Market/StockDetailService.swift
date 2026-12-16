@@ -133,29 +133,238 @@ final class StockDetailService {
         return ("sh510300", "沪深300ETF", "重仓该股")
     }
 
+    private func matchedTrackedIndex(for quote: MarketQuote) -> (id: String, name: String)? {
+        guard quote.isExchangeETF else { return nil }
+        let n = quote.name
+        if n.contains("纳指") || n.contains("纳斯达克") { return ("us.NDX", "纳斯达克100") }
+        if n.contains("标普500") || n.contains("标普") { return ("us.INX", "标普500") }
+        if n.contains("道琼斯") { return ("us.DJI", "道琼斯") }
+        if n.contains("恒生科技") { return ("hkHSTECH", "恒生科技") }
+        if n.contains("恒生") || n.contains("H股") { return ("hkHSI", "恒生指数") }
+        if n.contains("日经") { return ("em_100_N225", "日经225") }
+        if n.contains("沪深300") { return ("sh000300", "沪深300") }
+        if n.contains("中证500") { return ("sh000905", "中证500") }
+        if n.contains("中证1000") { return ("sh000852", "中证1000") }
+        if n.contains("上证50") { return ("sh000016", "上证50") }
+        if n.contains("科创50") { return ("sh000688", "科创50") }
+        if n.contains("创业板") { return ("sz399006", "创业板指") }
+        if n.contains("红利") { return ("sh000922", "中证红利") }
+        return nil
+    }
+
+    private func matchedOverseasRelatedFund(for quote: MarketQuote) -> (id: String, name: String, isOpenFund: Bool)? {
+        let upper = quote.code.uppercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: "^", with: "")
+        switch upper {
+        case "FTSE", "UKX": return ("539003", "建信富时100指数(QDII)", true)
+        case "KS11", "KOSPI": return ("sh513310", "中韩半导体ETF", false)
+        case "N225", "NI225": return ("sh513520", "日经ETF", false)
+        case "GDAXI", "DAX": return ("sh513030", "德国ETF", false)
+        case "FCHI", "CAC": return ("sh513080", "法国CAC40ETF", false)
+        default: return nil
+        }
+    }
+
+    private func fetchGlobalIndexPankou(for quote: MarketQuote, fallback: StockPankouDetail, completion: @escaping (StockPankouDetail) -> Void) {
+        let sym = MarketService.shared.yahooSymbol(for: quote)
+        guard let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=2d")
+        else {
+            DispatchQueue.main.async { completion(fallback) }
+            return
+        }
+        let group = DispatchGroup()
+        var yahooData: Data?
+        var relFundPriceText: String?
+        var relFundPct: Double?
+        let relFund = matchedOverseasRelatedFund(for: quote)
+
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+        group.enter()
+        session.zxDataTask(with: req) { data, _, _ in
+            yahooData = data
+            group.leave()
+        }.resume()
+
+        if let rf = relFund {
+            if rf.isOpenFund, let fUrl = URL(string: "https://hq.sinajs.cn/list=f_\(rf.id)") {
+                var sReq = URLRequest(url: fUrl, timeoutInterval: 4)
+                sReq.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+                group.enter()
+                session.zxDataTask(with: sReq) { data, _, _ in
+                    if let data {
+                        let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                        let text = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                        if let s = text.firstIndex(of: "\""), let e = text.lastIndex(of: "\""), s < e {
+                            let parts = String(text[text.index(after: s) ..< e]).components(separatedBy: ",")
+                            if parts.count > 3, let nav = Double(parts[1]), let prev = Double(parts[3]), nav > 0, prev > 0 {
+                                relFundPriceText = String(format: "%.4f", nav)
+                                relFundPct = (nav - prev) / prev * 100.0
+                            }
+                        }
+                    }
+                    group.leave()
+                }.resume()
+            } else if let tUrl = URL(string: "https://qt.gtimg.cn/q=\(rf.id)") {
+                group.enter()
+                session.zxDataTask(with: tUrl) { data, _, _ in
+                    if let data {
+                        let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                        let text = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                        if let s = text.firstIndex(of: "\""), let e = text.lastIndex(of: "\""), s < e {
+                            let parts = String(text[text.index(after: s) ..< e]).components(separatedBy: "~")
+                            if parts.count > 32, let px = Double(parts[3]), px > 0 {
+                                relFundPriceText = String(format: "%.3f", px)
+                                relFundPct = Double(parts[32]) ?? 0
+                            }
+                        }
+                    }
+                    group.leave()
+                }.resume()
+            }
+        }
+
+        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion(fallback) }
+                return
+            }
+            var detail = fallback
+            if let data = yahooData,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let chart = root["chart"] as? [String: Any],
+               let arr = chart["result"] as? [[String: Any]],
+               let first = arr.first,
+               let meta = first["meta"] as? [String: Any]
+            {
+                let quoteObj = (first["indicators"] as? [String: Any]).flatMap { ($0["quote"] as? [[String: Any]])?.first }
+                let prev = self.num(meta["previousClose"])
+                    ?? self.num(meta["chartPreviousClose"])
+                    ?? quote.prevClose
+                let high = self.num(meta["regularMarketDayHigh"]) ?? quote.high
+                let low = self.num(meta["regularMarketDayLow"]) ?? quote.low
+                let open = self.num(meta["regularMarketOpen"])
+                    ?? (quoteObj?["open"] as? [Any])?.compactMap { self.num($0) }.last
+                    ?? quote.open
+                var vol = self.num(meta["regularMarketVolume"]) ?? 0
+                if vol <= 0, let vols = quoteObj?["volume"] as? [Any] {
+                    vol = vols.compactMap { self.num($0) }.last(where: { $0 > 0 }) ?? 0
+                }
+                let w52H = self.num(meta["fiftyTwoWeekHigh"]).flatMap { $0 > 0 ? $0 : nil }
+                let w52L = self.num(meta["fiftyTwoWeekLow"]).flatMap { $0 > 0 ? $0 : nil }
+                detail.isLive = true
+                if prev > 0 { detail.prevClose = prev }
+                if high > 0 { detail.high = high }
+                if low > 0 { detail.low = low }
+                if open > 0 { detail.open = open }
+                if vol > 0 { detail.volumeText = self.formatShares(vol) } else { detail.volumeText = "--" }
+                detail.amountText = "--"
+                detail.amplitudeText = self.calcAmplitude(high: detail.high, low: detail.low, prev: detail.prevClose)
+                detail.fiftyTwoWeekHigh = w52H
+                detail.fiftyTwoWeekLow = w52L
+            }
+            if let rf = relFund, let pct = relFundPct {
+                detail.relatedETFId = rf.isOpenFund ? "fund_\(rf.id)" : rf.id
+                detail.relatedETFName = rf.name
+                detail.relatedETFChangePct = pct
+                detail.relatedETFWeightText = relFundPriceText
+            }
+            DispatchQueue.main.async { completion(detail) }
+        }
+    }
+
     func fetchPankouDetail(for quote: MarketQuote, completion: @escaping (StockPankouDetail) -> Void) {
         let fallback = makeFallbackPankou(for: quote)
+        if quote.isOverseasMajorIndex {
+            fetchGlobalIndexPankou(for: quote, fallback: fallback, completion: completion)
+            return
+        }
         guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us") else {
             DispatchQueue.main.async { completion(fallback) }
             return
         }
 
         let ahMatch = matchedAHPair(for: quote.id)
-        let etfMatch = matchedRelatedETF(for: quote)
-        var queryIds = [quote.id]
+        let etfMatch = quote.isExchangeETF ? nil : matchedRelatedETF(for: quote)
+        let trackIdxMatch = matchedTrackedIndex(for: quote)
+        var tencentMainId = quote.id
+        if quote.isUSMajorIndex {
+            switch quote.id {
+            case "usDJI": tencentMainId = "us.DJI"
+            case "usIXIC": tencentMainId = "us.IXIC"
+            case "usINX": tencentMainId = "us.INX"
+            case "usNDX": tencentMainId = "us.NDX"
+            default: break
+            }
+        }
+        var queryIds = [tencentMainId]
         if let ah = ahMatch {
             queryIds.append(ah.pairId)
             queryIds.append("whHKDCNY")
         }
         if let etf = etfMatch { queryIds.append(etf.id) }
+        if let ti = trackIdxMatch, !ti.id.hasPrefix("em_") { queryIds.append(ti.id) }
 
         guard let url = URL(string: "https://qt.gtimg.cn/q=\(queryIds.joined(separator: ","))") else {
             DispatchQueue.main.async { completion(fallback) }
             return
         }
 
-        session.zxDataTask(with: url) { [weak self] data, _, _ in
-            guard let self, let data else {
+        let group = DispatchGroup()
+        var tencentData: Data?
+        var sinaAccNavText: String?
+        var etfTrackErrText: String?
+
+        group.enter()
+        session.zxDataTask(with: url) { data, _, _ in
+            tencentData = data
+            group.leave()
+        }.resume()
+
+        // A股 ETF 并行拉取新浪基金净值接口（累计净值）与天天基金 F10（年化跟踪误差）
+        if quote.isExchangeETF {
+            let pCode = pureCode(for: quote)
+            if let sinaURL = URL(string: "https://hq.sinajs.cn/list=f_\(pCode)") {
+                var sReq = URLRequest(url: sinaURL, timeoutInterval: 4)
+                sReq.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+                group.enter()
+                session.zxDataTask(with: sReq) { data, _, _ in
+                    if let data {
+                        let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                        let text = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                        if let s = text.firstIndex(of: "\""), let e = text.lastIndex(of: "\""), s < e {
+                            let parts = String(text[text.index(after: s) ..< e]).components(separatedBy: ",")
+                            if parts.count > 2, let acc = Double(parts[2]), acc > 0 {
+                                sinaAccNavText = String(format: "%.4f", acc)
+                            }
+                        }
+                    }
+                    group.leave()
+                }.resume()
+            }
+            if let f10URL = URL(string: "https://fundf10.eastmoney.com/tsdata_\(pCode).html") {
+                var fReq = URLRequest(url: f10URL, timeoutInterval: 4)
+                fReq.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+                group.enter()
+                session.zxDataTask(with: fReq) { data, _, _ in
+                    if let data, let html = String(data: data, encoding: .utf8),
+                       let errRange = html.range(of: "年化跟踪误差")
+                    {
+                        let tail = String(html[errRange.upperBound ..< html.index(errRange.upperBound, offsetBy: min(400, html.distance(from: errRange.upperBound, to: html.endIndex)))])
+                        if let regex = try? NSRegularExpression(pattern: ">([0-9]+\\.[0-9]+%)<"),
+                           let match = regex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+                           let r = Range(match.range(at: 1), in: tail)
+                        {
+                            etfTrackErrText = String(tail[r])
+                        }
+                    }
+                    group.leave()
+                }.resume()
+            }
+        }
+
+        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+            guard let self, let data = tencentData else {
                 DispatchQueue.main.async { completion(fallback) }
                 return
             }
@@ -175,7 +384,11 @@ final class StockDetailService {
                 parsedMap[key] = body.components(separatedBy: "~")
             }
 
-            guard let f = parsedMap[quote.id], f.count > 45 else {
+            guard let f = parsedMap[tencentMainId] ?? parsedMap[quote.id], f.count > 45 else {
+                if quote.isUSMajorIndex {
+                    self.fetchGlobalIndexPankou(for: quote, fallback: fallback, completion: completion)
+                    return
+                }
                 DispatchQueue.main.async { completion(fallback) }
                 return
             }
@@ -292,6 +505,58 @@ final class StockDetailService {
                 }
             }
 
+            // 解析停牌标志（腾讯字段 40 == "S"）
+            if f.count > 40 {
+                detail.isSuspended = f[40].trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "S"
+            }
+
+            // 美股大盘指数：总量单位为股、52周高/低取字段 48/49
+            if quote.isUSMajorIndex {
+                if volRaw > 0 { detail.volumeText = self.formatShares(volRaw) }
+                if f.count > 49 {
+                    detail.fiftyTwoWeekHigh = Double(f[48])
+                    detail.fiftyTwoWeekLow = Double(f[49])
+                }
+            }
+
+            // A 股场内 ETF 实时盘口指标（规模 / 溢价率 / 单位净值 / 累计净值 / 基金份额 / IOPV / 跟踪指数）
+            if quote.isExchangeETF {
+                let sharesRaw = f.count > 72 ? (Double(f[72]) ?? 0) : 0
+                let premPct = f.count > 77 ? Double(f[77]) : nil
+                let iopv = f.count > 78 ? Double(f[78]) : nil
+                let unitNav = f.count > 81 ? Double(f[81]) : nil
+                if sharesRaw > 0 {
+                    detail.etfSharesText = self.formatYi(sharesRaw)
+                }
+                if let u = unitNav, u > 0 {
+                    detail.etfUnitNavText = String(format: "%.4f", u)
+                    if sharesRaw > 0 {
+                        detail.etfScaleText = self.formatYi(sharesRaw * u)
+                    }
+                } else if totalCapYi > 0 {
+                    detail.etfScaleText = self.formatYi(totalCapYi * 1e8)
+                }
+                if let acc = sinaAccNavText {
+                    detail.etfAccNavText = acc
+                }
+                if let io = iopv, io > 0 {
+                    detail.etfIOPVText = String(format: "%.4f", io)
+                }
+                if let prem = premPct {
+                    detail.etfPremiumPct = prem
+                }
+                if let err = etfTrackErrText {
+                    detail.etfTrackErrorText = err
+                }
+                if let ti = trackIdxMatch {
+                    detail.etfTrackIndexId = ti.id
+                    detail.etfTrackIndexName = ti.name
+                    if let tf = parsedMap[ti.id], tf.count > 32, let pct = Double(tf[32]) {
+                        detail.etfTrackIndexPct = pct
+                    }
+                }
+            }
+
             // 解析关联 ETF 基金
             if let etf = etfMatch, let ef = parsedMap[etf.id], ef.count > 32 {
                 let etfPct = Double(ef[32]) ?? 0
@@ -302,7 +567,7 @@ final class StockDetailService {
             }
 
             DispatchQueue.main.async { completion(detail) }
-        }.resume()
+        }
     }
 
     /// 拉取近 N 年的真实 AH 比价走势（1年用日K，3/5/10年用周K，按实时港元汇率计算比价）
@@ -365,6 +630,341 @@ final class StockDetailService {
         return "所属行业"
     }
 
+    /// 拉取美股跨市场联动报价（韩股/港股/台股等）+ 美股盘前/盘后/夜盘可展开明细（未到时段不展示，图5）
+    func fetchUSCrossMarketAndExtendedSessions(
+        for quote: MarketQuote,
+        completion: @escaping (CrossMarketQuoteLink?, [USExtendedSessionRow]) -> Void
+    ) {
+        let sym = quote.code.uppercased()
+            .replacingOccurrences(of: ".US", with: "")
+            .replacingOccurrences(of: ".OQ", with: "")
+            .replacingOccurrences(of: ".N", with: "")
+            .replacingOccurrences(of: ".O", with: "")
+
+        let crossHKMap: [String: (id: String, code: String, name: String)] = [
+            "BABA": ("hk09988", "09988", "阿里巴巴-W"),
+            "JD": ("hk09618", "09618", "京东集团-SW"),
+            "BIDU": ("hk09888", "09888", "百度集团-SW"),
+            "NTES": ("hk09999", "09999", "网易-S"),
+            "TCOM": ("hk09961", "09961", "携程集团-S"),
+            "BILI": ("hk09626", "09626", "哔哩哔哩-W"),
+            "NIO": ("hk09866", "09866", "蔚来-SW"),
+            "LI": ("hk02015", "02015", "理想汽车-W"),
+            "XPEV": ("hk09868", "09868", "小鹏汽车-W"),
+            "ZTO": ("hk02057", "02057", "中通快递-W"),
+            "YUMC": ("hk09987", "09987", "百胜中国"),
+            "BEKE": ("hk02423", "02423", "贝壳-W"),
+            "MNSO": ("hk09896", "09896", "名创优品"),
+            "TME": ("hk01698", "01698", "腾讯音乐-SW"),
+            "WB": ("hk09898", "09898", "微博-SW"),
+        ]
+
+        let group = DispatchGroup()
+        var crossLink: CrossMarketQuoteLink?
+        var yahooPostRow: USExtendedSessionRow?
+        var yahooPreRow: USExtendedSessionRow?
+        var sinaNightRow: USExtendedSessionRow?
+
+        // 1. 跨市场联动报价
+        if quote.region == .us, let hk = crossHKMap[sym],
+           let url = URL(string: "https://qt.gtimg.cn/q=\(hk.id)")
+        {
+            group.enter()
+            session.zxDataTask(with: url) { data, _, _ in
+                defer { group.leave() }
+                guard let data else { return }
+                let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                let text = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                if let s = text.firstIndex(of: "\""), let e = text.lastIndex(of: "\""), s < e {
+                    let f = String(text[text.index(after: s) ..< e]).components(separatedBy: "~")
+                    if f.count > 32, let px = Double(f[3]), px > 0 {
+                        let prev = Double(f[4]) ?? px
+                        let pct = Double(f[32]) ?? (prev > 0 ? (px - prev) / prev * 100 : 0)
+                        let target = MarketQuote(
+                            id: hk.id, code: hk.code, name: hk.name, shortName: hk.name, kind: .stock, region: .hk,
+                            price: px, prevClose: prev, open: Double(f[5]) ?? px, high: Double(f[33]) ?? px, low: Double(f[34]) ?? px,
+                            change: px - prev, changePercent: pct, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+                        )
+                        crossLink = CrossMarketQuoteLink(
+                            marketTitle: "港股报价",
+                            targetQuote: target,
+                            priceText: String(format: "%.2f", px),
+                            changePercent: pct
+                        )
+                    }
+                }
+            }.resume()
+        } else if quote.region == .us, sym == "SKHY" || sym == "HXSCL" || sym == "TSM" {
+            let (ySym, mTitle, targetId, targetCode, targetName, targetReg, decimals): (String, String, String, String, String, MarketRegion, Int) =
+                (sym == "TSM")
+                    ? ("2330.TW", "台股报价", "em_100_2330", "2330.TW", "台积电(台股)", .commodity, 2)
+                    : ("000660.KS", "韩股报价", "em_100_000660", "000660.KS", "SK海力士(韩股)", .kr, 0)
+            if let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+               let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=2d")
+            {
+                var req = URLRequest(url: url, timeoutInterval: 5)
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+                group.enter()
+                session.zxDataTask(with: req) { [weak self] data, _, _ in
+                    defer { group.leave() }
+                    guard let self, let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let chart = root["chart"] as? [String: Any],
+                          let arr = chart["result"] as? [[String: Any]],
+                          let meta = arr.first?["meta"] as? [String: Any],
+                          let px = self.num(meta["regularMarketPrice"]), px > 0
+                    else { return }
+                    let prev = self.num(meta["previousClose"]) ?? self.num(meta["chartPreviousClose"]) ?? px
+                    let pct = prev > 0 ? (px - prev) / prev * 100.0 : 0
+                    let target = MarketQuote(
+                        id: targetId, code: targetCode, name: targetName, shortName: targetName, kind: .stock, region: targetReg,
+                        price: px, prevClose: prev, open: px, high: px, low: px, change: px - prev, changePercent: pct,
+                        volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+                    )
+                    crossLink = CrossMarketQuoteLink(
+                        marketTitle: mTitle,
+                        targetQuote: target,
+                        priceText: decimals == 0 ? String(format: "%.0f", px) : String(format: "%.2f", px),
+                        changePercent: pct
+                    )
+                }.resume()
+            }
+        }
+
+        guard quote.region == .us, quote.kind != .index else {
+            group.notify(queue: .main) { completion(crossLink, []) }
+            return
+        }
+
+        let live = USMarketSession.currentLiveSession()
+        let isWeekend = USMarketSession.isWeekend()
+
+        // 2. 新浪美股 gb_ 实时夜盘/盘后/盘前快照（含最高/最低/成交额/成交量）
+        if let sUrl = URL(string: "https://hq.sinajs.cn/list=gb_\(sym.lowercased())") {
+            var req = URLRequest(url: sUrl, timeoutInterval: 4)
+            req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+            group.enter()
+            session.zxDataTask(with: req) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self, let data else { return }
+                let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+                let text = String(data: data, encoding: String.Encoding(rawValue: enc)) ?? ""
+                if let s = text.firstIndex(of: "\""), let e = text.lastIndex(of: "\""), s < e {
+                    let f = String(text[text.index(after: s) ..< e]).components(separatedBy: ",")
+                    if f.count > 36, let extPx = Double(f[21]), extPx > 0 {
+                        let regPx = Double(f[1]) ?? quote.price
+                        let pct = Double(f[22]) ?? (regPx > 0 ? (extPx - regPx) / regPx * 100.0 : 0)
+                        let chg = Double(f[23]) ?? (extPx - regPx)
+                        let rawTime = f[24]
+                        var hhmm = ""
+                        let parts = rawTime.components(separatedBy: " ").filter { !$0.isEmpty }
+                        for p in parts where p.contains(":") {
+                            let isPM = p.uppercased().hasSuffix("PM")
+                            let isAM = p.uppercased().hasSuffix("AM")
+                            let clean = p.replacingOccurrences(of: "PM", with: "").replacingOccurrences(of: "AM", with: "")
+                            let hm = clean.components(separatedBy: ":")
+                            if hm.count == 2, var h = Int(hm[0]), let m = Int(hm[1]) {
+                                if isPM, h < 12 { h += 12 }
+                                if isAM, h == 12 { h = 0 }
+                                hhmm = String(format: "%02d:%02d", h, m)
+                            }
+                        }
+                        let hi = Double(f[31]) ?? extPx
+                        let lo = Double(f[32]) ?? extPx
+                        let amt = Double(f[33]) ?? 0
+                        let vol = Double(f[36]) ?? 0
+                        let tag: String = {
+                            switch live {
+                            case .preMarket: return "盘前"
+                            case .postMarket: return "盘后"
+                            case .overnight: return "夜盘"
+                            default: return "盘后"
+                            }
+                        }()
+                        sinaNightRow = USExtendedSessionRow(
+                            sessionTag: tag,
+                            price: extPx,
+                            change: chg,
+                            changePercent: pct,
+                            timeText: hhmm.isEmpty ? "美东" : "\(hhmm) 美东",
+                            high: hi > 0 ? hi : extPx,
+                            low: lo > 0 ? lo : extPx,
+                            amountText: amt > 0 ? self.formatYi(amt) : "--",
+                            volumeText: vol > 0 ? "\(self.formatShares(vol))股" : "--"
+                        )
+                    }
+                }
+            }.resume()
+        }
+
+        // 3. Yahoo 盘前 & 盘后真实最高/最低/成交量/成交额
+        if let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let yUrl = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1m&range=1d&includePrePost=true")
+        {
+            var req = URLRequest(url: yUrl, timeoutInterval: 5)
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+            group.enter()
+            session.zxDataTask(with: req) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self, let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let chart = root["chart"] as? [String: Any],
+                      let arr = chart["result"] as? [[String: Any]],
+                      let first = arr.first,
+                      let meta = first["meta"] as? [String: Any],
+                      let timestamps = first["timestamp"] as? [Int],
+                      let indicators = first["indicators"] as? [String: Any],
+                      let qObj = (indicators["quote"] as? [[String: Any]])?.first,
+                      let closes = qObj["close"] as? [Any]
+                else { return }
+                let highs = qObj["high"] as? [Any] ?? []
+                let lows = qObj["low"] as? [Any] ?? []
+                let vols = qObj["volume"] as? [Any] ?? []
+                let regPrice = self.num(meta["regularMarketPrice"]) ?? quote.price
+                let prevClose = self.num(meta["chartPreviousClose"]) ?? quote.prevClose
+                var etCal = Calendar(identifier: .gregorian)
+                etCal.timeZone = TimeZone(identifier: "America/New_York") ?? TimeZone(secondsFromGMT: -18000)!
+
+                var preLast = 0.0, preHi = 0.0, preLo = Double.greatestFiniteMagnitude, preVol = 0.0, preAmt = 0.0
+                var preLastHM = "09:30"
+                var postLast = 0.0, postHi = 0.0, postLo = Double.greatestFiniteMagnitude, postVol = 0.0, postAmt = 0.0
+                var postLastHM = "20:00"
+
+                let n = min(timestamps.count, closes.count)
+                for i in 0 ..< n {
+                    guard let c = self.num(closes[i]), c > 0 else { continue }
+                    let dt = Date(timeIntervalSince1970: TimeInterval(timestamps[i]))
+                    let comps = etCal.dateComponents([.hour, .minute], from: dt)
+                    let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                    let h = (i < highs.count ? self.num(highs[i]) : nil) ?? c
+                    let l = (i < lows.count ? self.num(lows[i]) : nil) ?? c
+                    let v = (i < vols.count ? self.num(vols[i]) : nil) ?? 0
+                    let hm = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+                    if m >= 240, m < 570 {
+                        preLast = c; preHi = max(preHi, h); preLo = min(preLo, l); preVol += v; preAmt += c * v; preLastHM = hm
+                    } else if m >= 960, m < 1200 {
+                        postLast = c; postHi = max(postHi, h); postLo = min(postLo, l); postVol += v; postAmt += c * v; postLastHM = hm
+                    }
+                }
+
+                if preLast > 0 {
+                    let chg = preLast - prevClose
+                    let pct = prevClose > 0 ? chg / prevClose * 100.0 : 0
+                    yahooPreRow = USExtendedSessionRow(
+                        sessionTag: "盘前",
+                        price: preLast,
+                        change: chg,
+                        changePercent: pct,
+                        timeText: (live == .preMarket ? preLastHM : "09:30") + " 美东",
+                        high: preHi > 0 ? preHi : preLast,
+                        low: preLo < Double.greatestFiniteMagnitude ? preLo : preLast,
+                        amountText: preAmt > 0 ? self.formatYi(preAmt) : "--",
+                        volumeText: preVol > 0 ? "\(self.formatShares(preVol))股" : "--"
+                    )
+                }
+                if postLast > 0 {
+                    let chg = postLast - regPrice
+                    let pct = regPrice > 0 ? chg / regPrice * 100.0 : 0
+                    yahooPostRow = USExtendedSessionRow(
+                        sessionTag: "盘后",
+                        price: postLast,
+                        change: chg,
+                        changePercent: pct,
+                        timeText: (live == .postMarket ? postLastHM : "20:00") + " 美东",
+                        high: postHi > 0 ? postHi : postLast,
+                        low: postLo < Double.greatestFiniteMagnitude ? postLo : postLast,
+                        amountText: postAmt > 0 ? self.formatYi(postAmt) : "--",
+                        volumeText: postVol > 0 ? "\(self.formatShares(postVol))股" : "--"
+                    )
+                }
+            }.resume()
+        }
+
+        group.notify(queue: .main) {
+            // 按当前所处美东时段决定展示哪些行（未到时段不展示，进行中或已完成才展示，图5）
+            var rows: [USExtendedSessionRow] = []
+            if isWeekend {
+                if let post = yahooPostRow { rows.append(post) }
+            } else {
+                switch live {
+                case .preMarket:
+                    if let s = sinaNightRow, s.sessionTag == "盘前" { rows.append(s) }
+                    else if let pre = yahooPreRow { rows.append(pre) }
+                case .regular:
+                    if let pre = yahooPreRow { rows.append(pre) }
+                case .postMarket:
+                    if let s = sinaNightRow, s.sessionTag == "盘后" { rows.append(s) }
+                    else if let post = yahooPostRow { rows.append(post) }
+                case .overnight:
+                    if let post = yahooPostRow { rows.append(post) }
+                    if let night = sinaNightRow, night.sessionTag == "夜盘" { rows.append(night) }
+                default:
+                    if let post = yahooPostRow { rows.append(post) }
+                }
+            }
+            completion(crossLink, rows)
+        }
+    }
+
+    /// 拉取 A 股 / ETF 实时逐笔成交明细（腾讯 getMingxiV2，时间倒序，最新在顶部）
+    func fetchRealTimeTicks(
+        for quote: MarketQuote,
+        limit: Int = 80,
+        completion: @escaping ([StockTickItem]) -> Void
+    ) {
+        guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz"),
+              let url = URL(string: "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/dealinfo/getMingxiV2?code=\(quote.id)&limit=\(limit)&direction=1")
+        else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        session.zxDataTask(with: url) { data, _, _ in
+            var items: [StockTickItem] = []
+            if let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let rows = dataObj["data"] as? [String]
+            {
+                for row in rows {
+                    let parts = row.components(separatedBy: "/")
+                    guard parts.count >= 7,
+                          let px = Double(parts[2]), px > 0,
+                          let hands = Int(parts[4])
+                    else { continue }
+                    let rawTime = parts[1]
+                    let hhmm = rawTime.count >= 5 ? String(rawTime.prefix(5)) : rawTime
+                    let dir = parts[6].uppercased()
+                    items.append(StockTickItem(time: hhmm, price: px, hands: hands, direction: dir))
+                }
+            }
+            if !items.isEmpty {
+                DispatchQueue.main.async { completion(items) }
+                return
+            }
+            // 大盘指数无逐笔明细时，自动回退当日真实分时成交序列（时间倒序且不超过当前北京时间，避免 14:50 出现 14:51）
+            self.fetchIntradaySeries(for: quote, isFiveDay: false) { res in
+                let hmFmt = DateFormatter()
+                hmFmt.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+                hmFmt.dateFormat = "HH:mm"
+                let nowHM = hmFmt.string(from: Date())
+                let isLiveCN = quote.region.isTradingNow()
+
+                var fallbackTicks: [StockTickItem] = []
+                let candles = res.candles
+                for i in stride(from: candles.count - 1, through: 0, by: -1) {
+                    let c = candles[i]
+                    guard c.close > 0 else { continue }
+                    if isLiveCN, c.date.count == 5, c.date > nowHM { continue }
+                    let prev = i > 0 ? candles[i - 1].close : res.prevClose
+                    let dir = c.close > prev ? "B" : (c.close < prev ? "S" : "M")
+                    fallbackTicks.append(StockTickItem(time: c.date, price: c.close, hands: Int(c.volume), direction: dir))
+                    if fallbackTicks.count >= limit { break }
+                }
+                completion(fallbackTicks)
+            }
+        }.resume()
+    }
+
     // MARK: - 2. 多周期图表（分时 / 五日 / 日周月K / 分钟K）
 
     struct IntradaySeriesResult {
@@ -372,12 +972,28 @@ final class StockDetailService {
         let prevClose: Double
         let totalSlots: Int
         let axisLabels: [String]
+        let isLiveSession: Bool
+
+        init(
+            candles: [MarketCandle],
+            prevClose: Double,
+            totalSlots: Int,
+            axisLabels: [String],
+            isLiveSession: Bool = true
+        ) {
+            self.candles = candles
+            self.prevClose = prevClose
+            self.totalSlots = totalSlots
+            self.axisLabels = axisLabels
+            self.isLiveSession = isLiveSession
+        }
     }
 
-    /// 优先走腾讯 day/query（毫秒级返回，同时支持「分时」与「含今天的近5日分时」），非沪深港美标的回退东财 trends2/get
+    /// 优先走腾讯 day/query（毫秒级返回，同时支持「分时」与「含今天的近5日分时」）；美股支持 23 小时盘前/盘中/盘后/夜盘/全部分时（Yahoo includePrePost + 腾讯 UsMinute 双保险）
     func fetchIntradaySeries(
         for quote: MarketQuote,
         isFiveDay: Bool,
+        usSession: USMarketSession = .auto,
         completion: @escaping (IntradaySeriesResult) -> Void
     ) {
         let slotsPerDay: Int = {
@@ -390,12 +1006,27 @@ final class StockDetailService {
 
         let defaultLabels: [String] = {
             if isFiveDay { return [] }
+            if quote.supportsUSExtendedSessions { return usSession.axisLabels }
+            if let sched = quote.globalIndexSchedule {
+                return [sched.startHM, sched.tzLabel, sched.endHM]
+            }
             switch quote.region {
             case .hk: return ["09:30", "12:00/13:00", "16:00"]
-            case .us: return ["09:30", "12:45", "16:00"]
+            case .us: return ["09:30", "美东时间", "16:00"]
             default: return ["09:30", "11:30/13:00", "15:00"]
             }
         }()
+
+        if quote.region == .us || quote.id.hasPrefix("em_") || quote.isUSFuture || quote.globalIndexSchedule != nil {
+            fetchUSIntradaySeries(
+                for: quote,
+                isFiveDay: isFiveDay,
+                usSession: quote.supportsUSExtendedSessions ? usSession : .regular,
+                defaultLabels: defaultLabels,
+                completion: completion
+            )
+            return
+        }
 
         if quote.region != .us,
            quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk"),
@@ -461,6 +1092,30 @@ final class StockDetailService {
                     }
 
                     if !allCandles.isEmpty {
+                        // 停牌标的若在盘中停止推送新分钟，用最新价平直补齐至当前盘中进度（图1：停牌是一条线过去的）
+                        if !isFiveDay, quote.region == .cnSH || quote.region == .cnSZ, quote.isSuspendedNow,
+                           quote.region.isTradingNow(), let last = allCandles.last
+                        {
+                            var cal = Calendar(identifier: .gregorian)
+                            cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+                            let comps = cal.dateComponents([.hour, .minute], from: Date())
+                            let m = (comps.hour ?? 9) * 60 + (comps.minute ?? 30)
+                            let elapsed: Int = {
+                                if m < 570 { return 1 }
+                                if m <= 690 { return m - 570 + 1 }
+                                if m < 780 { return 121 }
+                                if m <= 900 { return 121 + (m - 780) }
+                                return 242
+                            }()
+                            while allCandles.count < min(slotsPerDay, elapsed) {
+                                let idx = allCandles.count
+                                let minOfDay = idx <= 120 ? (570 + idx) : (780 + (idx - 121))
+                                let hm = String(format: "%02d:%02d", minOfDay / 60, minOfDay % 60)
+                                allCandles.append(MarketCandle(
+                                    date: hm, open: last.close, close: last.close, high: last.close, low: last.close, volume: 0
+                                ))
+                            }
+                        }
                         let totalSlots = isFiveDay
                             ? max(allCandles.count, daySlotCount * max(1, selectedDays.count))
                             : max(allCandles.count, slotsPerDay)
@@ -468,7 +1123,8 @@ final class StockDetailService {
                             candles: allCandles,
                             prevClose: refPrevClose,
                             totalSlots: totalSlots,
-                            axisLabels: isFiveDay ? dateLabels : defaultLabels
+                            axisLabels: isFiveDay ? dateLabels : defaultLabels,
+                            isLiveSession: !isFiveDay && quote.region.isTradingNow() && !quote.isSuspendedNow
                         )
                         DispatchQueue.main.async { completion(result) }
                         return
@@ -494,6 +1150,571 @@ final class StockDetailService {
             defaultLabels: defaultLabels,
             completion: completion
         )
+    }
+
+    /// 按精确分钟槽位对齐并前向补齐稀疏分钟，确保横轴进度与真实时钟完全一致；首笔成交之前留空(close=0)，避免画出假水平线
+    private func buildAlignedSessionCandles(
+        pointsBySlot: [Int: MarketCandle],
+        totalSlots: Int,
+        endSlot: Int,
+        startMinuteOfDay: Int,
+        seedPrice: Double,
+        padLeadingWithSeed: Bool = false
+    ) -> [MarketCandle] {
+        guard !pointsBySlot.isEmpty, totalSlots > 0 else { return [] }
+        let clampedEnd = max(1, min(totalSlots, endSlot))
+        let firstSlot = pointsBySlot.keys.min() ?? 0
+        var lastPrice = padLeadingWithSeed && seedPrice > 0 ? seedPrice : 0
+        var result: [MarketCandle] = []
+        result.reserveCapacity(clampedEnd)
+        for slot in 0 ..< clampedEnd {
+            let totalMin = (startMinuteOfDay + slot) % 1440
+            let hm = String(format: "%02d:%02d", totalMin / 60, totalMin % 60)
+            if let p = pointsBySlot[slot], p.close > 0 {
+                lastPrice = p.close
+                result.append(MarketCandle(
+                    date: hm,
+                    open: p.open > 0 ? p.open : p.close,
+                    close: p.close,
+                    high: p.high > 0 ? p.high : p.close,
+                    low: p.low > 0 ? p.low : p.close,
+                    volume: p.volume
+                ))
+            } else if slot < firstSlot, !padLeadingWithSeed {
+                result.append(MarketCandle(date: hm, open: 0, close: 0, high: 0, low: 0, volume: 0))
+            } else if lastPrice > 0 {
+                result.append(MarketCandle(
+                    date: hm,
+                    open: lastPrice,
+                    close: lastPrice,
+                    high: lastPrice,
+                    low: lastPrice,
+                    volume: 0
+                ))
+            }
+        }
+        return result
+    }
+
+    /// 拉取 Nasdaq 官方真实美股夜盘分时（20:00~04:00 美东时间，自动兼容 stocks 与 etf）
+    private func fetchNasdaqOvernightPoints(
+        symbol: String,
+        assetClass: String = "stocks",
+        completion: @escaping ([Int: MarketCandle], Double?) -> Void
+    ) {
+        let cleanSym = symbol.uppercased()
+            .replacingOccurrences(of: ".US", with: "")
+            .replacingOccurrences(of: ".OQ", with: "")
+            .replacingOccurrences(of: ".N", with: "")
+            .replacingOccurrences(of: ".O", with: "")
+        guard let enc = cleanSym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.nasdaq.com/api/quote/\(enc)/chart?assetclass=\(assetClass)")
+        else {
+            completion([:], nil)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 5)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        session.zxDataTask(with: req) { [weak self] data, _, _ in
+            guard let self else {
+                completion([:], nil)
+                return
+            }
+            if let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let chart = dataObj["chart"] as? [[String: Any]],
+               !chart.isEmpty
+            {
+                let prevCloseStr = (dataObj["previousClose"] as? String)?
+                    .replacingOccurrences(of: "$", with: "")
+                    .replacingOccurrences(of: ",", with: "")
+                let prevClose = prevCloseStr.flatMap(Double.init)
+                var calUTC = Calendar(identifier: .gregorian)
+                calUTC.timeZone = TimeZone(secondsFromGMT: 0)!
+                var map: [Int: MarketCandle] = [:]
+                for item in chart {
+                    guard let price = self.num(item["y"]), price > 0,
+                          let xMs = self.num(item["x"]), xMs > 0
+                    else { continue }
+                    // Nasdaq chart 的 x 将美东墙钟时间按 UTC 毫秒编码
+                    let dt = Date(timeIntervalSince1970: xMs / 1000.0)
+                    let comps = calUTC.dateComponents([.hour, .minute], from: dt)
+                    let h = comps.hour ?? 0
+                    let m = comps.minute ?? 0
+                    guard h >= 20 || h < 4 else { continue }
+                    let offset = h >= 20 ? (h - 20) * 60 + m : (h + 4) * 60 + m
+                    guard offset >= 0, offset < 480 else { continue }
+                    let hm = String(format: "%02d:%02d", h, m)
+                    map[offset] = MarketCandle(date: hm, open: price, close: price, high: price, low: price, volume: 0)
+                }
+                if !map.isEmpty {
+                    completion(map, prevClose)
+                    return
+                }
+            }
+            if assetClass == "stocks" {
+                self.fetchNasdaqOvernightPoints(symbol: symbol, assetClass: "etf", completion: completion)
+            } else {
+                completion([:], nil)
+            }
+        }.resume()
+    }
+
+    /// 美股 23 小时分时：Yahoo 盘前/盘中/盘后 + Nasdaq 真实夜盘 + 美股指期货 24h 连续分时（时间轴严格对齐美东时钟）
+    private func fetchUSIntradaySeries(
+        for quote: MarketQuote,
+        isFiveDay: Bool,
+        usSession: USMarketSession,
+        defaultLabels: [String],
+        completion: @escaping (IntradaySeriesResult) -> Void
+    ) {
+        let sym = MarketService.shared.yahooSymbol(for: quote)
+        let isFuture = quote.isUSFuture
+        let interval = isFiveDay ? "5m" : "1m"
+        let range = isFiveDay ? "5d" : (isFuture ? "2d" : "1d")
+
+        let isWeekend = USMarketSession.isWeekend()
+        let liveSession = USMarketSession.currentLiveSession()
+        let effective: USMarketSession = {
+            guard quote.supportsUSExtendedSessions else { return .regular }
+            return usSession == .auto ? liveSession : usSession
+        }()
+
+        let needNasdaqOvernight = !isFiveDay && !isFuture && quote.supportsUSExtendedSessions
+            && (effective == .overnight || effective == .all)
+
+        let group = DispatchGroup()
+        var yahooData: Data?
+        var nasdaqOvernightMap: [Int: MarketCandle] = [:]
+        var nasdaqPrevClose: Double?
+
+        if let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=\(interval)&range=\(range)&includePrePost=true")
+        {
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+            group.enter()
+            session.zxDataTask(with: req) { data, _, _ in
+                yahooData = data
+                group.leave()
+            }.resume()
+        }
+
+        if needNasdaqOvernight {
+            group.enter()
+            fetchNasdaqOvernightPoints(symbol: sym) { map, prev in
+                nasdaqOvernightMap = map
+                nasdaqPrevClose = prev
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+            guard let self else { return }
+
+            let etMinutesNow = USMarketSession.currentETMinutes()
+            let overnightElapsedNow: Int = {
+                if etMinutesNow >= 1200 { return etMinutesNow - 1200 + 1 }
+                if etMinutesNow < 240 { return etMinutesNow + 240 + 1 }
+                return 480
+            }()
+
+            // 1. 解析 Yahoo 数据（支持五日、美股指期货 24h、美股盘前/盘中/盘后）
+            var prevClose = quote.prevClose
+            var regPrice = quote.price
+            var preMap: [Int: MarketCandle] = [:]
+            var regMap: [Int: MarketCandle] = [:]
+            var postMap: [Int: MarketCandle] = [:]
+            var futureOvernightMap: [Int: MarketCandle] = [:]
+            var futurePreMap: [Int: MarketCandle] = [:]
+            var futureRegMap: [Int: MarketCandle] = [:]
+            var futurePostMap: [Int: MarketCandle] = [:]
+            var fiveDayPts: [MarketCandle] = []
+            var fiveDayLabels: [String] = []
+            var rawAllPts: [MarketCandle] = []
+
+            if let data = yahooData,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let chart = root["chart"] as? [String: Any],
+               let arr = chart["result"] as? [[String: Any]],
+               let first = arr.first,
+               let meta = first["meta"] as? [String: Any],
+               let timestamps = first["timestamp"] as? [Int],
+               let indicators = first["indicators"] as? [String: Any],
+               let quoteArr = indicators["quote"] as? [[String: Any]],
+               let qObj = quoteArr.first,
+               let closes = qObj["close"] as? [Any],
+               !timestamps.isEmpty
+            {
+                let opens = qObj["open"] as? [Any] ?? []
+                let highs = qObj["high"] as? [Any] ?? []
+                let lows = qObj["low"] as? [Any] ?? []
+                let vols = qObj["volume"] as? [Any] ?? []
+                let gmtOffset = Int(self.num(meta["gmtoffset"]) ?? -18000)
+                let tzName = meta["exchangeTimezoneName"] as? String ?? quote.globalIndexSchedule?.tzIdentifier
+                let tz = tzName.flatMap { TimeZone(identifier: $0) }
+                    ?? TimeZone(secondsFromGMT: gmtOffset)
+                    ?? TimeZone(identifier: "America/New_York")
+                    ?? .current
+                let hmFmt = DateFormatter()
+                hmFmt.timeZone = tz
+                hmFmt.dateFormat = "HH:mm"
+                let mdFmt = DateFormatter()
+                mdFmt.timeZone = tz
+                mdFmt.dateFormat = "MM-dd"
+
+                if let pc = self.num(meta["chartPreviousClose"]), pc > 0 { prevClose = pc }
+                if let rp = self.num(meta["regularMarketPrice"]), rp > 0 { regPrice = rp }
+
+                let periods = meta["currentTradingPeriod"] as? [String: Any] ?? [:]
+                let preStart = Int(self.num((periods["pre"] as? [String: Any])?["start"]) ?? 0)
+                let preEnd = Int(self.num((periods["pre"] as? [String: Any])?["end"]) ?? 0)
+                let regStart = Int(self.num((periods["regular"] as? [String: Any])?["start"]) ?? 0)
+                let regEnd = Int(self.num((periods["regular"] as? [String: Any])?["end"]) ?? 0)
+                let postStart = Int(self.num((periods["post"] as? [String: Any])?["start"]) ?? 0)
+                let postEnd = Int(self.num((periods["post"] as? [String: Any])?["end"]) ?? 0)
+
+                // 为期货计算最近一个美东 20:00 交易日起点
+                var etCal = Calendar(identifier: .gregorian)
+                etCal.timeZone = TimeZone(identifier: "America/New_York") ?? tz
+                let nowDate = Date()
+                var dayStartComps = etCal.dateComponents([.year, .month, .day, .hour], from: nowDate)
+                let curETHour = dayStartComps.hour ?? 0
+                dayStartComps.hour = 20
+                dayStartComps.minute = 0
+                dayStartComps.second = 0
+                var currentDayStartTS = Int(etCal.date(from: dayStartComps)?.timeIntervalSince1970 ?? 0)
+                if curETHour < 20 {
+                    currentDayStartTS -= 86400
+                }
+                let prevDayStartTS = currentDayStartTS - 86400
+
+                var prevFuturePre: [Int: MarketCandle] = [:]
+                var prevFutureReg: [Int: MarketCandle] = [:]
+                var prevFuturePost: [Int: MarketCandle] = [:]
+
+                // 找出 Yahoo 返回数据中最新一个美东交易日（避免午夜 00:00 后 currentTradingPeriod 翻日导致盘前/盘后匹配为空）
+                let ymdFmt = DateFormatter()
+                ymdFmt.timeZone = tz
+                ymdFmt.dateFormat = "yyyy-MM-dd"
+                var latestValidYMD = ""
+                let n = min(timestamps.count, closes.count)
+                if !isFiveDay, !isFuture, quote.supportsUSExtendedSessions {
+                    for i in stride(from: n - 1, through: 0, by: -1) {
+                        if let c = self.num(closes[i]), c > 0 {
+                            latestValidYMD = ymdFmt.string(from: Date(timeIntervalSince1970: TimeInterval(timestamps[i])))
+                            break
+                        }
+                    }
+                }
+
+                var lastDay = ""
+                for i in 0 ..< n {
+                    guard let close = self.num(closes[i]), close > 0 else { continue }
+                    let ts = timestamps[i]
+                    let dt = Date(timeIntervalSince1970: TimeInterval(ts))
+                    let hm = hmFmt.string(from: dt)
+                    let md = mdFmt.string(from: dt)
+                    if isFiveDay, md != lastDay {
+                        lastDay = md
+                        fiveDayLabels.append(md)
+                    }
+                    let open = (i < opens.count ? self.num(opens[i]) : nil) ?? close
+                    let high = (i < highs.count ? self.num(highs[i]) : nil) ?? close
+                    let low = (i < lows.count ? self.num(lows[i]) : nil) ?? close
+                    let vol = (i < vols.count ? self.num(vols[i]) : nil) ?? 0
+                    let candle = MarketCandle(date: isFiveDay ? "\(md) \(hm)" : hm, open: open, close: close, high: high, low: low, volume: vol)
+                    rawAllPts.append(candle)
+                    if isFiveDay {
+                        fiveDayPts.append(candle)
+                    } else if isFuture {
+                        if ts >= currentDayStartTS {
+                            let dSlot = (ts - currentDayStartTS) / 60
+                            if dSlot >= 0, dSlot < 480 {
+                                futureOvernightMap[dSlot] = candle
+                            } else if dSlot >= 480, dSlot < 810 {
+                                futurePreMap[dSlot - 480] = candle
+                            } else if dSlot >= 810, dSlot < 1200 {
+                                futureRegMap[dSlot - 810] = candle
+                            } else if dSlot >= 1200, dSlot < 1440 {
+                                futurePostMap[dSlot - 1200] = candle
+                            }
+                        } else if ts >= prevDayStartTS {
+                            let dSlot = (ts - prevDayStartTS) / 60
+                            if dSlot >= 480, dSlot < 810 {
+                                prevFuturePre[dSlot - 480] = candle
+                            } else if dSlot >= 810, dSlot < 1200 {
+                                prevFutureReg[dSlot - 810] = candle
+                            } else if dSlot >= 1200, dSlot < 1440 {
+                                prevFuturePost[dSlot - 1200] = candle
+                            }
+                        }
+                    } else if quote.supportsUSExtendedSessions {
+                        // 美股按美东墙钟时间（自动适配冬令时 EST / 夏令时 EDT）直接落入盘前/盘中/盘后槽位
+                        if latestValidYMD.isEmpty || ymdFmt.string(from: dt) == latestValidYMD {
+                            let comps = etCal.dateComponents([.hour, .minute], from: dt)
+                            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                            if mins >= 240, mins < 570 {
+                                preMap[mins - 240] = candle
+                            } else if mins >= 570, mins < 960 {
+                                regMap[mins - 570] = candle
+                            } else if mins >= 960, mins < 1200 {
+                                postMap[mins - 960] = candle
+                            }
+                        }
+                    } else if regStart > 0, ts >= regStart, ts < regEnd {
+                        let regTotalSlots = regEnd > regStart ? max(60, (regEnd - regStart) / 60) : (quote.globalIndexSchedule?.slots ?? 390)
+                        let slot = (ts - regStart) / 60
+                        if slot >= 0, slot < regTotalSlots { regMap[slot] = candle }
+                    }
+                }
+
+                if isFuture {
+                    if futurePreMap.isEmpty { futurePreMap = prevFuturePre }
+                    if futureRegMap.isEmpty { futureRegMap = prevFutureReg }
+                    if futurePostMap.isEmpty { futurePostMap = prevFuturePost }
+                }
+            }
+
+            if isFiveDay, !fiveDayPts.isEmpty {
+                let res = IntradaySeriesResult(
+                    candles: fiveDayPts,
+                    prevClose: prevClose,
+                    totalSlots: fiveDayPts.count,
+                    axisLabels: fiveDayLabels,
+                    isLiveSession: false
+                )
+                DispatchQueue.main.async { completion(res) }
+                return
+            }
+
+            let overnightSource = isFuture ? futureOvernightMap : nasdaqOvernightMap
+            let preSource = isFuture ? futurePreMap : preMap
+            let regSource = isFuture ? futureRegMap : regMap
+            let postSource = isFuture ? futurePostMap : postMap
+
+            let regCloseRef = regPrice > 0 ? regPrice : (nasdaqPrevClose ?? prevClose)
+            var isLiveNow = !isWeekend && (effective == liveSession || effective == .all)
+
+            let chosenCandles: [MarketCandle]
+            let refClose: Double
+            let slots: Int
+            let axisLabels: [String]
+
+            if !quote.supportsUSExtendedSessions {
+                let sched = quote.globalIndexSchedule
+                let idxTotalSlots = sched?.slots ?? 390
+                let idxStartMin: Int = {
+                    guard let hm = sched?.startHM else { return 570 }
+                    let p = hm.split(separator: ":").compactMap { Int($0) }
+                    return p.count == 2 ? (p[0] * 60 + p[1]) : 570
+                }()
+                let idxIsLive: Bool = {
+                    guard let tzId = sched?.tzIdentifier, let tz = TimeZone(identifier: tzId) else {
+                        return !isWeekend && liveSession == .regular
+                    }
+                    var cal = Calendar(identifier: .gregorian)
+                    cal.timeZone = tz
+                    let comps = cal.dateComponents([.weekday, .hour, .minute], from: Date())
+                    let wd = comps.weekday ?? 2
+                    guard wd >= 2, wd <= 6 else { return false }
+                    let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                    return m >= idxStartMin && m < (idxStartMin + idxTotalSlots)
+                }()
+                isLiveNow = idxIsLive
+                let idxEndSlot: Int = {
+                    guard idxIsLive, let tzId = sched?.tzIdentifier, let tz = TimeZone(identifier: tzId) else {
+                        return idxTotalSlots
+                    }
+                    var cal = Calendar(identifier: .gregorian)
+                    cal.timeZone = tz
+                    let comps = cal.dateComponents([.hour, .minute], from: Date())
+                    let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                    return min(idxTotalSlots, max(1, m - idxStartMin + 1))
+                }()
+                let usePts = regSource.isEmpty
+                    ? rawAllPts
+                    : self.buildAlignedSessionCandles(
+                        pointsBySlot: regSource,
+                        totalSlots: idxTotalSlots,
+                        endSlot: idxEndSlot,
+                        startMinuteOfDay: idxStartMin,
+                        seedPrice: prevClose
+                    )
+                chosenCandles = usePts
+                refClose = prevClose
+                slots = max(usePts.count, idxTotalSlots)
+                if let sched {
+                    axisLabels = [sched.startHM, sched.tzLabel, sched.endHM]
+                } else {
+                    axisLabels = quote.region == .us ? ["09:30", "美东时间", "16:00"] : defaultLabels
+                }
+            } else {
+                axisLabels = effective.axisLabels
+                switch effective {
+                case .overnight:
+                    // Nasdaq 官方夜盘数据源在冬令时从 21:00 起有首笔成交，将首笔起点贴合横轴最左侧，避免左侧留白或假直线
+                    let firstKey = overnightSource.keys.min() ?? 0
+                    let shift = (!isFuture && firstKey >= 45 && firstKey <= 75) ? firstKey : 0
+                    let shiftedSource: [Int: MarketCandle] = shift > 0
+                        ? Dictionary(uniqueKeysWithValues: overnightSource.map { ($0.key - shift, $0.value) })
+                        : overnightSource
+                    let effectiveSlots = max(60, 480 - shift)
+                    let endSlot: Int = {
+                        if !isWeekend, liveSession == .overnight {
+                            let latestKey = (shiftedSource.keys.max() ?? 0) + 1
+                            return min(effectiveSlots, max(latestKey, max(1, overnightElapsedNow - shift)))
+                        }
+                        return effectiveSlots
+                    }()
+                    chosenCandles = self.buildAlignedSessionCandles(
+                        pointsBySlot: shiftedSource,
+                        totalSlots: effectiveSlots,
+                        endSlot: endSlot,
+                        startMinuteOfDay: (1200 + shift) % 1440,
+                        seedPrice: regCloseRef
+                    )
+                    refClose = regCloseRef
+                    slots = effectiveSlots
+
+                case .preMarket:
+                    let endSlot = (!isWeekend && liveSession == .preMarket)
+                        ? min(330, max(1, etMinutesNow - 240 + 1))
+                        : 330
+                    chosenCandles = self.buildAlignedSessionCandles(
+                        pointsBySlot: preSource,
+                        totalSlots: 330,
+                        endSlot: endSlot,
+                        startMinuteOfDay: 240,
+                        seedPrice: prevClose
+                    )
+                    refClose = prevClose
+                    slots = 330
+
+                case .postMarket:
+                    let endSlot = (!isWeekend && liveSession == .postMarket)
+                        ? min(240, max(1, etMinutesNow - 960 + 1))
+                        : 240
+                    chosenCandles = self.buildAlignedSessionCandles(
+                        pointsBySlot: postSource,
+                        totalSlots: 240,
+                        endSlot: endSlot,
+                        startMinuteOfDay: 960,
+                        seedPrice: regCloseRef
+                    )
+                    refClose = regCloseRef
+                    slots = 240
+
+                case .all:
+                    // 美股 24h 全部分时：20:00(夜盘) -> 04:00(盘前) -> 09:30(盘中) -> 16:00(盘后) -> 20:00
+                    slots = 1440
+                    if !isWeekend, liveSession == .overnight {
+                        // 当前处于夜盘，新交易日刚从 20:00 开始，仅展示今日夜盘进度（消除左侧空白偏移）
+                        let firstKey = overnightSource.keys.min() ?? 0
+                        let shift = (!isFuture && firstKey >= 45 && firstKey <= 75) ? firstKey : 0
+                        let shiftedSource: [Int: MarketCandle] = shift > 0
+                            ? Dictionary(uniqueKeysWithValues: overnightSource.map { ($0.key - shift, $0.value) })
+                            : overnightSource
+                        let latestKey = (shiftedSource.keys.max() ?? 0) + 1
+                        let endSlot = min(480 - shift, max(latestKey, max(1, overnightElapsedNow - shift)))
+                        chosenCandles = self.buildAlignedSessionCandles(
+                            pointsBySlot: shiftedSource,
+                            totalSlots: 480 - shift,
+                            endSlot: endSlot,
+                            startMinuteOfDay: (1200 + shift) % 1440,
+                            seedPrice: regCloseRef
+                        )
+                        refClose = regCloseRef
+                    } else {
+                        var combined: [Int: MarketCandle] = [:]
+                        for (k, v) in overnightSource { combined[k] = v }
+                        for (k, v) in preSource { combined[480 + k] = v }
+                        for (k, v) in regSource { combined[810 + k] = v }
+                        for (k, v) in postSource { combined[1200 + k] = v }
+                        let endSlot: Int = {
+                            if isWeekend { return 1440 }
+                            switch liveSession {
+                            case .preMarket: return min(810, 480 + max(1, etMinutesNow - 240 + 1))
+                            case .regular: return min(1200, 810 + max(1, etMinutesNow - 570 + 1))
+                            case .postMarket: return min(1440, 1200 + max(1, etMinutesNow - 960 + 1))
+                            default: return 1440
+                            }
+                        }()
+                        chosenCandles = self.buildAlignedSessionCandles(
+                            pointsBySlot: combined,
+                            totalSlots: 1440,
+                            endSlot: endSlot,
+                            startMinuteOfDay: 1200,
+                            seedPrice: prevClose
+                        )
+                        refClose = prevClose
+                    }
+
+                default:
+                    let endSlot = (!isWeekend && liveSession == .regular)
+                        ? min(390, max(1, etMinutesNow - 570 + 1))
+                        : 390
+                    chosenCandles = self.buildAlignedSessionCandles(
+                        pointsBySlot: regSource,
+                        totalSlots: 390,
+                        endSlot: endSlot,
+                        startMinuteOfDay: 570,
+                        seedPrice: prevClose
+                    )
+                    refClose = prevClose
+                    slots = 390
+                }
+            }
+
+            if !chosenCandles.isEmpty {
+                let res = IntradaySeriesResult(
+                    candles: chosenCandles,
+                    prevClose: refClose,
+                    totalSlots: slots,
+                    axisLabels: axisLabels,
+                    isLiveSession: isLiveNow
+                )
+                DispatchQueue.main.async { completion(res) }
+                return
+            }
+
+            // 夜盘无真实成交时不拿盘后假冒，直接返回空结果保留时间轴
+            if effective == .overnight {
+                let res = IntradaySeriesResult(
+                    candles: [],
+                    prevClose: regCloseRef,
+                    totalSlots: 480,
+                    axisLabels: USMarketSession.overnight.axisLabels,
+                    isLiveSession: false
+                )
+                DispatchQueue.main.async { completion(res) }
+                return
+            }
+
+            // Yahoo 不可达或无数据时，回退腾讯 UsMinute/query（盘中分时）
+            MarketService.shared.fetchMinutePoints(for: quote) { candles in
+                if !candles.isEmpty {
+                    let res = IntradaySeriesResult(
+                        candles: candles,
+                        prevClose: quote.prevClose,
+                        totalSlots: max(candles.count, (!isWeekend && liveSession == .regular) ? 391 : candles.count),
+                        axisLabels: quote.region == .us ? ["09:30", "美东时间", "16:00"] : defaultLabels,
+                        isLiveSession: !isWeekend && liveSession == .regular
+                    )
+                    completion(res)
+                } else {
+                    self.fetchEastMoneyIntradayFallback(
+                        for: quote,
+                        isFiveDay: isFiveDay,
+                        slotsPerDay: 391,
+                        defaultLabels: defaultLabels,
+                        completion: completion
+                    )
+                }
+            }
+        }
     }
 
     private func fetchEastMoneyIntradayFallback(
@@ -1500,6 +2721,7 @@ final class StockDetailService {
     }
 
     private func formatHand(_ raw: Double) -> String {
+        if raw >= 1e8 { return String(format: "%.2f亿", raw / 1e8) }
         if raw >= 1e4 { return String(format: "%.2f万手", raw / 1e4) }
         return String(format: "%.0f手", raw)
     }

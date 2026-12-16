@@ -31,6 +31,8 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
     }
 
     var intradayTotalSlots: Int = 241 { didSet { setNeedsDisplay() } }
+    var showLiveDot: Bool = true { didSet { setNeedsDisplay() } }
+    var priceDecimals: Int = 2 { didSet { setNeedsDisplay() } }
     var mainIndicator: StockMainIndicator = .ma { didSet { setNeedsDisplay() } }
     var settings = StockChartSettings() { didSet { setNeedsDisplay() } }
 
@@ -180,9 +182,12 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
         let padBot: CGFloat = 14
         let chartH = max(1, rect.height - padTop - padBot)
 
-        var minP = visibleCandles.map(\.low).min() ?? 0
-        var maxP = visibleCandles.map(\.high).max() ?? 1
-        let baseRef = prevClose > 0 ? prevClose : (visibleCandles.first?.open ?? (minP + maxP) / 2)
+        let validVisible = visibleCandles.filter { $0.close > 0 }
+        guard !validVisible.isEmpty else { return }
+
+        var minP = validVisible.map(\.low).min() ?? 0
+        var maxP = validVisible.map(\.high).max() ?? 1
+        let baseRef = prevClose > 0 ? prevClose : (validVisible.first?.open ?? (minP + maxP) / 2)
 
         if period.isIntraday {
             let minSpan = max(0.01, baseRef * 0.006)
@@ -228,23 +233,28 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
                 ctx.strokePath()
             }
 
-            // 分时线（主题色 #6E6194）+ 渐变填充 + 均价黄线（按全天槽位比例绘制，盘中右侧自然留白）
+            // 分时线（主题色 #6E6194）+ 渐变填充 + 均价黄线（跳过首笔成交前的空槽位，避免出现假水平直线）
             let linePath = UIBezierPath()
             let avgPath = UIBezierPath()
             let fillPath = UIBezierPath()
             var cumSum = 0.0
+            var validCount = 0
             var lastX: CGFloat = 0
             var lastY: CGFloat = padTop + chartH / 2
+            var hasStarted = false
 
             for (i, c) in candles.enumerated() {
+                guard c.close > 0 else { continue }
                 let x = CGFloat(i) * stepX
                 lastX = x
                 let y = yFor(c.close)
                 lastY = y
                 cumSum += c.close
-                let avgY = yFor(cumSum / Double(i + 1))
+                validCount += 1
+                let avgY = yFor(cumSum / Double(validCount))
 
-                if i == 0 {
+                if !hasStarted {
+                    hasStarted = true
                     linePath.move(to: CGPoint(x: x, y: y))
                     avgPath.move(to: CGPoint(x: x, y: avgY))
                     fillPath.move(to: CGPoint(x: x, y: padTop + chartH))
@@ -284,10 +294,12 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
 
-            primary.withAlphaComponent(0.25).setFill()
-            UIBezierPath(ovalIn: CGRect(x: lastX - 5, y: lastY - 5, width: 10, height: 10)).fill()
-            primary.setFill()
-            UIBezierPath(ovalIn: CGRect(x: lastX - 2.5, y: lastY - 2.5, width: 5, height: 5)).fill()
+            if showLiveDot {
+                primary.withAlphaComponent(0.25).setFill()
+                UIBezierPath(ovalIn: CGRect(x: lastX - 5, y: lastY - 5, width: 10, height: 10)).fill()
+                primary.setFill()
+                UIBezierPath(ovalIn: CGRect(x: lastX - 2.5, y: lastY - 2.5, width: 5, height: 5)).fill()
+            }
 
             // 左右上/中/下三档价位与涨跌幅标注（自适应单边上涨/单边下跌/对称模式）
             let midP = (maxP + minP) / 2.0
@@ -305,13 +317,14 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
                 return MarketTheme.changeColor(for: v)
             }
 
-            drawAxisText(String(format: "%.2f", maxP), at: CGPoint(x: 4, y: 2), color: labelColor(topPct), alignRight: false)
+            let fmt = "%.\(priceDecimals)f"
+            drawAxisText(String(format: fmt, maxP), at: CGPoint(x: 4, y: 2), color: labelColor(topPct), alignRight: false)
             drawAxisText(pctText(topPct), at: CGPoint(x: rect.width - 4, y: 2), color: labelColor(topPct), alignRight: true)
 
-            drawAxisText(String(format: "%.2f", midP), at: CGPoint(x: 4, y: midY - 13), color: labelColor(midPct), alignRight: false)
+            drawAxisText(String(format: fmt, midP), at: CGPoint(x: 4, y: midY - 13), color: labelColor(midPct), alignRight: false)
             drawAxisText(pctText(midPct), at: CGPoint(x: rect.width - 4, y: midY - 13), color: labelColor(midPct), alignRight: true)
 
-            drawAxisText(String(format: "%.2f", minP), at: CGPoint(x: 4, y: rect.height - 13), color: labelColor(botPct), alignRight: false)
+            drawAxisText(String(format: fmt, minP), at: CGPoint(x: 4, y: rect.height - 13), color: labelColor(botPct), alignRight: false)
             drawAxisText(pctText(botPct), at: CGPoint(x: rect.width - 4, y: rect.height - 13), color: labelColor(botPct), alignRight: true)
         } else {
             // K线最新价橙黄色水平虚线（日/周/月/分钟均显示）
@@ -974,5 +987,289 @@ final class StockRadarPentagonView: UIView {
         MarketTheme.primaryColor.setStroke()
         dataPoly.lineWidth = 1.4
         dataPoly.stroke()
+    }
+}
+
+// MARK: - 分时右侧五档 / 逐笔明细折叠面板（图2 & 图3，无升级L2与查看逐笔明细按钮）
+
+final class StockOrderBookPanelView: UIView {
+    var onTabChanged: ((Int) -> Void)?
+
+    private(set) var selectedTab: Int = 0 // 0=五档, 1=明细
+    private let tab5Btn = UIButton(type: .system)
+    private let tabTickBtn = UIButton(type: .system)
+    private let tabIndicator = UIView()
+    private var indicatorCenterX: NSLayoutConstraint!
+
+    private let fiveLevelStack = UIStackView()
+    private let fiveLevelSpinner = UIActivityIndicatorView(style: .medium)
+    private let tickScroll = UIScrollView()
+    private let tickStack = UIStackView()
+    private let tickSpinner = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+
+        let tabBar = UIStackView(arrangedSubviews: [tab5Btn, tabTickBtn])
+        tabBar.axis = .horizontal
+        tabBar.distribution = .fillEqually
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tabBar)
+
+        tab5Btn.setTitle("五档", for: .normal)
+        tab5Btn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        tab5Btn.addAction(UIAction { [weak self] _ in self?.selectTab(0) }, for: .touchUpInside)
+
+        tabTickBtn.setTitle("明细", for: .normal)
+        tabTickBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .regular)
+        tabTickBtn.addAction(UIAction { [weak self] _ in self?.selectTab(1) }, for: .touchUpInside)
+
+        tabIndicator.backgroundColor = .label
+        tabIndicator.layer.cornerRadius = 1
+        tabIndicator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tabIndicator)
+        indicatorCenterX = tabIndicator.centerXAnchor.constraint(equalTo: tab5Btn.centerXAnchor)
+
+        let tabSep = UIView()
+        tabSep.backgroundColor = .separator.withAlphaComponent(0.45)
+        tabSep.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tabSep)
+
+        fiveLevelStack.axis = .vertical
+        fiveLevelStack.distribution = .fill
+        fiveLevelStack.spacing = 4
+        fiveLevelStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(fiveLevelStack)
+
+        fiveLevelSpinner.color = MarketTheme.primaryColor
+        fiveLevelSpinner.hidesWhenStopped = true
+        fiveLevelSpinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(fiveLevelSpinner)
+
+        tickScroll.showsVerticalScrollIndicator = false
+        tickScroll.isHidden = true
+        tickScroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tickScroll)
+
+        tickStack.axis = .vertical
+        tickStack.spacing = 4
+        tickStack.translatesAutoresizingMaskIntoConstraints = false
+        tickScroll.addSubview(tickStack)
+
+        tickSpinner.color = MarketTheme.primaryColor
+        tickSpinner.hidesWhenStopped = true
+        tickSpinner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tickSpinner)
+
+        NSLayoutConstraint.activate([
+            tabBar.topAnchor.constraint(equalTo: topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tabBar.heightAnchor.constraint(equalToConstant: 26),
+
+            indicatorCenterX,
+            tabIndicator.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: -2),
+            tabIndicator.widthAnchor.constraint(equalToConstant: 22),
+            tabIndicator.heightAnchor.constraint(equalToConstant: 2),
+
+            tabSep.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            tabSep.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabSep.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tabSep.heightAnchor.constraint(equalToConstant: 0.5),
+
+            fiveLevelStack.topAnchor.constraint(equalTo: tabSep.bottomAnchor, constant: 6),
+            fiveLevelStack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            fiveLevelStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            fiveLevelStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+
+            fiveLevelSpinner.centerXAnchor.constraint(equalTo: fiveLevelStack.centerXAnchor),
+            fiveLevelSpinner.centerYAnchor.constraint(equalTo: tickScroll.centerYAnchor),
+
+            tickScroll.topAnchor.constraint(equalTo: tabSep.bottomAnchor, constant: 4),
+            tickScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tickScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tickScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            tickStack.topAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.topAnchor),
+            tickStack.leadingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.leadingAnchor),
+            tickStack.trailingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.trailingAnchor),
+            tickStack.bottomAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.bottomAnchor),
+
+            tickSpinner.centerXAnchor.constraint(equalTo: tickScroll.centerXAnchor),
+            tickSpinner.centerYAnchor.constraint(equalTo: tickScroll.centerYAnchor),
+        ])
+
+        updateTabStyles()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func selectTab(_ index: Int) {
+        selectedTab = index
+        fiveLevelStack.isHidden = (index != 0)
+        tickScroll.isHidden = (index != 1)
+        indicatorCenterX.isActive = false
+        indicatorCenterX = tabIndicator.centerXAnchor.constraint(equalTo: index == 0 ? tab5Btn.centerXAnchor : tabTickBtn.centerXAnchor)
+        indicatorCenterX.isActive = true
+        updateTabStyles()
+        onTabChanged?(index)
+    }
+
+    private func updateTabStyles() {
+        tab5Btn.setTitleColor(selectedTab == 0 ? .label : .secondaryLabel, for: .normal)
+        tab5Btn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: selectedTab == 0 ? .semibold : .regular)
+        tabTickBtn.setTitleColor(selectedTab == 1 ? .label : .secondaryLabel, for: .normal)
+        tabTickBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: selectedTab == 1 ? .semibold : .regular)
+    }
+
+    private func formatHands(_ h: Int) -> String {
+        if h <= 0 { return "--" }
+        if h >= 10000 { return String(format: "%.2f万", Double(h) / 10000.0) }
+        return "\(h)"
+    }
+
+    func setFiveLevelsLoading(_ loading: Bool) {
+        if loading {
+            fiveLevelSpinner.startAnimating()
+        } else {
+            fiveLevelSpinner.stopAnimating()
+        }
+    }
+
+    func configureFiveLevels(asks: [StockOrderBookLevel], bids: [StockOrderBookLevel], prevClose: Double, decimals: Int) {
+        fiveLevelSpinner.stopAnimating()
+        fiveLevelStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let fmt = "%.\(decimals)f"
+
+        func makeRow(tag: String, level: StockOrderBookLevel?) -> UIView {
+            let r = UIStackView()
+            r.axis = .horizontal
+            r.alignment = .center
+            r.spacing = 2
+            r.heightAnchor.constraint(equalToConstant: 23).isActive = true
+
+            let tl = UILabel()
+            tl.text = tag
+            tl.font = .systemFont(ofSize: 11)
+            tl.textColor = .secondaryLabel
+            tl.widthAnchor.constraint(equalToConstant: 24).isActive = true
+
+            let pl = UILabel()
+            pl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            pl.textAlignment = .center
+            if let lv = level, lv.price > 0 {
+                pl.text = String(format: fmt, lv.price)
+                pl.textColor = MarketTheme.changeColor(for: lv.price - prevClose)
+            } else {
+                pl.text = "--"
+                pl.textColor = .secondaryLabel
+            }
+
+            let vl = UILabel()
+            vl.text = level.map { formatHands($0.hands) } ?? "--"
+            vl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            vl.textColor = .label
+            vl.textAlignment = .right
+            vl.adjustsFontSizeToFitWidth = true
+            vl.minimumScaleFactor = 0.72
+            vl.widthAnchor.constraint(equalToConstant: 42).isActive = true
+
+            r.addArrangedSubview(tl)
+            r.addArrangedSubview(pl)
+            r.addArrangedSubview(vl)
+            return r
+        }
+
+        // 卖5 -> 卖1
+        for i in stride(from: 4, through: 0, by: -1) {
+            let lv = i < asks.count ? asks[i] : nil
+            fiveLevelStack.addArrangedSubview(makeRow(tag: "卖\(i + 1)", level: lv))
+        }
+
+        let sepWrap = UIView()
+        sepWrap.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        let sep = UIView()
+        sep.backgroundColor = .separator.withAlphaComponent(0.45)
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sepWrap.addSubview(sep)
+        NSLayoutConstraint.activate([
+            sep.centerYAnchor.constraint(equalTo: sepWrap.centerYAnchor),
+            sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor),
+            sep.trailingAnchor.constraint(equalTo: sepWrap.trailingAnchor),
+            sep.heightAnchor.constraint(equalToConstant: 0.5),
+        ])
+        fiveLevelStack.addArrangedSubview(sepWrap)
+
+        // 买1 -> 买5
+        for i in 0 ..< 5 {
+            let lv = i < bids.count ? bids[i] : nil
+            fiveLevelStack.addArrangedSubview(makeRow(tag: "买\(i + 1)", level: lv))
+        }
+    }
+
+    func setTicksLoading(_ loading: Bool) {
+        if loading {
+            tickSpinner.startAnimating()
+        } else {
+            tickSpinner.stopAnimating()
+        }
+    }
+
+    func configureTicks(_ ticks: [StockTickItem], prevClose: Double, decimals: Int) {
+        tickSpinner.stopAnimating()
+        tickStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let fmt = "%.\(decimals)f"
+        if ticks.isEmpty {
+            let empty = UILabel()
+            empty.text = "暂无明细"
+            empty.font = .systemFont(ofSize: 11.5)
+            empty.textColor = .tertiaryLabel
+            empty.textAlignment = .center
+            empty.heightAnchor.constraint(equalToConstant: 60).isActive = true
+            tickStack.addArrangedSubview(empty)
+            return
+        }
+        for t in ticks {
+            let r = UIStackView()
+            r.axis = .horizontal
+            r.alignment = .center
+            r.spacing = 2
+            r.heightAnchor.constraint(equalToConstant: 19).isActive = true
+
+            let tl = UILabel()
+            tl.text = t.time
+            tl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            tl.textColor = .secondaryLabel
+            tl.textAlignment = .left
+            tl.widthAnchor.constraint(equalToConstant: 34).isActive = true
+
+            let pl = UILabel()
+            pl.text = String(format: fmt, t.price)
+            pl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            pl.textColor = MarketTheme.changeColor(for: t.price - prevClose)
+            pl.textAlignment = .center
+
+            let vl = UILabel()
+            vl.text = formatHands(t.hands)
+            vl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            if t.direction == "B" {
+                vl.textColor = MarketTheme.upColor
+            } else if t.direction == "S" {
+                vl.textColor = MarketTheme.downColor
+            } else {
+                vl.textColor = .secondaryLabel
+            }
+            vl.textAlignment = .right
+            vl.adjustsFontSizeToFitWidth = true
+            vl.minimumScaleFactor = 0.72
+            vl.widthAnchor.constraint(equalToConstant: 38).isActive = true
+
+            r.addArrangedSubview(tl)
+            r.addArrangedSubview(pl)
+            r.addArrangedSubview(vl)
+            tickStack.addArrangedSubview(r)
+        }
     }
 }

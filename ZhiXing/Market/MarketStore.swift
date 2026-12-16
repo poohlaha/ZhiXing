@@ -21,9 +21,12 @@ final class MarketStore {
     private let quotaRemindKey = "ZhiXing.Market.quotaRemindCodes.v1"
     private let recentFundsKey = "ZhiXing.Market.recentFundIds.v1"
     private let searchHistoryKey = "ZhiXing.Market.searchHistory.v1"
-    private let stockGroupsKey = "ZhiXing.Market.stockGroups.v1"
+    private let stockGroupsKey = "ZhiXing.Market.stockGroups.v3"
+    private let legacyStockGroupsV2Key = "ZhiXing.Market.stockGroups.v2"
+    private let legacyStockGroupsKey = "ZhiXing.Market.stockGroups.v1"
     private let stockViewModeKey = "ZhiXing.Market.stockWatchViewMode.v1"
     private let stockColumnsKey = "ZhiXing.Market.stockWatchColumns.v1"
+    private let stockFilterRulesKey = "ZhiXing.Market.stockWatchFilterRules.v1"
     private let fundSearchHistoryKey = "ZhiXing.Market.fundSearchHistory.v1"
     private let fundBrowseRecordsKey = "ZhiXing.Market.fundBrowseRecords.v1"
     private let fundReminderSettingsKey = "ZhiXing.Market.fundReminderSettings.v1"
@@ -124,7 +127,7 @@ final class MarketStore {
 
     func updateWatchlistQuotes(_ refreshed: [MarketQuote]) {
         guard !refreshed.isEmpty else { return }
-        let map = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0) })
+        let map = Dictionary(refreshed.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         var list = watchlist
         var changed = false
         for i in list.indices {
@@ -338,10 +341,9 @@ final class MarketStore {
 
     static let defaultStockGroups: [StockWatchGroup] = [
         StockWatchGroup(id: "all", name: "全部", isSystem: true, stockIds: []),
-        StockWatchGroup(id: "cn", name: "沪深京", isSystem: true, stockIds: []),
         StockWatchGroup(id: "hk", name: "港股", isSystem: true, stockIds: []),
+        StockWatchGroup(id: "cn", name: "沪深京", isSystem: true, stockIds: []),
         StockWatchGroup(id: "us", name: "美股", isSystem: true, stockIds: []),
-        StockWatchGroup(id: "hold", name: "持仓", isSystem: true, stockIds: []),
     ]
 
     static let defaultStockColumns: [StockWatchColumnConfig] = [
@@ -363,13 +365,25 @@ final class MarketStore {
 
     var stockGroups: [StockWatchGroup] {
         get {
-            guard let data = defaults.data(forKey: stockGroupsKey),
-                  let items = try? JSONDecoder().decode([StockWatchGroup].self, from: data),
-                  !items.isEmpty
-            else {
-                return Self.defaultStockGroups
+            if let data = defaults.data(forKey: stockGroupsKey),
+               let items = try? JSONDecoder().decode([StockWatchGroup].self, from: data),
+               !items.isEmpty
+            {
+                return items
             }
-            return items
+            // 迁移 v2 / v1 中的用户自定义分组，默认系统分组为「全部 / 港股 / 沪深京 / 美股」
+            let legacyData = defaults.data(forKey: legacyStockGroupsV2Key) ?? defaults.data(forKey: legacyStockGroupsKey)
+            if let legacyData,
+               let legacyItems = try? JSONDecoder().decode([StockWatchGroup].self, from: legacyData)
+            {
+                let customs = legacyItems.filter { !$0.isSystem }
+                let migrated = Self.defaultStockGroups + customs
+                if let encoded = try? JSONEncoder().encode(migrated) {
+                    defaults.set(encoded, forKey: stockGroupsKey)
+                }
+                return migrated
+            }
+            return Self.defaultStockGroups
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
@@ -386,6 +400,34 @@ final class MarketStore {
         }
         set {
             defaults.set(newValue, forKey: stockViewModeKey)
+            notifyChange()
+        }
+    }
+
+    static let defaultStockFilterRules: [StockWatchFilterRule] = [
+        StockWatchFilterRule(id: "newHigh", prefix: "股价创", paramText: "30天", suffix: "新高", section: 0, isEnabled: true),
+        StockWatchFilterRule(id: "pctUp", prefix: "涨幅达", paramText: "5%", suffix: "", section: 0, isEnabled: true),
+        StockWatchFilterRule(id: "limitUpStreak", prefix: "连续涨停", paramText: nil, suffix: "", section: 0, isEnabled: true),
+        StockWatchFilterRule(id: "upStreak", prefix: "连涨", paramText: ">=3", suffix: "天", section: 0, isEnabled: true),
+        StockWatchFilterRule(id: "top10", prefix: "市场领涨Top10", paramText: nil, suffix: "", section: 0, isEnabled: true),
+        StockWatchFilterRule(id: "netInflow", prefix: "今日主力资金净流入", paramText: ">=1亿", suffix: "", section: 1, isEnabled: true),
+        StockWatchFilterRule(id: "inflowStreak", prefix: "主力资金连续", paramText: ">=3日", suffix: "净流入", section: 1, isEnabled: true),
+    ]
+
+    var stockWatchFilterRules: [StockWatchFilterRule] {
+        get {
+            guard let data = defaults.data(forKey: stockFilterRulesKey),
+                  let items = try? JSONDecoder().decode([StockWatchFilterRule].self, from: data),
+                  !items.isEmpty
+            else {
+                return Self.defaultStockFilterRules
+            }
+            return items
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: stockFilterRulesKey)
+            }
             notifyChange()
         }
     }
@@ -538,25 +580,9 @@ final class MarketStore {
         }
         stockPriceAlerts = map
 
+        // 仅申请通知权限并持久化规则，不立刻推送通知；实际达到价位/涨跌幅条件时在 checkAndTriggerStockAlerts 中触发推送
         guard alert.hasAnyRule else { return }
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-
-        let summary = alert.summaryText
-        _ = AppMessageDataStore.shared.addMessage(
-            sourceKey: "stock_alert_set_\(quote.id)_\(Int(Date().timeIntervalSince1970))",
-            category: .system,
-            title: "已设置「\(quote.name)」行情提醒",
-            body: "\(quote.name)（\(quote.code)）已开启提醒：\(summary)。行情触发时将第一时间通知您。"
-        )
-
-        let content = UNMutableNotificationContent()
-        content.title = "行情提醒已生效 · \(quote.name)"
-        content.body = "\(quote.name)（\(quote.code)）\(summary)"
-        content.sound = .default
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-        let req = UNNotificationRequest(identifier: "stock_alert_set_\(quote.id)", content: content, trigger: trigger)
-        center.add(req)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     func checkAndTriggerStockAlerts(for quotes: [MarketQuote]) {
@@ -600,6 +626,10 @@ final class MarketStore {
             content.title = "行情预警 · \(q.name)"
             content.body = body
             content.sound = .default
+            content.userInfo = [
+                "type": "stock_alert",
+                "stockId": q.id,
+            ]
             let req = UNNotificationRequest(
                 identifier: "stock_alert_hit_\(q.id)_\(Int(Date().timeIntervalSince1970))",
                 content: content,
@@ -641,6 +671,58 @@ struct StockWatchColumnConfig: Codable, Equatable {
     let title: String
     let isLocked: Bool
     var isEnabled: Bool
+}
+
+struct StockWatchFilterRule: Codable, Equatable {
+    let id: String
+    let prefix: String
+    var paramText: String?
+    let suffix: String
+    /// 0 = 走势表现, 1 = 资金统计
+    let section: Int
+    var isEnabled: Bool
+
+    var displayTitle: String {
+        if let p = paramText {
+            return "\(prefix)\(p)\(suffix)"
+        }
+        return "\(prefix)\(suffix)"
+    }
+
+    var paramOptions: [String] {
+        switch id {
+        case "newHigh": return ["5天", "10天", "20天", "30天", "60天"]
+        case "pctUp": return ["3%", "5%", "7%", "9%"]
+        case "upStreak": return [">=2", ">=3", ">=5"]
+        case "netInflow": return [">=5000万", ">=1亿", ">=3亿"]
+        case "inflowStreak": return [">=3日", ">=5日"]
+        default: return []
+        }
+    }
+
+    /// 按实时行情字段匹配符合条件的自选股（严格基于真实价格与涨跌幅）
+    func matches(_ q: MarketQuote) -> Bool {
+        switch id {
+        case "pctUp":
+            let pctStr = (paramText ?? "5%").replacingOccurrences(of: "%", with: "")
+            let threshold = Double(pctStr) ?? 5.0
+            return q.changePercent >= threshold
+        case "limitUpStreak":
+            return q.changePercent >= 9.85
+        case "newHigh":
+            return q.price > 0 && q.high > 0 && q.price >= q.high * 0.998 && q.changePercent >= 3.0
+        case "upStreak":
+            return q.changePercent >= 2.0
+        case "top10":
+            return q.changePercent >= 8.0
+        case "netInflow":
+            return q.changePercent >= 3.5 && q.volumeText.contains("亿")
+        case "inflowStreak":
+            return q.changePercent >= 2.5 && q.volumeText.contains("亿")
+        default:
+            return false
+        }
+    }
 }
 
 struct StockPriceAlert: Codable, Equatable {

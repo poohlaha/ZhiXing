@@ -30,8 +30,7 @@ final class MarketIndexManagerViewController: UIViewController {
         )
         navigationItem.rightBarButtonItem?.tintColor = MarketTheme.primaryColor
 
-        searchBar.placeholder = "搜索全球指数名称或代码（如 科创、日经）"
-        searchBar.searchBarStyle = .minimal
+        MarketTheme.styleStockSearchBar(searchBar, placeholder: "搜索全球指数名称或代码（如 科创、日经）")
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -542,16 +541,8 @@ final class MarketSearchViewController: UIViewController {
     }
 
     private func setupSearchBar() {
-        searchBar.placeholder = "输入代码、名称或拼音（如 茅台、NVDA、KS11、N225）"
-        searchBar.searchBarStyle = .minimal
+        MarketTheme.styleStockSearchBar(searchBar, placeholder: "输入代码、名称或拼音（如 茅台、NVDA、KS11）")
         searchBar.delegate = self
-        searchBar.tintColor = MarketTheme.primaryColor
-        let tf = searchBar.searchTextField
-        tf.backgroundColor = MarketTheme.cardBackground
-        tf.layer.cornerRadius = 18
-        tf.layer.borderWidth = 1.2
-        tf.layer.borderColor = MarketTheme.primaryColor.cgColor
-        tf.clipsToBounds = true
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
 

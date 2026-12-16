@@ -939,8 +939,7 @@ final class MarketHomeViewController: UIViewController {
         ])
 
         let iconBg = UIView()
-        iconBg.backgroundColor = UIColor.systemGray6
-        iconBg.layer.cornerRadius = 16
+        iconBg.backgroundColor = .clear
         iconBg.isUserInteractionEnabled = false
         iconBg.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -2979,7 +2978,7 @@ extension MarketHomeViewController: UIScrollViewDelegate {
 
 // MARK: - 自定义三点跳动下拉刷新头
 
-private final class MarketDotsRefreshHeaderView: UIView {
+final class MarketDotsRefreshHeaderView: UIView {
     static let headerHeight: CGFloat = 64
     static let triggerHeight: CGFloat = 58
 
