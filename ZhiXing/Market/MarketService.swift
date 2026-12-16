@@ -322,11 +322,19 @@ final class MarketService {
                         {
                             item.price = price
                             item.prevClose = prevClose
-                            item.open = Double(fields[5]) ?? item.open
+                            item.open = (Double(fields[5]).flatMap { $0 > 0 ? $0 : nil }) ?? item.open
                             item.change = Double(fields[31]) ?? (price - prevClose)
                             item.changePercent = Double(fields[32]) ?? (prevClose > 0 ? (price - prevClose) / prevClose * 100 : 0)
-                            item.high = Double(fields[33]) ?? item.high
-                            item.low = Double(fields[34]) ?? item.low
+                            if let h = Double(fields[33]), h > 0 {
+                                item.high = h
+                            } else if item.high <= 0 {
+                                item.high = max(price, item.open > 0 ? item.open : price)
+                            }
+                            if let l = Double(fields[34]), l > 0 {
+                                item.low = l
+                            } else if item.low <= 0 {
+                                item.low = min(price, item.open > 0 ? item.open : price)
+                            }
                             if fields.count > 38, !fields[38].isEmpty {
                                 item.turnoverRateText = "\(fields[38])%"
                             }
@@ -663,7 +671,7 @@ final class MarketService {
 
         if quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") {
             fetchTencentMinuteFast(for: quote) { [weak self] candles in
-                if let candles, candles.count >= 4 {
+                if let candles, !candles.isEmpty {
                     DispatchQueue.main.async { completion(candles) }
                     return
                 }
@@ -756,7 +764,7 @@ final class MarketService {
                 prevPrice = price
                 return candle
             }
-            completion(parsed.count >= 4 ? parsed : nil)
+            completion(parsed.isEmpty ? nil : parsed)
         }.resume()
     }
 
@@ -802,7 +810,7 @@ final class MarketService {
             }
 
             DispatchQueue.main.async {
-                completion(parsed.count >= 2 ? parsed : fallback)
+                completion(parsed.isEmpty ? fallback : parsed)
             }
         }.resume()
     }

@@ -14,6 +14,7 @@ private final class WatchlistIndexCurveView: UIView {
     var prevClose: Double = 0 { didSet { setNeedsDisplay() } }
     var isPreMarketEmpty: Bool = false { didSet { setNeedsDisplay() } }
     var showVolumeBars: Bool = true { didSet { setNeedsDisplay() } }
+    var totalTradingSlots: Int = 242 { didSet { setNeedsDisplay() } }
     var midTimeText: String = "11:30/13:00"
     var endTimeText: String = "15:00"
 
@@ -66,8 +67,8 @@ private final class WatchlistIndexCurveView: UIView {
         let endW = (endTimeText as NSString).size(withAttributes: smallAttrs).width
         (endTimeText as NSString).draw(at: CGPoint(x: w - endW - 2, y: axisY), withAttributes: smallAttrs)
 
-        if isPreMarketEmpty {
-            let emptyText = "暂未开盘" as NSString
+        if isPreMarketEmpty || candles.isEmpty {
+            let emptyText = (isPreMarketEmpty ? "暂未开盘" : "正在加载分时…") as NSString
             let emptyAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 12),
                 .foregroundColor: UIColor.tertiaryLabel,
@@ -77,10 +78,9 @@ private final class WatchlistIndexCurveView: UIView {
             return
         }
 
-        let pts = candles.count >= 2 ? candles : (0 ..< 24).map { i in
-            let p = max(1, prevClose) * (1 + sin(Double(i) * 0.35) * 0.004)
-            return MarketCandle(date: "", open: p, close: p, high: p, low: p, volume: Double(100 + (i * 37) % 80))
-        }
+        let pts = candles
+        let slotCount = max(totalTradingSlots, pts.count)
+        let denom = CGFloat(max(1, slotCount - 1))
 
         let closes = pts.map(\.close)
         let ref = prevClose > 0 ? prevClose : (closes.first ?? 1)
@@ -89,22 +89,29 @@ private final class WatchlistIndexCurveView: UIView {
         let lowVal = ref - maxDelta
         let pctRange = ref > 0 ? maxDelta / ref * 100 : 1.0
 
-        // 分时蓝线
-        let linePath = UIBezierPath()
-        for (i, c) in pts.enumerated() {
-            let x = CGFloat(i) / CGFloat(max(1, pts.count - 1)) * w
-            let ratio = CGFloat((c.close - lowVal) / max(0.0001, highVal - lowVal))
+        // 分时蓝线（严格按全天交易分钟数比例绘制，开盘初期从左侧 09:30 实时向右延伸）
+        if pts.count == 1 {
+            let ratio = CGFloat((pts[0].close - lowVal) / max(0.0001, highVal - lowVal))
             let y = priceH - 4 - ratio * (priceH - 20)
-            if i == 0 {
-                linePath.move(to: CGPoint(x: x, y: y))
-            } else {
-                linePath.addLine(to: CGPoint(x: x, y: y))
+            UIColor.systemBlue.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: y - 2, width: 4, height: 4)).fill()
+        } else {
+            let linePath = UIBezierPath()
+            for (i, c) in pts.enumerated() {
+                let x = CGFloat(i) / denom * w
+                let ratio = CGFloat((c.close - lowVal) / max(0.0001, highVal - lowVal))
+                let y = priceH - 4 - ratio * (priceH - 20)
+                if i == 0 {
+                    linePath.move(to: CGPoint(x: x, y: y))
+                } else {
+                    linePath.addLine(to: CGPoint(x: x, y: y))
+                }
             }
+            UIColor.systemBlue.setStroke()
+            linePath.lineWidth = 1.4
+            linePath.lineJoinStyle = .round
+            linePath.stroke()
         }
-        UIColor.systemBlue.setStroke()
-        linePath.lineWidth = 1.5
-        linePath.lineJoinStyle = .round
-        linePath.stroke()
 
         // 高低价与涨跌幅文字
         let highStr = String(format: "%.2f", highVal)
@@ -118,15 +125,15 @@ private final class WatchlistIndexCurveView: UIView {
         (pHighStr as NSString).draw(at: CGPoint(x: w - pHighW - 2, y: 0), withAttributes: smallAttrs)
         (pLowStr as NSString).draw(at: CGPoint(x: w - pLowW - 2, y: priceH - 12), withAttributes: smallAttrs)
 
-        // 底部成交量柱（道琼斯等美股指数不展示）
+        // 底部成交量细条（按全天槽位计算固定细柱宽度，道琼斯等美股指数不展示）
         guard showVolumeBars else { return }
         let maxVol = max(1.0, pts.map(\.volume).max() ?? 1.0)
-        let barW = max(1.5, w / CGFloat(max(1, pts.count)) * 0.62)
+        let barW = max(1.0, min(1.35, w / CGFloat(max(240, slotCount)) * 0.7))
         for (i, c) in pts.enumerated() {
-            let x = CGFloat(i) / CGFloat(max(1, pts.count)) * w
-            let h = max(2, CGFloat(c.volume / maxVol) * volH)
+            let x = CGFloat(i) / denom * w
+            let h = max(1.5, CGFloat(c.volume / maxVol) * volH)
             let isUp = i == 0 ? c.close >= ref : c.close >= pts[i - 1].close
-            (isUp ? MarketTheme.upColor : MarketTheme.downColor).withAlphaComponent(0.62).setFill()
+            (isUp ? MarketTheme.upColor : MarketTheme.downColor).withAlphaComponent(0.68).setFill()
             UIRectFill(CGRect(x: x, y: volTop + volH - h, width: barW, height: h))
         }
     }
@@ -704,10 +711,10 @@ final class MarketStockWatchlistViewController: UIViewController {
             self.renderAll()
         }
 
-        // 拉取顶部 3 指数真实分时线
+        // 拉取顶部 3 指数真实分时线（开盘前几分钟允许 >= 1 条，绝不退回假正弦波）
         for idxQ in topIndexQuotes {
             MarketService.shared.fetchMinutePoints(for: idxQ) { [weak self] candles in
-                guard let self, candles.count >= 4 else { return }
+                guard let self, !candles.isEmpty else { return }
                 self.topIndexCandles[idxQ.id] = candles
                 self.renderTopIndexArea()
             }
@@ -776,10 +783,13 @@ final class MarketStockWatchlistViewController: UIViewController {
                 ]
             }
         } else {
+            let cs = topIndexCandles[q.id] ?? []
+            let effHigh = q.high > 0 ? q.high : (cs.map(\.high).max() ?? 0)
+            let effLow = q.low > 0 ? q.low : (cs.map(\.low).filter { $0 > 0 }.min() ?? 0)
             pills = [
                 ("状态", q.statusText, .label),
-                ("最高", isBeforeOpen ? "--" : String(format: "%.2f", q.high), MarketTheme.upColor),
-                ("最低", isBeforeOpen ? "--" : String(format: "%.2f", q.low), MarketTheme.downColor),
+                ("最高", (isBeforeOpen || effHigh <= 0) ? "--" : String(format: "%.2f", effHigh), MarketTheme.upColor),
+                ("最低", (isBeforeOpen || effLow <= 0) ? "--" : String(format: "%.2f", effLow), MarketTheme.downColor),
             ]
         }
         for (k, v, vc) in pills {
@@ -808,12 +818,15 @@ final class MarketStockWatchlistViewController: UIViewController {
         idxCurveView.showVolumeBars = (q.region != .us)
         idxCurveView.candles = isBeforeOpen ? [] : (topIndexCandles[q.id] ?? [])
         if q.region == .hk {
+            idxCurveView.totalTradingSlots = 331
             idxCurveView.midTimeText = "12:00/13:00"
             idxCurveView.endTimeText = "16:00"
         } else if q.region == .us {
+            idxCurveView.totalTradingSlots = 391
             idxCurveView.midTimeText = "12:30"
             idxCurveView.endTimeText = "16:00"
         } else {
+            idxCurveView.totalTradingSlots = 242
             idxCurveView.midTimeText = "11:30/13:00"
             idxCurveView.endTimeText = "15:00"
         }
