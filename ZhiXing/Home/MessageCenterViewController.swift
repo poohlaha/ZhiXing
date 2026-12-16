@@ -251,7 +251,84 @@ extension MessageCenterViewController: UITableViewDataSource, UITableViewDelegat
             }
             todosVC.hidesBottomBarWhenPushed = true
             navigationController?.pushViewController(todosVC, animated: true)
+            return
         }
+
+        if let quote = resolveStockQuote(from: message) {
+            let detailVC: UIViewController = quote.kind == .fund
+                ? MarketFundDetailViewController(quote: quote)
+                : MarketStockDetailViewController(quote: quote)
+            detailVC.hidesBottomBarWhenPushed = true
+            navigationController?.pushViewController(detailVC, animated: true)
+        }
+    }
+
+    /// 从行情提醒消息中解析对应的股票/基金并匹配实时报价对象
+    private func resolveStockQuote(from message: AppMessageItem) -> MarketQuote? {
+        let allKnown = MarketStore.shared.watchlist
+            + MarketService.shared.allIndicesCatalog
+            + MarketService.shared.hotStocksCatalog
+            + MarketService.shared.hotFundsCatalog
+            + MarketService.shared.hotCommoditiesCatalog
+
+        // 1. 优先从正文括号提取股票代码，如 "标普500LOF (161125)"
+        var extractedCode: String?
+        if let regex = try? NSRegularExpression(pattern: #"\(([A-Za-z0-9._^-]{1,12})\)"#),
+           let match = regex.firstMatch(in: message.body, range: NSRange(message.body.startIndex..., in: message.body)),
+           let r = Range(match.range(at: 1), in: message.body)
+        {
+            extractedCode = String(message.body[r])
+        }
+
+        // 2. 尝试从标题书名号提取股票名称，如 "已设置「标普500LOF」行情提醒"
+        var extractedName: String?
+        if let regex = try? NSRegularExpression(pattern: #"「([^」]+)」"#),
+           let match = regex.firstMatch(in: message.title, range: NSRange(message.title.startIndex..., in: message.title)),
+           let r = Range(match.range(at: 1), in: message.title)
+        {
+            extractedName = String(message.title[r])
+        }
+
+        if let code = extractedCode,
+           let matched = allKnown.first(where: { $0.code.caseInsensitiveCompare(code) == .orderedSame })
+        {
+            return matched
+        }
+        if let name = extractedName,
+           let matched = allKnown.first(where: { $0.name == name || $0.shortName == name })
+        {
+            return matched
+        }
+        if let code = extractedCode {
+            let clean = code.uppercased()
+            let (id, region): (String, MarketRegion) = {
+                if clean.hasPrefix("6") || clean.hasPrefix("5") { return ("sh\(clean)", .cnSH) }
+                if clean.hasPrefix("0") || clean.hasPrefix("3") || clean.hasPrefix("1") { return ("sz\(clean)", .cnSZ) }
+                if clean.count == 5, clean.allSatisfy(\.isNumber) { return ("hk\(clean)", .hk) }
+                return ("us\(clean)", .us)
+            }()
+            let name = extractedName ?? code
+            return MarketQuote(
+                id: id,
+                code: code,
+                name: name,
+                shortName: String(name.prefix(4)),
+                kind: .stock,
+                region: region,
+                price: 0,
+                prevClose: 0,
+                open: 0,
+                high: 0,
+                low: 0,
+                change: 0,
+                changePercent: 0,
+                volumeText: "--",
+                turnoverRateText: "--",
+                peText: "--",
+                marketCapText: "--"
+            )
+        }
+        return nil
     }
 
     func tableView(

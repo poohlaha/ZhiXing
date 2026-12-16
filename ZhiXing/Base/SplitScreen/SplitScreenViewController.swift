@@ -448,6 +448,7 @@ final class SplitScreenViewController: UIViewController {
 
     private func bindPaneCallbacks() {
         for pane in [primaryPane, secondaryPane] {
+            pane.hostViewController = self
             pane.onSwitchSource = { [weak self, weak pane] in
                 guard let self, let pane, let slot = self.slot(for: pane) else { return }
                 self.presentSourcePicker(for: slot)
@@ -703,6 +704,7 @@ final class SplitScreenViewController: UIViewController {
 // MARK: - 单个分屏子窗口视图（迷你顶栏 + WKWebView / 今日待办面板）
 
 private final class SplitPaneView: UIView, WKNavigationDelegate {
+    weak var hostViewController: UIViewController?
     var onSwitchSource: (() -> Void)?
     var onToggleMaximize: (() -> Void)?
 
@@ -724,6 +726,8 @@ private final class SplitPaneView: UIView, WKNavigationDelegate {
     private let errorMessageLabel = UILabel()
     private var webView: WKWebView?
     private var todoPanelView: SplitTodayTodoPanelView?
+    private var embeddedStockVC: MarketStockDetailViewController?
+    private var embeddedStockId: String?
     private var lastRequestedURLString: String?
 
     override init(frame: CGRect) {
@@ -877,10 +881,17 @@ private final class SplitPaneView: UIView, WKNavigationDelegate {
             backButton.isHidden = true
             reloadButton.isHidden = true
             progressView.isHidden = true
+            detachStockDetailVC()
             showTodoPanel()
+        case let .stock(quoteId, code, name):
+            backButton.isHidden = true
+            reloadButton.isHidden = false
+            progressView.isHidden = true
+            showStockDetail(quoteId: quoteId, code: code, name: name)
         case let .web(_, urlString), let .aiModel(_, urlString):
             backButton.isHidden = false
             reloadButton.isHidden = false
+            detachStockDetailVC()
             showWebView(urlString: urlString)
         }
     }
@@ -1046,7 +1057,93 @@ private final class SplitPaneView: UIView, WKNavigationDelegate {
         webView?.goBack()
     }
 
+    private func detachStockDetailVC() {
+        guard let vc = embeddedStockVC else { return }
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
+        embeddedStockVC = nil
+        embeddedStockId = nil
+    }
+
+    private func resolveStockQuote(quoteId: String, code: String, name: String) -> MarketQuote {
+        if let found = MarketStore.shared.watchlist.first(where: { $0.id == quoteId || (!code.isEmpty && $0.code.caseInsensitiveCompare(code) == .orderedSame) }) {
+            return found
+        }
+        let catalogs = MarketService.shared.allIndicesCatalog + MarketService.shared.hotStocksCatalog + MarketService.shared.hotCommoditiesCatalog
+        if let found = catalogs.first(where: { $0.id == quoteId || (!code.isEmpty && $0.code.caseInsensitiveCompare(code) == .orderedSame) }) {
+            return found
+        }
+        let region: MarketRegion
+        if quoteId.hasPrefix("sh") {
+            region = .cnSH
+        } else if quoteId.hasPrefix("sz") || quoteId.hasPrefix("bj") {
+            region = .cnSZ
+        } else if quoteId.hasPrefix("hk") {
+            region = .hk
+        } else if quoteId.hasPrefix("us") {
+            region = .us
+        } else {
+            region = .commodity
+        }
+        return MarketQuote(
+            id: quoteId,
+            code: code,
+            name: name,
+            shortName: String(name.prefix(4)),
+            kind: .stock,
+            region: region,
+            price: 0,
+            prevClose: 0,
+            open: 0,
+            high: 0,
+            low: 0,
+            change: 0,
+            changePercent: 0,
+            volumeText: "--",
+            turnoverRateText: "--",
+            peText: "--",
+            marketCapText: "--"
+        )
+    }
+
+    private func showStockDetail(quoteId: String, code: String, name: String) {
+        hideError()
+        webView?.isHidden = true
+        todoPanelView?.isHidden = true
+
+        if embeddedStockId == quoteId, let vc = embeddedStockVC {
+            vc.view.isHidden = false
+            vc.reloadFromSplitPane()
+            return
+        }
+
+        detachStockDetailVC()
+        let quote = resolveStockQuote(quoteId: quoteId, code: code, name: name)
+        let stockVC = MarketStockDetailViewController(quote: quote)
+        if let host = hostViewController {
+            host.addChild(stockVC)
+        }
+        stockVC.view.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(stockVC.view)
+        NSLayoutConstraint.activate([
+            stockVC.view.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            stockVC.view.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            stockVC.view.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            stockVC.view.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+        ])
+        if let host = hostViewController {
+            stockVC.didMove(toParent: host)
+        }
+        embeddedStockVC = stockVC
+        embeddedStockId = quoteId
+    }
+
     @objc private func reloadTapped() {
+        if case .stock = currentSource {
+            embeddedStockVC?.reloadFromSplitPane()
+            return
+        }
         hideError()
         if webView?.url != nil {
             webView?.reload()

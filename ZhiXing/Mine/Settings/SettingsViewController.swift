@@ -18,6 +18,9 @@ final class SettingsViewController: UIViewController {
     /// 第一组设置卡片
     private let generalCardView = SettingsCardView()
 
+    /// 主题色设置行（用于动态刷新右侧当前主题色名称）
+    private var themeColorRow: SettingsRowView?
+
     /// 第二组设置卡片
     private let aboutCardView = SettingsCardView()
 
@@ -40,6 +43,7 @@ final class SettingsViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
+        themeColorRow?.setRightText(AppTheme.currentDisplayName)
     }
 
     // MARK: - 导航栏
@@ -75,11 +79,12 @@ final class SettingsViewController: UIViewController {
 
     // MARK: - 第一组设置卡片
 
-    /// 创建新消息通知、皮肤中心和通用设置
+    /// 创建新消息通知、皮肤中心、主题色和通用设置
     private func setupGeneralCard() {
         let items: [(title: String, icon: String)] = [
             ("新消息通知", "bell"),
             ("皮肤中心", "paintpalette"),
+            ("主题色", "swatchpalette"),
             ("通用设置", "gearshape"),
         ]
 
@@ -88,6 +93,11 @@ final class SettingsViewController: UIViewController {
                 title: item.title,
                 icon: item.icon
             )
+
+            if item.title == "主题色" {
+                themeColorRow = row
+                row.setRightText(AppTheme.currentDisplayName)
+            }
 
             row.onTap = { [weak self] in
                 self?.handleGeneralSettingTap(item.title)
@@ -200,6 +210,13 @@ final class SettingsViewController: UIViewController {
             let skinVC = SkinCenterViewController()
             navigationController?.pushViewController(
                 skinVC,
+                animated: true
+            )
+
+        case "主题色":
+            let themeVC = ThemeColorSettingsViewController()
+            navigationController?.pushViewController(
+                themeVC,
                 animated: true
             )
 

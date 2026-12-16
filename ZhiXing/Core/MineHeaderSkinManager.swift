@@ -335,7 +335,7 @@ final class MineHeaderSkinManager {
             cleaned.removeFirst()
         }
         guard cleaned.count == 6, let rgb = UInt64(cleaned, radix: 16) else {
-            return AppTheme.primaryColor
+            return AppTheme.defaultColor
         }
         let r = CGFloat((rgb & 0xFF0000) >> 16) / 255.0
         let g = CGFloat((rgb & 0x00FF00) >> 8) / 255.0
@@ -446,7 +446,7 @@ final class MineHeaderSkinBackdropView: UIView {
             imageView.image = nil
             gradientLayer.isHidden = true
             let baseColor = currentSkin.id == MineHeaderSkin.default.id
-                ? AppTheme.primaryColor
+                ? AppTheme.defaultColor
                 : MineHeaderSkinManager.color(fromHex: currentSkin.hexColors.first ?? "#7B74A6")
             backgroundColor = baseColor
 
@@ -455,7 +455,7 @@ final class MineHeaderSkinBackdropView: UIView {
             imageView.image = nil
             gradientLayer.isHidden = false
             let colors = currentSkin.hexColors.map { MineHeaderSkinManager.color(fromHex: $0).cgColor }
-            gradientLayer.colors = colors.count >= 2 ? colors : [AppTheme.primaryColor.cgColor, AppTheme.primaryColor.cgColor]
+            gradientLayer.colors = colors.count >= 2 ? colors : [AppTheme.defaultColor.cgColor, AppTheme.defaultColor.cgColor]
 
         case .wallpaper:
             gradientLayer.isHidden = true
@@ -471,7 +471,7 @@ final class MineHeaderSkinBackdropView: UIView {
                 imageView.image = photo
             } else {
                 imageView.isHidden = true
-                backgroundColor = AppTheme.primaryColor
+                backgroundColor = AppTheme.defaultColor
             }
         }
 

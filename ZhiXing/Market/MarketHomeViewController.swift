@@ -290,7 +290,7 @@ final class MarketHomeViewController: UIViewController {
         pinnedHeaderCoverView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pinnedHeaderCoverView)
 
-        // 吸顶市场切换胶囊栏（沪深京 / 港股 / 美股，下滑时固定在顶部）
+        // 吸顶市场切换胶囊栏（沪深京 / 港股 / 美股，独立浅透圆角胶囊，下滑时固定在顶部）
         regionPillsBar.backgroundColor = .clear
         regionPillsBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(regionPillsBar)
@@ -867,19 +867,21 @@ final class MarketHomeViewController: UIViewController {
 
     private func renderRegionPills() {
         let isDark = traitCollection.userInterfaceStyle == .dark
-        let activeBg: UIColor = isDark ? MarketTheme.primaryColor : .label
-        let activeFg: UIColor = isDark ? .white : .systemBackground
-        let inactiveBg: UIColor = isDark ? MarketTheme.softFill : UIColor(red: 0.945, green: 0.953, blue: 0.965, alpha: 0.95)
+        let inactiveBg: UIColor = isDark
+            ? MarketTheme.softFill.withAlphaComponent(0.72)
+            : UIColor.white.withAlphaComponent(0.68)
         for (i, r) in StockRegionTab.allCases.enumerated() {
             let on = r == selectedRegion
             let b = regionButtons[i]
-            b.backgroundColor = on ? activeBg : inactiveBg
-            b.applyForegroundColor(on ? activeFg : .secondaryLabel)
+            b.backgroundColor = on ? .label : inactiveBg
+            b.applyForegroundColor(on ? .systemBackground : .secondaryLabel)
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
         let rawStatus = firstIdx?.statusText ?? "已收盘"
-        if rawStatus == "待开盘" || rawStatus == "未开盘" {
-            sessionStatusLabel.text = "待开盘   下方为上一个交易日数据"
+        if selectedRegion == .us, !MarketRegion.us.isTradingNow() {
+            sessionStatusLabel.text = "未开盘  下方为上一个交易日数据"
+        } else if rawStatus == "待开盘" || rawStatus == "未开盘" {
+            sessionStatusLabel.text = "未开盘  下方为上一个交易日数据"
         } else {
             sessionStatusLabel.text = rawStatus
         }

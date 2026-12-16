@@ -904,7 +904,7 @@ private final class SkinSwatchItemView: UIControl {
             gradientLayer.endPoint = CGPoint(x: 1, y: 1)
             swatchContainer.layer.addSublayer(gradientLayer)
         } else {
-            swatchContainer.backgroundColor = colors.first ?? AppTheme.primaryColor
+            swatchContainer.backgroundColor = colors.first ?? AppTheme.defaultColor
         }
 
         if isColorPicker {

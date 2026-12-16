@@ -23,47 +23,64 @@ private struct ZXSkippedTask: ZXResumableTask {
 }
 
 /// 不稳定数据源（东方财富 push2 / push2his 等）熔断器：
-/// 某个域名出现超时 / 连不上后，在冷却期内直接走降级数据，不再反复发请求刷屏控制台、占用连接。
+/// 某个域名出现超时 / 5xx / 连不上后，在冷却期内直接走降级数据，不再反复发请求刷屏控制台、占用连接。
 final class NetworkCircuitBreaker {
     static let shared = NetworkCircuitBreaker()
 
-    /// 熔断冷却时长（秒），到期后自动放行一次请求重新探测
-    private let cooldown: TimeInterval = 180
+    /// 熔断冷却时长（秒），到期后仅放行单次探测请求，避免并发洪峰把连接池打爆
+    private let cooldown: TimeInterval = 300
     private var blockedUntil: [String: Date] = [:]
+    private var probingHosts: Set<String> = []
     private let lock = NSLock()
 
     private init() {}
 
-    /// 仅对易超时的东方财富实时推送域名（push2.eastmoney.com）启用熔断，push2his 历史接口与腾讯/财联社不受影响
+    /// 对易超时或返回 502 的东方财富 push2 / push2his 域名统一启用熔断
     func isGuarded(host: String?) -> Bool {
-        guard let host else { return false }
-        return host == "push2.eastmoney.com" || host.hasSuffix(".push2.eastmoney.com")
+        guard let host = host?.lowercased() else { return false }
+        return host == "push2.eastmoney.com"
+            || host.hasSuffix(".push2.eastmoney.com")
+            || host == "push2his.eastmoney.com"
+            || host.hasSuffix(".push2his.eastmoney.com")
     }
 
-    func isOpen(host: String) -> Bool {
+    func shouldSkip(host: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let until = blockedUntil[host] else { return false }
-        if until > Date() { return true }
-        blockedUntil[host] = nil
+        if let until = blockedUntil[host] {
+            if until > Date() {
+                return true
+            }
+            // 冷却结束：半开态仅允许 1 个探测请求通过，其余并发请求直接降级
+            if probingHosts.contains(host) {
+                return true
+            }
+            blockedUntil[host] = nil
+            probingHosts.insert(host)
+            return false
+        }
         return false
     }
 
-    func record(host: String, error: Error?) {
+    func record(host: String, response: URLResponse?, error: Error?) {
+        lock.lock()
+        defer { lock.unlock() }
+        probingHosts.remove(host)
+
+        if let http = response as? HTTPURLResponse, http.statusCode >= 500 {
+            blockedUntil[host] = Date().addingTimeInterval(cooldown)
+            return
+        }
         guard let urlError = error as? URLError else {
             if error == nil {
-                lock.lock()
                 blockedUntil[host] = nil
-                lock.unlock()
             }
             return
         }
         switch urlError.code {
         case .timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
              .secureConnectionFailed, .dnsLookupFailed, .notConnectedToInternet:
-            lock.lock()
             blockedUntil[host] = Date().addingTimeInterval(cooldown)
-            lock.unlock()
         default:
             break
         }
@@ -80,7 +97,7 @@ extension URLSession {
         guard let host = request.url?.host, breaker.isGuarded(host: host) else {
             return dataTask(with: request, completionHandler: completionHandler)
         }
-        if breaker.isOpen(host: host) {
+        if breaker.shouldSkip(host: host) {
             return ZXSkippedTask {
                 DispatchQueue.global(qos: .utility).async {
                     completionHandler(nil, nil, URLError(.timedOut))
@@ -88,7 +105,7 @@ extension URLSession {
             }
         }
         return dataTask(with: request) { data, response, error in
-            breaker.record(host: host, error: error)
+            breaker.record(host: host, response: response, error: error)
             completionHandler(data, response, error)
         }
     }

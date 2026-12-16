@@ -69,15 +69,14 @@ final class StockFullscreenChartViewController: UIViewController {
     private let subValueLbl = UILabel()
     private let subChart = StockDetailSubChartView()
 
-    // MARK: - 右侧面板 UI（分时五档 / K线指标侧栏）
+    // MARK: - 右侧面板 UI（分时五档/明细 + 展开收起按钮 / K线指标侧栏）
 
-    private let orderBookPanel = UIView()
-    private let orderBookHeaderLbl = UILabel()
-    private let orderBookHeaderLine = UIView()
-    private let asksStack = UIStackView()
-    private let bidsStack = UIStackView()
-    private var askRows: [(title: UILabel, price: UILabel, hands: UILabel)] = []
-    private var bidRows: [(title: UILabel, price: UILabel, hands: UILabel)] = []
+    private let orderBookPanel = StockOrderBookPanelView()
+    private let orderBookToggleBtn = UIButton(type: .system)
+    private var isOrderBookExpanded = true
+    private var supportsOrderBookPanel: Bool {
+        (quote.region == .cnSH || quote.region == .cnSZ) && quote.kind != .index
+    }
 
     private let klineSidebar = UIView()
     private let klineSidebarScroll = UIScrollView()
@@ -136,6 +135,7 @@ final class StockFullscreenChartViewController: UIViewController {
         renderHeader()
         renderOrderBook()
         applyPeriodUI(currentPeriod, shouldReload: true)
+        loadOrderBookAndTicksIfNeeded()
     }
 
     override func viewDidLayoutSubviews() {
@@ -411,6 +411,16 @@ final class StockFullscreenChartViewController: UIViewController {
         subChart.indicator = currentSubInd
         vStack.addArrangedSubview(subChart)
 
+        // 右侧边沿展开/收起五档明细按钮（放在 chartContainer 内与 mainChart 同级，避免与十字星手势冲突）
+        orderBookToggleBtn.backgroundColor = MarketTheme.softFill
+        orderBookToggleBtn.tintColor = .secondaryLabel
+        orderBookToggleBtn.layer.cornerRadius = 6
+        orderBookToggleBtn.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        orderBookToggleBtn.translatesAutoresizingMaskIntoConstraints = false
+        orderBookToggleBtn.addTarget(self, action: #selector(toggleOrderBookTapped), for: .touchUpInside)
+        chartContainer.addSubview(orderBookToggleBtn)
+        updateOrderBookToggleIcon()
+
         NSLayoutConstraint.activate([
             vStack.topAnchor.constraint(equalTo: chartContainer.topAnchor),
             vStack.leadingAnchor.constraint(equalTo: chartContainer.leadingAnchor),
@@ -419,113 +429,44 @@ final class StockFullscreenChartViewController: UIViewController {
 
             // 主图与副图保持约 2.6 : 1 的视觉比例
             subChart.heightAnchor.constraint(equalTo: mainChart.heightAnchor, multiplier: 0.36),
+
+            orderBookToggleBtn.trailingAnchor.constraint(equalTo: chartContainer.trailingAnchor),
+            orderBookToggleBtn.centerYAnchor.constraint(equalTo: mainChart.centerYAnchor),
+            orderBookToggleBtn.widthAnchor.constraint(equalToConstant: 20),
+            orderBookToggleBtn.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
     private func setupOrderBookPanel() {
         orderBookPanel.translatesAutoresizingMaskIntoConstraints = false
-        orderBookPanel.widthAnchor.constraint(equalToConstant: 154).isActive = true
-
-        let leftSep = UIView()
-        leftSep.backgroundColor = UIColor.separator
-        leftSep.translatesAutoresizingMaskIntoConstraints = false
-        orderBookPanel.addSubview(leftSep)
-
-        // 顶部“五档”标题
-        orderBookHeaderLbl.text = "五档"
-        orderBookHeaderLbl.font = .systemFont(ofSize: 12, weight: .semibold)
-        orderBookHeaderLbl.textColor = .label
-        orderBookHeaderLbl.textAlignment = .center
-        orderBookHeaderLbl.translatesAutoresizingMaskIntoConstraints = false
-        orderBookPanel.addSubview(orderBookHeaderLbl)
-
-        orderBookHeaderLine.backgroundColor = .label
-        orderBookHeaderLine.layer.cornerRadius = 1
-        orderBookHeaderLine.translatesAutoresizingMaskIntoConstraints = false
-        orderBookPanel.addSubview(orderBookHeaderLine)
-
-        let bodyV = UIStackView()
-        bodyV.axis = .vertical
-        bodyV.spacing = 6
-        bodyV.translatesAutoresizingMaskIntoConstraints = false
-        orderBookPanel.addSubview(bodyV)
-
-        asksStack.axis = .vertical
-        asksStack.distribution = .fillEqually
-        asksStack.spacing = 2
-
-        bidsStack.axis = .vertical
-        bidsStack.distribution = .fillEqually
-        bidsStack.spacing = 2
-
-        for i in (1 ... 5).reversed() {
-            let (row, refs) = makeOrderBookRow(title: "卖\(i)")
-            askRows.append(refs)
-            asksStack.addArrangedSubview(row)
+        orderBookPanel.widthAnchor.constraint(equalToConstant: 158).isActive = true
+        orderBookPanel.onTabChanged = { [weak self] tab in
+            guard let self else { return }
+            if tab == 1 {
+                self.loadRealtimeTicks()
+            }
         }
-
-        let midSep = UIView()
-        midSep.backgroundColor = UIColor.separator
-        midSep.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-
-        for i in 1 ... 5 {
-            let (row, refs) = makeOrderBookRow(title: "买\(i)")
-            bidRows.append(refs)
-            bidsStack.addArrangedSubview(row)
-        }
-
-        bodyV.addArrangedSubview(asksStack)
-        bodyV.addArrangedSubview(midSep)
-        bodyV.addArrangedSubview(bidsStack)
-
-        NSLayoutConstraint.activate([
-            leftSep.leadingAnchor.constraint(equalTo: orderBookPanel.leadingAnchor),
-            leftSep.topAnchor.constraint(equalTo: orderBookPanel.topAnchor, constant: 4),
-            leftSep.bottomAnchor.constraint(equalTo: orderBookPanel.bottomAnchor, constant: -4),
-            leftSep.widthAnchor.constraint(equalToConstant: 0.5),
-
-            orderBookHeaderLbl.topAnchor.constraint(equalTo: orderBookPanel.topAnchor, constant: 2),
-            orderBookHeaderLbl.leadingAnchor.constraint(equalTo: orderBookPanel.leadingAnchor, constant: 10),
-
-            orderBookHeaderLine.topAnchor.constraint(equalTo: orderBookHeaderLbl.bottomAnchor, constant: 2),
-            orderBookHeaderLine.centerXAnchor.constraint(equalTo: orderBookHeaderLbl.centerXAnchor),
-            orderBookHeaderLine.widthAnchor.constraint(equalToConstant: 18),
-            orderBookHeaderLine.heightAnchor.constraint(equalToConstant: 2),
-
-            bodyV.topAnchor.constraint(equalTo: orderBookHeaderLine.bottomAnchor, constant: 8),
-            bodyV.leadingAnchor.constraint(equalTo: orderBookPanel.leadingAnchor, constant: 10),
-            bodyV.trailingAnchor.constraint(equalTo: orderBookPanel.trailingAnchor, constant: -2),
-            bodyV.bottomAnchor.constraint(equalTo: orderBookPanel.bottomAnchor, constant: -4),
-
-            asksStack.heightAnchor.constraint(equalTo: bidsStack.heightAnchor),
-        ])
     }
 
-    private func makeOrderBookRow(title: String) -> (UIStackView, (title: UILabel, price: UILabel, hands: UILabel)) {
-        let tLbl = UILabel()
-        tLbl.text = title
-        tLbl.font = .systemFont(ofSize: 11, weight: .regular)
-        tLbl.textColor = .secondaryLabel
-        tLbl.widthAnchor.constraint(equalToConstant: 28).isActive = true
+    private func updateOrderBookToggleIcon() {
+        let iconName = isOrderBookExpanded ? "chevron.right" : "chevron.left"
+        orderBookToggleBtn.setImage(
+            UIImage(systemName: iconName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)),
+            for: .normal
+        )
+    }
 
-        let pLbl = UILabel()
-        pLbl.text = "--"
-        pLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-        pLbl.textColor = .label
-        pLbl.textAlignment = .right
-
-        let hLbl = UILabel()
-        hLbl.text = "--"
-        hLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        hLbl.textColor = .label
-        hLbl.textAlignment = .right
-        hLbl.widthAnchor.constraint(equalToConstant: 46).isActive = true
-
-        let row = UIStackView(arrangedSubviews: [tLbl, pLbl, hLbl])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = 4
-        return (row, (tLbl, pLbl, hLbl))
+    @objc private func toggleOrderBookTapped() {
+        isOrderBookExpanded.toggle()
+        updateOrderBookToggleIcon()
+        let showOB = (currentPeriod == .min) && supportsOrderBookPanel && isOrderBookExpanded
+        UIView.animate(withDuration: 0.2) {
+            self.orderBookPanel.isHidden = !showOB
+            self.bodyStack.layoutIfNeeded()
+        }
+        if showOB {
+            loadOrderBookAndTicksIfNeeded()
+        }
     }
 
     private func setupKlineSidebar() {
@@ -702,8 +643,10 @@ final class StockFullscreenChartViewController: UIViewController {
             StockDetailUI.stylePill(btn, active: all[i] == period)
         }
 
-        // 右侧面板根据周期切换：分时=五档，五日=全宽隐藏，K线=指标侧栏
-        orderBookPanel.isHidden = period != .min
+        // 右侧面板根据周期切换：分时=五档/明细（支持展开收起），五日=全宽隐藏，K线=指标侧栏
+        let allowOB = (period == .min) && supportsOrderBookPanel
+        orderBookToggleBtn.isHidden = !allowOB
+        orderBookPanel.isHidden = !(allowOB && isOrderBookExpanded)
         klineSidebar.isHidden = period.isIntraday
         legendRow.isHidden = period.isIntraday
 
@@ -761,35 +704,37 @@ final class StockFullscreenChartViewController: UIViewController {
         let decimals = quote.priceDecimals
         let asks = pankou?.asks ?? []
         let bids = pankou?.bids ?? []
+        orderBookPanel.configureFiveLevels(asks: asks, bids: bids, prevClose: prev, decimals: decimals)
+    }
 
-        // asks[0] = 卖1 ... asks[4] = 卖5，界面自上而下展示 卖5 -> 卖1
-        for i in 0 ..< 5 {
-            let levelIdx = 4 - i
-            let row = askRows[i]
-            if levelIdx < asks.count, asks[levelIdx].price > 0 {
-                let lv = asks[levelIdx]
-                row.price.text = String(format: "%.\(decimals)f", lv.price)
-                row.price.textColor = MarketTheme.changeColor(for: lv.price - prev)
-                row.hands.text = "\(lv.hands)"
-            } else {
-                row.price.text = "--"
-                row.price.textColor = .secondaryLabel
-                row.hands.text = "--"
+    private func loadOrderBookAndTicksIfNeeded() {
+        guard supportsOrderBookPanel else { return }
+        let hasLevels = !(pankou?.asks.isEmpty ?? true) || !(pankou?.bids.isEmpty ?? true)
+        if !hasLevels {
+            orderBookPanel.setFiveLevelsLoading(true)
+        }
+        StockDetailService.shared.fetchPankouDetail(for: quote) { [weak self] detail in
+            guard let self else { return }
+            self.orderBookPanel.setFiveLevelsLoading(false)
+            if detail.isLive {
+                self.pankou = detail
+                self.renderHeader()
+                self.renderOrderBook()
             }
         }
+        if orderBookPanel.selectedTab == 1 {
+            loadRealtimeTicks()
+        }
+    }
 
-        for i in 0 ..< 5 {
-            let row = bidRows[i]
-            if i < bids.count, bids[i].price > 0 {
-                let lv = bids[i]
-                row.price.text = String(format: "%.\(decimals)f", lv.price)
-                row.price.textColor = MarketTheme.changeColor(for: lv.price - prev)
-                row.hands.text = "\(lv.hands)"
-            } else {
-                row.price.text = "--"
-                row.price.textColor = .secondaryLabel
-                row.hands.text = "--"
-            }
+    private func loadRealtimeTicks() {
+        guard supportsOrderBookPanel else { return }
+        orderBookPanel.setTicksLoading(true)
+        StockDetailService.shared.fetchRealTimeTicks(for: quote, limit: 80) { [weak self] ticks in
+            guard let self else { return }
+            self.orderBookPanel.setTicksLoading(false)
+            let prev = self.pankou?.prevClose ?? self.quote.prevClose
+            self.orderBookPanel.configureTicks(ticks, prevClose: prev, decimals: self.quote.priceDecimals)
         }
     }
 
@@ -1000,6 +945,9 @@ final class StockFullscreenChartViewController: UIViewController {
             self.pankou = detail
             self.renderHeader()
             self.renderOrderBook()
+        }
+        if currentPeriod == .min, supportsOrderBookPanel, isOrderBookExpanded, orderBookPanel.selectedTab == 1 {
+            loadRealtimeTicks()
         }
         if currentPeriod.isIntraday, mainChart.selectedIndex == nil {
             let reqPeriod = currentPeriod

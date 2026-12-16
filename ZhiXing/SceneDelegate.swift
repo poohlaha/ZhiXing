@@ -59,6 +59,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             object: nil
         )
 
+        // 监听主题色变更通知，实时刷新全局窗口与全部 Tab 页面
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleThemeColorChanged),
+            name: AppTheme.didChangeNotification,
+            object: nil
+        )
+
         // 保存窗口引用，避免窗口被释放
         self.window = window
 
@@ -107,6 +115,38 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     @objc private func handleUserDidLogout() {
         let loginVC = makeLoginViewController(mode: .phoneLogin)
         switchRootViewController(to: loginVC, animated: true)
+    }
+
+    @objc private func handleThemeColorChanged() {
+        guard let window else { return }
+        window.tintColor = AppTheme.primaryColor
+
+        guard let oldTab = window.rootViewController as? MainTabBarController else { return }
+        let selectedIdx = oldTab.selectedIndex
+        let newTab = MainTabBarController()
+        newTab.selectedIndex = selectedIdx
+
+        // 若用户正停留在「我的 -> 设置 -> 主题色」，重建后平滑保留在当前页，避免跳丢
+        if let vcs = newTab.viewControllers,
+           vcs.indices.contains(selectedIdx),
+           let nav = vcs[selectedIdx] as? UINavigationController,
+           selectedIdx == vcs.count - 1
+        {
+            let settingsVC = SettingsViewController()
+            settingsVC.hidesBottomBarWhenPushed = true
+            let themeVC = ThemeColorSettingsViewController()
+            themeVC.hidesBottomBarWhenPushed = true
+            nav.setViewControllers([nav.viewControllers.first, settingsVC, themeVC].compactMap { $0 }, animated: false)
+        }
+
+        UIView.transition(
+            with: window,
+            duration: 0.28,
+            options: [.transitionCrossDissolve, .allowAnimatedContent],
+            animations: {
+                window.rootViewController = newTab
+            }
+        )
     }
 
     private func switchRootViewController(

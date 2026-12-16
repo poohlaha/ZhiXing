@@ -22,6 +22,9 @@ final class MarketStore {
     private let recentFundsKey = "ZhiXing.Market.recentFundIds.v1"
     private let searchHistoryKey = "ZhiXing.Market.searchHistory.v1"
     private let stockGroupsKey = "ZhiXing.Market.stockGroups.v3"
+    private let selectedStockGroupIdKey = "ZhiXing.Market.selectedStockGroupId.v1"
+    private let stockFilterBarVisibleKey = "ZhiXing.Market.stockWatchFilterBarVisible.v1"
+    private let selectedStockFilterRuleIdKey = "ZhiXing.Market.selectedStockFilterRuleId.v1"
     private let legacyStockGroupsV2Key = "ZhiXing.Market.stockGroups.v2"
     private let legacyStockGroupsKey = "ZhiXing.Market.stockGroups.v1"
     private let stockViewModeKey = "ZhiXing.Market.stockWatchViewMode.v1"
@@ -362,6 +365,33 @@ final class MarketStore {
         StockWatchColumnConfig(key: "totalS", title: "总股本", isLocked: false, isEnabled: true),
         StockWatchColumnConfig(key: "eps", title: "每股收益", isLocked: false, isEnabled: true),
     ]
+
+    /// 记忆股票自选上次选中的分组 ID（下次进入自动恢复）
+    var selectedStockGroupId: String {
+        get { defaults.string(forKey: selectedStockGroupIdKey) ?? "all" }
+        set { defaults.set(newValue, forKey: selectedStockGroupIdKey) }
+    }
+
+    /// 记忆股票自选漏斗筛选条的展开/收起状态（下次进入自动恢复）
+    var stockWatchFilterBarVisible: Bool {
+        get {
+            if defaults.object(forKey: stockFilterBarVisibleKey) == nil { return true }
+            return defaults.bool(forKey: stockFilterBarVisibleKey)
+        }
+        set { defaults.set(newValue, forKey: stockFilterBarVisibleKey) }
+    }
+
+    /// 记忆股票自选上次选中的筛选标签规则 ID（下次进入自动恢复）
+    var selectedStockFilterRuleId: String? {
+        get { defaults.string(forKey: selectedStockFilterRuleIdKey) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: selectedStockFilterRuleIdKey)
+            } else {
+                defaults.removeObject(forKey: selectedStockFilterRuleIdKey)
+            }
+        }
+    }
 
     var stockGroups: [StockWatchGroup] {
         get {

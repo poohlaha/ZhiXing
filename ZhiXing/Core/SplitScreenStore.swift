@@ -11,12 +11,15 @@ import Foundation
 enum SplitPaneSource: Codable, Equatable {
     case web(title: String, url: String)
     case aiModel(name: String, url: String)
+    case stock(quoteId: String, code: String, name: String)
     case todayTodo
 
     private enum CodingKeys: String, CodingKey {
         case type
         case title
         case url
+        case quoteId
+        case code
     }
 
     init(from decoder: Decoder) throws {
@@ -31,6 +34,11 @@ enum SplitPaneSource: Codable, Equatable {
             let name = try container.decodeIfPresent(String.self, forKey: .title) ?? "AI 助手"
             let url = try container.decodeIfPresent(String.self, forKey: .url) ?? ""
             self = .aiModel(name: name, url: url)
+        case "stock":
+            let quoteId = try container.decodeIfPresent(String.self, forKey: .quoteId) ?? ""
+            let code = try container.decodeIfPresent(String.self, forKey: .code) ?? ""
+            let name = try container.decodeIfPresent(String.self, forKey: .title) ?? "股票"
+            self = .stock(quoteId: quoteId, code: code, name: name)
         default:
             self = .todayTodo
         }
@@ -47,6 +55,11 @@ enum SplitPaneSource: Codable, Equatable {
             try container.encode("aiModel", forKey: .type)
             try container.encode(name, forKey: .title)
             try container.encode(url, forKey: .url)
+        case let .stock(quoteId, code, name):
+            try container.encode("stock", forKey: .type)
+            try container.encode(quoteId, forKey: .quoteId)
+            try container.encode(code, forKey: .code)
+            try container.encode(name, forKey: .title)
         case .todayTodo:
             try container.encode("todayTodo", forKey: .type)
         }
@@ -58,6 +71,8 @@ enum SplitPaneSource: Codable, Equatable {
             return "网页"
         case .aiModel:
             return "AI"
+        case .stock:
+            return "股票"
         case .todayTodo:
             return "待办"
         }
@@ -69,6 +84,8 @@ enum SplitPaneSource: Codable, Equatable {
             return title.isEmpty ? "网页" : title
         case let .aiModel(name, _):
             return name.isEmpty ? "AI 助手" : name
+        case let .stock(_, code, name):
+            return name.isEmpty ? (code.isEmpty ? "自选股票" : code) : name
         case .todayTodo:
             return "今日待办"
         }
@@ -78,7 +95,7 @@ enum SplitPaneSource: Codable, Equatable {
         switch self {
         case let .web(_, url), let .aiModel(_, url):
             return url
-        case .todayTodo:
+        case .stock, .todayTodo:
             return nil
         }
     }

@@ -572,12 +572,26 @@ final class StockDetailSubChartView: UIView {
 
         switch indicator {
         case .volume:
-            let maxV = max(1, drawCandles.map(\.volume).max() ?? 1)
+            let rawMaxV = drawCandles.map(\.volume).max() ?? 0
+            if rawMaxV <= 0 {
+                let hint = "当前时段暂未提供分时成交量" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 11),
+                    .foregroundColor: UIColor.tertiaryLabel,
+                ]
+                let sz = hint.size(withAttributes: attrs)
+                hint.draw(
+                    at: CGPoint(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2),
+                    withAttributes: attrs
+                )
+                break
+            }
             let barW: CGFloat = isIntradayMin
                 ? max(0.85, min(1.35, slotW * 0.55))
                 : max(2.0, min(6.5, slotW * 0.58))
             for (i, c) in drawCandles.enumerated() {
-                let bh = max(1.5, h * CGFloat(c.volume / maxV))
+                guard c.volume > 0 else { continue }
+                let bh = max(1.5, h * CGFloat(c.volume / rawMaxV))
                 let x = slotW * (CGFloat(i) + 0.5) - barW / 2
                 let col = c.close >= c.open ? MarketTheme.upColor : MarketTheme.downColor
                 col.setFill()

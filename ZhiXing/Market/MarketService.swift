@@ -528,6 +528,52 @@ final class MarketService {
         }
     }
 
+    /// 美化腾讯 Smartbox 返回的全小写美股名称（如 "纳指100etfinvesco" -> "纳指100ETF-Invesco"）
+    private static func formatUSSearchDisplayName(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return s }
+
+        let hasChinese = s.unicodeScalars.contains { (0x4E00 ... 0x9FFF).contains($0.value) }
+        if !hasChinese {
+            s = s.capitalized
+            let acronyms = ["Etf": "ETF", "Us": "US", "Usa": "USA", "Ai": "AI", "S&p": "S&P", "Spdr": "SPDR", "Adr": "ADR", "Reit": "REIT"]
+            for (from, to) in acronyms {
+                s = s.replacingOccurrences(of: "\\b\(NSRegularExpression.escapedPattern(for: from))\\b", with: to, options: .regularExpression)
+            }
+            return s
+        }
+
+        s = s.replacingOccurrences(of: "etf", with: "ETF", options: .caseInsensitive)
+        if s.lowercased().hasPrefix("sk") {
+            s = "SK" + s.dropFirst(2)
+        }
+        let issuers: [(String, String)] = [
+            ("invesco", "Invesco"),
+            ("proshares", "ProShares"),
+            ("direxion", "Direxion"),
+            ("vanguard", "Vanguard"),
+            ("ishares", "iShares"),
+            ("neos", "Neos"),
+            ("spdr", "SPDR"),
+            ("graniteshares", "GraniteShares"),
+            ("yieldmax", "YieldMax"),
+            ("roundhill", "Roundhill"),
+            ("defiance", "Defiance"),
+            ("global x", "Global X"),
+            ("blackrock", "BlackRock"),
+            ("fidelity", "Fidelity"),
+            ("schwab", "Schwab"),
+        ]
+        for (lower, pretty) in issuers {
+            if let range = s.range(of: lower, options: .caseInsensitive) {
+                let before = s[..<range.lowerBound]
+                let needsDash = !before.isEmpty && !before.hasSuffix("-") && !before.hasSuffix(" ")
+                s.replaceSubrange(range, with: (needsDash ? "-" : "") + pretty)
+            }
+        }
+        return s
+    }
+
     // MARK: - 实时搜索（腾讯 Smartbox + 东方财富全球市场搜索 + 本地兜底）
 
     func search(keyword: String, completion: @escaping ([MarketQuote]) -> Void) {
@@ -541,9 +587,9 @@ final class MarketService {
         let globalSearchCatalog: [(quote: MarketQuote, aliases: [String])] = [
             (MarketQuote(id: "em_100_N225", code: "N225", name: "日经225", shortName: "日经225", kind: .index, region: .jp, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["日经", "日经225", "日经255", "n225", "nikkei"]),
             (MarketQuote(id: "em_103_NQ00Y", code: "NQ00Y", name: "小型纳指当月连续", shortName: "纳指100期货", kind: .commodity, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["纳指期货", "纳指100期货", "纳斯达克100期货", "纳斯达克100 e-mini", "e-mini", "小型纳指", "nq00y", "nq1!", "nq=f", "nq"]),
-            (MarketQuote(id: "em_103_ES00Y", code: "ES00Y", name: "小型标普当月连续", shortName: "标普500期货", kind: .commodity, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["标普期货", "标普500期货", "小型标普", "es00y", "es1!", "es=f", "sp500", "s&p500", "us500"]),
+            (MarketQuote(id: "em_103_ES00Y", code: "ES00Y", name: "小型标普当月连续", shortName: "标普500期货", kind: .commodity, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["标普期货", "标普500期货", "小型标普", "es00y", "es1!", "es=f", "sp500", "s&p500", "s&p 500", "spx500", "us500", "darwinex", "标普差价"]),
             (MarketQuote(id: "em_103_YM00Y", code: "YM00Y", name: "小型道指当月连续", shortName: "道指期货", kind: .commodity, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["道指期货", "小型道指", "ym00y", "ym1!", "ym=f"]),
-            (MarketQuote(id: "usINX", code: ".INX", name: "标普500", shortName: "标普500", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["标普500", "sp500", "spx", "inx"]),
+            (MarketQuote(id: "usINX", code: ".INX", name: "标普500", shortName: "标普500", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["标普500", "sp500", "s&p 500", "us s&p 500", "spx", "inx"]),
             (MarketQuote(id: "usNDX", code: ".NDX", name: "纳斯达克100", shortName: "纳指100", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["纳指100", "纳斯达克100", "ndx", "ndx100"]),
             (MarketQuote(id: "em_100_FTSE", code: "FTSE", name: "英国富时100", shortName: "富时100", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["英国", "富时", "富时100", "ftse", "ukx"]),
             (MarketQuote(id: "em_100_GDAXI", code: "GDAXI", name: "德国DAX", shortName: "德国DAX", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["德国", "dax", "gdaxi"]),
@@ -565,7 +611,9 @@ final class MarketService {
             }
         }
 
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let encodedLower = q.lowercased().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        else {
             completion(localMatched)
             return
         }
@@ -575,8 +623,8 @@ final class MarketService {
         var tencentResults: [MarketQuote] = []
         var eastMoneyResults: [MarketQuote] = []
 
-        // 1. 腾讯 Smartbox（覆盖 A股 / 港股 / 美股 / 基金）
-        if let url = URL(string: "https://smartbox.gtimg.cn/s3/?v=2&q=\(encoded)&t=all") {
+        // 1. 腾讯 Smartbox（覆盖 A股 / 港股 / 美股 / 基金；接口对英文大写敏感，统一传小写查询）
+        if let url = URL(string: "https://smartbox.gtimg.cn/s3/?v=2&q=\(encodedLower)&t=all") {
             group.enter()
             session.zxDataTask(with: url) { data, _, _ in
                 defer { group.leave() }
@@ -595,7 +643,9 @@ final class MarketService {
                     guard parts.count >= 5 else { continue }
                     let mkt = parts[0]
                     let code = parts[1]
-                    let name = parts[2].applyingTransform(.init("Hex-Any"), reverse: false) ?? parts[2]
+                    let rawName = parts[2].applyingTransform(.init("Hex-Any"), reverse: false) ?? parts[2]
+                    var displayName = rawName
+                    var displayCode = code.components(separatedBy: ".").first ?? code
                     let kind: MarketItemKind
                     let region: MarketRegion
                     let id: String
@@ -618,7 +668,9 @@ final class MarketService {
                     } else if mkt == "us" {
                         kind = .stock
                         region = .us
-                        let clean = code.components(separatedBy: ".").first ?? code
+                        let clean = (code.components(separatedBy: ".").first ?? code).uppercased()
+                        displayCode = clean
+                        displayName = Self.formatUSSearchDisplayName(rawName)
                         id = "us\(clean)"
                     } else {
                         continue
@@ -626,9 +678,9 @@ final class MarketService {
 
                     parsed.append(MarketQuote(
                         id: id,
-                        code: code.components(separatedBy: ".").first ?? code,
-                        name: name,
-                        shortName: String(name.prefix(4)),
+                        code: displayCode,
+                        name: displayName,
+                        shortName: String(displayName.prefix(4)),
                         kind: kind,
                         region: region,
                         price: 0,
@@ -654,7 +706,9 @@ final class MarketService {
         // 2. 东方财富全球搜索（补充韩国 KS11/KOSDAQ、日本 N225/东证 及全球主要市场）
         if let emURL = URL(string: "https://searchapi.eastmoney.com/api/suggest/get?input=\(encoded)&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=15") {
             group.enter()
-            session.zxDataTask(with: makeRequest(url: emURL)) { data, _, _ in
+            var emReq = makeRequest(url: emURL)
+            emReq.timeoutInterval = 2.5
+            session.zxDataTask(with: emReq) { data, _, _ in
                 defer { group.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -809,15 +863,38 @@ final class MarketService {
         )
     }
 
-    /// 拉取 A 股四大指数（上证/深证/沪深300/创业板指）成分股真实涨平跌家数（财联社 index/home 毫秒级单次返回）
-    func fetchCNIndexBreadth(completion: @escaping ([String: (up: Int, flat: Int, down: Int)]) -> Void) {
+    private static let cnIndexBreadthCacheKey = "zhixing.market.cnIndexBreadth.v1"
+    private(set) var cachedCNIndexBreadth: [String: (up: Int, flat: Int, down: Int)] = {
+        guard let raw = UserDefaults.standard.dictionary(forKey: "zhixing.market.cnIndexBreadth.v1") as? [String: [Int]] else {
+            return [:]
+        }
+        var out: [String: (up: Int, flat: Int, down: Int)] = [:]
+        for (k, arr) in raw where arr.count == 3 && (arr[0] + arr[1] + arr[2]) > 0 {
+            out[k] = (up: arr[0], flat: arr[1], down: arr[2])
+        }
+        return out
+    }()
+
+    private func saveCNIndexBreadthCache(_ map: [String: (up: Int, flat: Int, down: Int)]) {
+        guard !map.isEmpty else { return }
+        cachedCNIndexBreadth = map
+        var raw: [String: [Int]] = [:]
+        for (k, v) in map {
+            raw[k] = [v.up, v.flat, v.down]
+        }
+        UserDefaults.standard.set(raw, forKey: Self.cnIndexBreadthCacheKey)
+    }
+
+    /// 拉取 A 股四大指数（上证/深证/沪深300/创业板指）成分股真实涨平跌家数（财联社 index/home 毫秒级单次返回，带持久化缓存与重试兜底）
+    func fetchCNIndexBreadth(retryCount: Int = 1, completion: @escaping ([String: (up: Int, flat: Int, down: Int)]) -> Void) {
         guard let url = URL(string: "https://x-quote.cls.cn/quote/index/home?app=CailianpressWeb&os=web&sv=7.7.5") else {
-            completion([:])
+            completion(cachedCNIndexBreadth)
             return
         }
-        var req = URLRequest(url: url, timeoutInterval: 6)
+        var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
-        session.zxDataTask(with: req) { data, _, _ in
+        URLSession.shared.zxDataTask(with: req) { [weak self] data, _, _ in
+            guard let self else { return }
             var result: [String: (up: Int, flat: Int, down: Int)] = [:]
             if let data,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -833,8 +910,20 @@ final class MarketService {
                     result[code] = (up: up, flat: flat, down: down)
                 }
             }
-            DispatchQueue.main.async {
-                completion(result)
+            if !result.isEmpty {
+                self.saveCNIndexBreadthCache(result)
+                DispatchQueue.main.async {
+                    completion(result)
+                }
+            } else if retryCount > 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    self?.fetchCNIndexBreadth(retryCount: retryCount - 1, completion: completion)
+                }
+            } else {
+                let fallback = self.cachedCNIndexBreadth
+                DispatchQueue.main.async {
+                    completion(fallback)
+                }
             }
         }.resume()
     }
@@ -862,7 +951,7 @@ final class MarketService {
             return
         }
 
-        if quote.id.hasPrefix("us") {
+        if quote.id.hasPrefix("us") || quote.id.hasPrefix("em_100_") || quote.id.hasPrefix("em_103_") {
             fetchTencentUSMinuteFast(for: quote) { [weak self] candles in
                 if let candles, !candles.isEmpty {
                     DispatchQueue.main.async { completion(candles) }
@@ -1002,6 +1091,13 @@ final class MarketService {
             case "N225": return "^N225"
             case "KS11": return "^KS11"
             default:
+                if upperCode.hasSuffix(".KS") || upperCode.hasSuffix(".KQ")
+                    || upperCode.hasSuffix(".TW") || upperCode.hasSuffix(".TWO")
+                    || upperCode.hasSuffix(".T") || upperCode.hasSuffix(".L")
+                    || upperCode.hasSuffix(".HK")
+                {
+                    return upperCode
+                }
                 let raw = quote.id.hasPrefix("us") ? String(quote.id.dropFirst(2)) : quote.code
                 let clean = raw.components(separatedBy: ".").first ?? raw
                 return clean.uppercased()

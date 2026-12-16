@@ -200,11 +200,11 @@ private final class WatchlistIndexCurveView: UIView {
         let lowVal = ref - maxDelta
         let pctRange = ref > 0 ? maxDelta / ref * 100 : 0.1
 
-        // 分时蓝线（严格按全天交易分钟数比例绘制，开盘初期从左侧 09:30 实时向右延伸）
+        // 分时主题色曲线（严格按全天交易分钟数比例绘制，开盘初期从左侧 09:30 实时向右延伸）
         if pts.count == 1 {
             let ratio = CGFloat((pts[0].close - lowVal) / max(0.0001, highVal - lowVal))
             let y = priceH - 4 - ratio * (priceH - 20)
-            UIColor.systemBlue.setFill()
+            MarketTheme.primaryColor.setFill()
             UIBezierPath(ovalIn: CGRect(x: 0, y: y - 2, width: 4, height: 4)).fill()
         } else {
             let linePath = UIBezierPath()
@@ -218,7 +218,7 @@ private final class WatchlistIndexCurveView: UIView {
                     linePath.addLine(to: CGPoint(x: x, y: y))
                 }
             }
-            UIColor.systemBlue.setStroke()
+            MarketTheme.primaryColor.setStroke()
             linePath.lineWidth = 1.4
             linePath.lineJoinStyle = .round
             linePath.stroke()
@@ -256,7 +256,7 @@ final class MarketStockWatchlistViewController: UIViewController {
     /// 全部 10 个分组大盘指数实时缓存（全部3 + 港股3 + 沪深京4 + 美股3）
     private var indexQuotesCache: [String: MarketQuote] = [:]
     private var topIndexCandles: [String: [MarketCandle]] = [:]
-    private var cnIndexBreadth: [String: (up: Int, flat: Int, down: Int)] = [:]
+    private var cnIndexBreadth: [String: (up: Int, flat: Int, down: Int)] = MarketService.shared.cachedCNIndexBreadth
     private var selectedTopIndex = 0
     private var liveOverview: MarketOverviewSnapshot = MarketService.shared.marketOverviewSnapshot()
 
@@ -287,14 +287,34 @@ final class MarketStockWatchlistViewController: UIViewController {
     private var sparklineInFlightIds = Set<String>()
     private var usExtendedQuotes: [String: USExtendedQuote] = [:]
 
-    // 状态
-    private var activeGroupId: String = "all"
+    /// 状态
+    private var activeGroupId: String = MarketStore.shared.selectedStockGroupId {
+        didSet {
+            if oldValue != activeGroupId {
+                MarketStore.shared.selectedStockGroupId = activeGroupId
+            }
+        }
+    }
+
     private var sortKey: String?
     private var sortDir: Int = 0 // -1 降序, 1 升序
     /// 简洁列表 / 走势图表模式下右侧第二列当前展示字段（默认 "pct" 涨跌幅）
     private var activeRightColumnKey: String = "pct"
-    private var selectedFilterRuleId: String?
-    private var filterBarVisible = true
+    private var selectedFilterRuleId: String? = MarketStore.shared.selectedStockFilterRuleId {
+        didSet {
+            if oldValue != selectedFilterRuleId {
+                MarketStore.shared.selectedStockFilterRuleId = selectedFilterRuleId
+            }
+        }
+    }
+
+    private var filterBarVisible: Bool = MarketStore.shared.stockWatchFilterBarVisible {
+        didSet {
+            if oldValue != filterBarVisible {
+                MarketStore.shared.stockWatchFilterBarVisible = filterBarVisible
+            }
+        }
+    }
 
     private var liveTimer: Timer?
     private var isRefreshing = false
@@ -362,9 +382,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         view.backgroundColor = MarketTheme.pageBackground
 
         seedTopIndices()
-        if let first = MarketStore.shared.stockGroups.first {
-            activeGroupId = first.id
-        }
+        ensureValidActiveGroup()
 
         setupNavBar()
         setupLayout()
@@ -403,6 +421,16 @@ final class MarketStockWatchlistViewController: UIViewController {
         super.viewWillDisappear(animated)
         liveTimer?.invalidate()
         liveTimer = nil
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            let isDark = traitCollection.userInterfaceStyle == .dark
+            filterSettingsBtn.layer.borderColor = isDark
+                ? UIColor.white.withAlphaComponent(0.12).cgColor
+                : UIColor.clear.cgColor
+        }
     }
 
     private func seedTopIndices() {
@@ -593,9 +621,9 @@ final class MarketStockWatchlistViewController: UIViewController {
         horizHeaderStack.translatesAutoresizingMaskIntoConstraints = false
         horizHeaderScroll.addSubview(horizHeaderStack)
 
-        // 2c. 渐变筛选标签栏 + 右侧固定设置按钮（对齐图4/图6）
+        // 2c. 渐变筛选标签栏 + 右侧固定设置按钮（对齐图4/图6，完整适配深色模式）
         filterBarContainer.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor.secondarySystemBackground : UIColor(red: 0.96, green: 0.965, blue: 0.975, alpha: 1)
+            trait.userInterfaceStyle == .dark ? UIColor(white: 0.09, alpha: 1) : UIColor(red: 0.96, green: 0.965, blue: 0.975, alpha: 1)
         }
         filterBarContainer.clipsToBounds = true
         filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -614,9 +642,17 @@ final class MarketStockWatchlistViewController: UIViewController {
         filterBarScroll.addSubview(filterBarStack)
 
         filterSettingsBtn.setImage(Self.makeHexagonSettingsIcon(size: 16), for: .normal)
-        filterSettingsBtn.tintColor = .secondaryLabel
-        filterSettingsBtn.backgroundColor = MarketTheme.cardBackground
+        filterSettingsBtn.tintColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark ? UIColor.label.withAlphaComponent(0.85) : UIColor.secondaryLabel
+        }
+        filterSettingsBtn.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark ? UIColor(white: 0.20, alpha: 1) : MarketTheme.cardBackground
+        }
         filterSettingsBtn.layer.cornerRadius = 10
+        filterSettingsBtn.layer.borderWidth = 0.6
+        filterSettingsBtn.layer.borderColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.clear
+        }.cgColor
         filterSettingsBtn.layer.shadowColor = UIColor.black.cgColor
         filterSettingsBtn.layer.shadowOpacity = 0.08
         filterSettingsBtn.layer.shadowRadius = 6
@@ -1062,7 +1098,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         }
         MarketService.shared.fetchCNIndexBreadth { [weak self] map in
             guard let self, !map.isEmpty else { return }
-            self.cnIndexBreadth = map
+            self.cnIndexBreadth.merge(map) { _, new in new }
             self.renderTopIndexArea()
         }
 
@@ -1272,8 +1308,17 @@ final class MarketStockWatchlistViewController: UIViewController {
                 }
                 return container
             }
-            groupTabsStack.addArrangedSubview(makeTabItem(false))
+            let tabItem = makeTabItem(false)
+            groupTabsStack.addArrangedSubview(tabItem)
             dropdownGroupTabsStack.addArrangedSubview(makeTabItem(true))
+            if isSelected {
+                DispatchQueue.main.async { [weak self, weak tabItem] in
+                    guard let self, let tabItem, self.groupScrollView.bounds.width > 0 else { return }
+                    self.groupScrollView.layoutIfNeeded()
+                    let targetRect = tabItem.convert(tabItem.bounds, to: self.groupScrollView).insetBy(dx: -16, dy: 0)
+                    self.groupScrollView.scrollRectToVisible(targetRect, animated: false)
+                }
+            }
         }
 
         // 同时更新分组下拉 3 列网格
@@ -1376,7 +1421,6 @@ final class MarketStockWatchlistViewController: UIViewController {
         let allowFilter = supportsFilterBar
         filterBtn.isHidden = !allowFilter
         if !allowFilter {
-            selectedFilterRuleId = nil
             filterBarHeightConstraint?.constant = 0
             return
         }
@@ -1548,9 +1592,11 @@ final class MarketStockWatchlistViewController: UIViewController {
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
         let groupBase = currentGroupStocks()
-        let activeRule = selectedFilterRuleId.flatMap { id in
-            MarketStore.shared.stockWatchFilterRules.first(where: { $0.id == id && $0.isEnabled })
-        }
+        let activeRule = supportsFilterBar
+            ? selectedFilterRuleId.flatMap { id in
+                MarketStore.shared.stockWatchFilterRules.first(where: { $0.id == id && $0.isEnabled })
+            }
+            : nil
         var items = activeRule != nil ? groupBase.filter { activeRule!.matches($0) } : groupBase
 
         if let sortKey, sortDir != 0 {
@@ -1697,14 +1743,14 @@ final class MarketStockWatchlistViewController: UIViewController {
         ctrl.addSubview(pctBtn)
 
         let ext = (q.region == .us && q.kind != .index) ? usExtendedQuotes[q.id] : nil
-        let mainCenterYOffset: CGFloat = ext != nil ? -8 : 0
+        let mainCenterYOffset: CGFloat = ext != nil ? -7 : 0
 
         var constraints: [NSLayoutConstraint] = [
-            ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: ext != nil ? 68 : 56),
+            ctrl.heightAnchor.constraint(greaterThanOrEqualToConstant: ext != nil ? 62 : 48),
             pctBtn.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -14),
             pctBtn.centerYAnchor.constraint(equalTo: ctrl.centerYAnchor, constant: mainCenterYOffset),
             pctBtn.widthAnchor.constraint(equalToConstant: 72),
-            pctBtn.heightAnchor.constraint(equalToConstant: 28),
+            pctBtn.heightAnchor.constraint(equalToConstant: 27),
 
             priceLbl.trailingAnchor.constraint(equalTo: pctBtn.leadingAnchor, constant: -10),
             priceLbl.centerYAnchor.constraint(equalTo: ctrl.centerYAnchor, constant: mainCenterYOffset),
@@ -1745,8 +1791,8 @@ final class MarketStockWatchlistViewController: UIViewController {
             ctrl.addSubview(extTagLbl)
             constraints.append(contentsOf: [
                 extTagLbl.trailingAnchor.constraint(equalTo: pctBtn.trailingAnchor),
-                extTagLbl.topAnchor.constraint(equalTo: pctBtn.bottomAnchor, constant: 4),
-                extTagLbl.heightAnchor.constraint(equalToConstant: 15),
+                extTagLbl.topAnchor.constraint(equalTo: pctBtn.bottomAnchor, constant: 3),
+                extTagLbl.heightAnchor.constraint(equalToConstant: 14),
 
                 extPctLbl.trailingAnchor.constraint(equalTo: extTagLbl.leadingAnchor, constant: -4),
                 extPctLbl.centerYAnchor.constraint(equalTo: extTagLbl.centerYAnchor),
@@ -1841,10 +1887,13 @@ final class MarketStockWatchlistViewController: UIViewController {
         rightScroll.addSubview(rightStack)
 
         let colWidth: CGFloat = 82
-        let rowHeight: CGFloat = 56
 
-        // 去掉「名称代码」灰色表头，直接展示数据行并与顶部 horizHeaderScroll 严格对齐联动
+        // 去掉「名称代码」灰色表头，直接展示数据行并与顶部 horizHeaderScroll 严格对齐联动（支持美股夜盘/盘前/盘后扩展行）
         for q in items {
+            let ext = (q.region == .us && q.kind != .index) ? usExtendedQuotes[q.id] : nil
+            let rowHeight: CGFloat = ext != nil ? 62 : 48
+            let mainCenterYOffset: CGFloat = ext != nil ? -7 : 0
+
             let lCtrl = UIControl()
             lCtrl.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
             let n = UILabel(); n.text = q.name; n.font = .systemFont(ofSize: 15.5, weight: .regular); n.lineBreakMode = .byTruncatingTail
@@ -1854,7 +1903,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             NSLayoutConstraint.activate([
                 ls.leadingAnchor.constraint(equalTo: lCtrl.leadingAnchor, constant: 14),
                 ls.trailingAnchor.constraint(equalTo: lCtrl.trailingAnchor, constant: -6),
-                ls.centerYAnchor.constraint(equalTo: lCtrl.centerYAnchor),
+                ls.centerYAnchor.constraint(equalTo: lCtrl.centerYAnchor, constant: mainCenterYOffset),
             ])
             lCtrl.addAction(UIAction { [weak self] _ in
                 self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
@@ -1898,13 +1947,71 @@ final class MarketStockWatchlistViewController: UIViewController {
                     pill.clipsToBounds = true
                     pill.translatesAutoresizingMaskIntoConstraints = false
                     cellWrap.addSubview(pill)
-                    NSLayoutConstraint.activate([
+                    var cellCons: [NSLayoutConstraint] = [
                         cellWrap.widthAnchor.constraint(equalToConstant: colWidth),
                         cellWrap.heightAnchor.constraint(equalToConstant: rowHeight),
                         pill.trailingAnchor.constraint(equalTo: cellWrap.trailingAnchor, constant: -2),
-                        pill.centerYAnchor.constraint(equalTo: cellWrap.centerYAnchor),
+                        pill.centerYAnchor.constraint(equalTo: cellWrap.centerYAnchor, constant: mainCenterYOffset),
                         pill.widthAnchor.constraint(equalToConstant: 72),
-                        pill.heightAnchor.constraint(equalToConstant: 28),
+                        pill.heightAnchor.constraint(equalToConstant: 27),
+                    ]
+                    if let ext {
+                        let extPctLbl = UILabel()
+                        extPctLbl.text = MarketTheme.formatPercent(ext.changePercent)
+                        extPctLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+                        extPctLbl.textColor = .secondaryLabel
+                        extPctLbl.translatesAutoresizingMaskIntoConstraints = false
+
+                        let extTagLbl = UILabel()
+                        extTagLbl.text = " \(ext.sessionTag) "
+                        extTagLbl.font = .systemFont(ofSize: 9.5, weight: .regular)
+                        extTagLbl.textColor = .secondaryLabel
+                        extTagLbl.backgroundColor = MarketTheme.softFill
+                        extTagLbl.layer.cornerRadius = 3
+                        extTagLbl.clipsToBounds = true
+                        extTagLbl.translatesAutoresizingMaskIntoConstraints = false
+
+                        cellWrap.addSubview(extPctLbl)
+                        cellWrap.addSubview(extTagLbl)
+                        cellCons.append(contentsOf: [
+                            extTagLbl.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
+                            extTagLbl.topAnchor.constraint(equalTo: pill.bottomAnchor, constant: 3),
+                            extTagLbl.heightAnchor.constraint(equalToConstant: 14),
+                            extPctLbl.trailingAnchor.constraint(equalTo: extTagLbl.leadingAnchor, constant: -3),
+                            extPctLbl.centerYAnchor.constraint(equalTo: extTagLbl.centerYAnchor),
+                        ])
+                    }
+                    NSLayoutConstraint.activate(cellCons)
+                    rRow.addArrangedSubview(cellWrap)
+                } else if col.key == "price", let ext {
+                    let cellWrap = UIView()
+                    cellWrap.translatesAutoresizingMaskIntoConstraints = false
+                    let l = UILabel()
+                    l.text = columnValue(col.key, for: q)
+                    l.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
+                    l.textAlignment = .right
+                    l.adjustsFontSizeToFitWidth = true
+                    l.minimumScaleFactor = 0.78
+                    l.textColor = MarketTheme.changeColor(for: q.changePercent)
+                    l.translatesAutoresizingMaskIntoConstraints = false
+
+                    let extPriceLbl = UILabel()
+                    extPriceLbl.text = String(format: "%.3f", ext.price)
+                    extPriceLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+                    extPriceLbl.textColor = .label
+                    extPriceLbl.textAlignment = .right
+                    extPriceLbl.translatesAutoresizingMaskIntoConstraints = false
+
+                    cellWrap.addSubview(l)
+                    cellWrap.addSubview(extPriceLbl)
+                    NSLayoutConstraint.activate([
+                        cellWrap.widthAnchor.constraint(equalToConstant: colWidth),
+                        cellWrap.heightAnchor.constraint(equalToConstant: rowHeight),
+                        l.leadingAnchor.constraint(equalTo: cellWrap.leadingAnchor),
+                        l.trailingAnchor.constraint(equalTo: cellWrap.trailingAnchor, constant: -4),
+                        l.centerYAnchor.constraint(equalTo: cellWrap.centerYAnchor, constant: mainCenterYOffset),
+                        extPriceLbl.trailingAnchor.constraint(equalTo: l.trailingAnchor),
+                        extPriceLbl.topAnchor.constraint(equalTo: l.bottomAnchor, constant: 5),
                     ])
                     rRow.addArrangedSubview(cellWrap)
                 } else {
@@ -4177,19 +4284,6 @@ private final class WatchlistGradientFilterPill: UIControl {
 
         bgGradLayer.startPoint = CGPoint(x: 0, y: 0.5)
         bgGradLayer.endPoint = CGPoint(x: 1, y: 0.5)
-        if isSelected {
-            bgGradLayer.colors = [
-                UIColor(red: 0.92, green: 0.97, blue: 1.0, alpha: 1).cgColor,
-                UIColor.white.cgColor,
-                UIColor(red: 1.0, green: 0.94, blue: 0.96, alpha: 1).cgColor,
-            ]
-        } else {
-            bgGradLayer.colors = [
-                UIColor(red: 0.965, green: 0.985, blue: 1.0, alpha: 1).cgColor,
-                UIColor.white.cgColor,
-                UIColor(red: 1.0, green: 0.975, blue: 0.98, alpha: 1).cgColor,
-            ]
-        }
         layer.addSublayer(bgGradLayer)
 
         if isSelected {
@@ -4207,8 +4301,8 @@ private final class WatchlistGradientFilterPill: UIControl {
             layer.addSublayer(borderGradLayer)
         } else {
             layer.borderWidth = 0.8
-            layer.borderColor = UIColor.white.withAlphaComponent(0.95).cgColor
         }
+        applyThemeColors()
 
         let attr = NSMutableAttributedString(
             string: "\(title) ",
@@ -4239,6 +4333,46 @@ private final class WatchlistGradientFilterPill: UIControl {
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func applyThemeColors() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        if isDark {
+            if selectedState {
+                bgGradLayer.colors = [
+                    UIColor(red: 0.14, green: 0.21, blue: 0.30, alpha: 1).cgColor,
+                    UIColor(red: 0.19, green: 0.17, blue: 0.24, alpha: 1).cgColor,
+                    UIColor(red: 0.28, green: 0.14, blue: 0.20, alpha: 1).cgColor,
+                ]
+            } else {
+                bgGradLayer.colors = [
+                    UIColor(red: 0.14, green: 0.17, blue: 0.22, alpha: 1).cgColor,
+                    UIColor(red: 0.17, green: 0.17, blue: 0.19, alpha: 1).cgColor,
+                    UIColor(red: 0.21, green: 0.15, blue: 0.18, alpha: 1).cgColor,
+                ]
+                layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
+            }
+        } else if selectedState {
+            bgGradLayer.colors = [
+                UIColor(red: 0.92, green: 0.97, blue: 1.0, alpha: 1).cgColor,
+                UIColor.white.cgColor,
+                UIColor(red: 1.0, green: 0.94, blue: 0.96, alpha: 1).cgColor,
+            ]
+        } else {
+            bgGradLayer.colors = [
+                UIColor(red: 0.965, green: 0.985, blue: 1.0, alpha: 1).cgColor,
+                UIColor.white.cgColor,
+                UIColor(red: 1.0, green: 0.975, blue: 0.98, alpha: 1).cgColor,
+            ]
+            layer.borderColor = UIColor.white.withAlphaComponent(0.95).cgColor
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyThemeColors()
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -4522,7 +4656,7 @@ final class MarketWatchlistFilterSettingsViewController: UIViewController {
 
         let toggle = UISwitch()
         toggle.isOn = rule.isEnabled
-        toggle.onTintColor = .label
+        toggle.onTintColor = MarketTheme.primaryColor
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.addAction(UIAction { [weak self, weak toggle] _ in
             guard let self, let isOn = toggle?.isOn,
@@ -4637,16 +4771,13 @@ private final class FilterEnabledChipCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .label
         contentView.layer.cornerRadius = 17
         contentView.clipsToBounds = true
 
         titleLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        titleLbl.textColor = .systemBackground
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
 
         dragIcon.image = UIImage(systemName: "line.3.horizontal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .regular))
-        dragIcon.tintColor = UIColor.systemBackground.withAlphaComponent(0.55)
         dragIcon.translatesAutoresizingMaskIntoConstraints = false
 
         contentView.addSubview(titleLbl)
@@ -4658,10 +4789,35 @@ private final class FilterEnabledChipCell: UICollectionViewCell {
             dragIcon.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
             dragIcon.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
         ])
+        applyThemeColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func applyThemeColors() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        if isDark {
+            contentView.backgroundColor = UIColor(white: 0.22, alpha: 1)
+            contentView.layer.borderWidth = 0.8
+            contentView.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+            titleLbl.textColor = .label
+            dragIcon.tintColor = UIColor.label.withAlphaComponent(0.55)
+        } else {
+            contentView.backgroundColor = UIColor(white: 0.12, alpha: 1)
+            contentView.layer.borderWidth = 0
+            contentView.layer.borderColor = UIColor.clear.cgColor
+            titleLbl.textColor = .white
+            dragIcon.tintColor = UIColor.white.withAlphaComponent(0.55)
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            applyThemeColors()
+        }
+    }
 
     func configure(title: String) {
         titleLbl.text = title

@@ -500,8 +500,10 @@ final class MarketSearchViewController: UIViewController {
     // 搜索结果表
     private let skyBackdropView = MarketSkyHeaderBackdropView()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let searchSpinner = UIActivityIndicatorView(style: .medium)
     private var results: [MarketQuote] = []
     private var currentKeyword = ""
+    private var isSearching = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -669,15 +671,24 @@ final class MarketSearchViewController: UIViewController {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.keyboardDismissMode = .onDrag
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         tableView.isHidden = true
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
+
+        searchSpinner.color = MarketTheme.primaryColor
+        searchSpinner.hidesWhenStopped = true
+        searchSpinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(searchSpinner)
 
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            searchSpinner.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            searchSpinner.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
         ])
     }
 
@@ -985,16 +996,25 @@ final class MarketSearchViewController: UIViewController {
         currentKeyword = trimmed
 
         if trimmed.isEmpty {
+            isSearching = false
+            searchSpinner.stopAnimating()
             tableView.isHidden = true
             discoveryScrollView.isHidden = false
+            results = []
             rebuildHistorySection()
             return
         }
 
         discoveryScrollView.isHidden = true
         tableView.isHidden = false
+        isSearching = true
+        results = []
+        tableView.reloadData()
+        searchSpinner.startAnimating()
         MarketService.shared.search(keyword: trimmed) { [weak self] items in
             guard let self, self.currentKeyword == trimmed else { return }
+            self.isSearching = false
+            self.searchSpinner.stopAnimating()
             self.results = items
             self.tableView.reloadData()
         }
@@ -1018,7 +1038,8 @@ extension MarketSearchViewController: UISearchBarDelegate {
 
 extension MarketSearchViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_: UITableView, titleForHeaderInSection _: Int) -> String? {
-        results.isEmpty ? "未找到相关标的，请尝试代码或简称" : "股票 / 基金（一键加自选，无需填写持仓）"
+        if isSearching { return nil }
+        return results.isEmpty ? "未找到相关标的，请尝试代码或简称" : "股票 / 基金（一键加自选，无需填写持仓）"
     }
 
     func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {

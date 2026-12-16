@@ -132,6 +132,15 @@ final class HomeViewController: UIViewController {
         scanButton.addTarget(self, action: #selector(openQRScannerTapped), for: .touchUpInside)
         scanButton.translatesAutoresizingMaskIntoConstraints = false
 
+        // 0. 分屏工作台按钮（位于扫一扫左侧，与扫一扫、+ 保持一致大小与间距）
+        let splitButton = UIButton(type: .system)
+        splitButton.setImage(UIImage(systemName: "rectangle.split.2x1", withConfiguration: symbolConfig), for: .normal)
+        splitButton.tintColor = .label
+        splitButton.contentHorizontalAlignment = .center
+        splitButton.accessibilityLabel = "分屏工作台"
+        splitButton.addTarget(self, action: #selector(openSplitScreenTapped), for: .touchUpInside)
+        splitButton.translatesAutoresizingMaskIntoConstraints = false
+
         // 2. 快捷新建按钮
         let addButton = UIButton(type: .system)
         addButton.setImage(UIImage(systemName: "plus", withConfiguration: symbolConfig), for: .normal)
@@ -142,13 +151,16 @@ final class HomeViewController: UIViewController {
         addButton.translatesAutoresizingMaskIntoConstraints = false
         quickAddNavButton = addButton
 
-        let rightStack = UIStackView(arrangedSubviews: [scanButton, addButton])
+        let rightStack = UIStackView(arrangedSubviews: [splitButton, scanButton, addButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = 4
         rightStack.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
+            splitButton.widthAnchor.constraint(equalToConstant: 32),
+            splitButton.heightAnchor.constraint(equalToConstant: 36),
+
             scanButton.widthAnchor.constraint(equalToConstant: 32),
             scanButton.heightAnchor.constraint(equalToConstant: 36),
 
@@ -1396,6 +1408,10 @@ final class HomeViewController: UIViewController {
         openQRScannerFromHome()
     }
 
+    @objc private func openSplitScreenTapped() {
+        openSplitScreenWorkspace()
+    }
+
     private func openSplitScreenWorkspace() {
         SplitScreenViewController.present(from: self)
     }
@@ -1403,11 +1419,6 @@ final class HomeViewController: UIViewController {
     @objc private func quickAddMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.view.tintColor = .label
-        sheet.addAction(
-            UIAlertAction(title: "分屏工作台", style: .default) { [weak self] _ in
-                self?.openSplitScreenWorkspace()
-            }
-        )
         sheet.addAction(
             UIAlertAction(title: "快速记一条待办", style: .default) { [weak self] _ in
                 self?.todoInputField.becomeFirstResponder()

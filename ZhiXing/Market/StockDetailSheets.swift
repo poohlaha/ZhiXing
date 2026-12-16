@@ -222,7 +222,7 @@ final class StockPankouDropdownView: UIView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(pankou: StockPankouDetail, stockCode: String, isETF: Bool = false) {
+    func configure(pankou: StockPankouDetail, stockCode: String, isETF: Bool = false, isUSStock: Bool = false, priceDecimals: Int = 2) {
         gridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let title = UILabel()
         title.text = "盘口信息"
@@ -263,6 +263,24 @@ final class StockPankouDropdownView: UIView {
                 (FieldSpec(title: "累计净值", value: pankou.etfAccNavText ?? "--", color: .label, tip: nil),
                  FieldSpec(title: "实时参考净值(IOPV)", value: pankou.etfIOPVText ?? "--", color: .label, tip: nil)),
             ]
+        } else if isUSStock {
+            let dec = priceDecimals
+            let w52HText = pankou.fiftyTwoWeekHigh.flatMap { $0 > 0 ? String(format: "%.2f", $0) : nil } ?? "--"
+            let w52LText = pankou.fiftyTwoWeekLow.flatMap { $0 > 0 ? String(format: "%.2f", $0) : nil } ?? "--"
+            rows = [
+                (FieldSpec(title: "最  高", value: String(format: "%.\(dec)f", pankou.high), color: highColor, tip: nil),
+                 FieldSpec(title: "今  开", value: String(format: "%.\(dec)f", pankou.open), color: openColor, tip: nil)),
+                (FieldSpec(title: "最  低", value: String(format: "%.\(dec)f", pankou.low), color: lowColor, tip: nil),
+                 FieldSpec(title: "昨  收", value: String(format: "%.\(dec)f", pankou.prevClose), color: .label, tip: nil)),
+                (FieldSpec(title: "成交量", value: pankou.volumeText, color: .label, tip: nil),
+                 FieldSpec(title: "振  幅", value: pankou.amplitudeText, color: .label, tip: nil)),
+                (FieldSpec(title: "成交额", value: pankou.amountText, color: .label, tip: nil),
+                 FieldSpec(title: "市盈(TTM)", value: pankou.peTTMText, color: .label, tip: peTTMTip)),
+                (FieldSpec(title: "市  值", value: pankou.totalMarketCapText, color: .label, tip: nil),
+                 FieldSpec(title: "每股收益", value: pankou.epsText, color: .label, tip: nil)),
+                (FieldSpec(title: "52周最高", value: w52HText, color: .label, tip: nil),
+                 FieldSpec(title: "52周最低", value: w52LText, color: .label, tip: nil)),
+            ]
         } else {
             rows = [
                 (FieldSpec(title: "最  高", value: String(format: "%.2f", pankou.high), color: MarketTheme.upColor, tip: nil),
@@ -284,7 +302,7 @@ final class StockPankouDropdownView: UIView {
             ]
         }
 
-        if !isETF, isRegBoard {
+        if !isETF, !isUSStock, isRegBoard {
             rows.append((
                 FieldSpec(title: "注册制", value: "是", color: .label, tip: nil),
                 FieldSpec(title: "是否盈利", value: "是", color: .label, tip: nil)
@@ -970,13 +988,17 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
     private let pankouScroll = UIScrollView()
     private let pankouStack = UIStackView()
     private let pankouDotsHeader = MarketDotsRefreshHeaderView()
+    private let pankouLoadingSpinner = UIActivityIndicatorView(style: .medium)
     private var isPankouRefreshing = false
+    private var hasLoadedPankouOnce = false
 
     private let tickContainer = UIView()
     private let tickScroll = UIScrollView()
     private let tickStack = UIStackView()
     private let tickDotsHeader = MarketDotsRefreshHeaderView()
+    private let tickLoadingSpinner = UIActivityIndicatorView(style: .medium)
     private var isTickRefreshing = false
+    private var hasLoadedTicksOnce = false
 
     init(quote: MarketQuote, pankou: StockPankouDetail?, overview: MarketOverviewSnapshot?, breadth: (up: Int, flat: Int, down: Int)?) {
         self.quote = quote
@@ -1011,7 +1033,9 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         setupTabs()
         setupPankouView()
         setupTickView()
-        renderPankou()
+        pankouStack.isHidden = true
+        pankouLoadingSpinner.startAnimating()
+        tickLoadingSpinner.startAnimating()
         loadExtraPankouMetrics()
         loadTicks()
     }
@@ -1074,6 +1098,11 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         pankouStack.translatesAutoresizingMaskIntoConstraints = false
         pankouScroll.addSubview(pankouStack)
 
+        pankouLoadingSpinner.color = MarketTheme.primaryColor
+        pankouLoadingSpinner.hidesWhenStopped = true
+        pankouLoadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        pankouScroll.addSubview(pankouLoadingSpinner)
+
         NSLayoutConstraint.activate([
             pankouScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 42),
             pankouScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1089,6 +1118,9 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
             pankouStack.leadingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.leadingAnchor),
             pankouStack.trailingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.trailingAnchor),
             pankouStack.bottomAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.bottomAnchor, constant: -24),
+
+            pankouLoadingSpinner.centerXAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.centerXAnchor),
+            pankouLoadingSpinner.centerYAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.centerYAnchor),
         ])
     }
 
@@ -1131,6 +1163,11 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         tickStack.translatesAutoresizingMaskIntoConstraints = false
         tickCard.addSubview(tickStack)
 
+        tickLoadingSpinner.color = MarketTheme.primaryColor
+        tickLoadingSpinner.hidesWhenStopped = true
+        tickLoadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        tickContainer.addSubview(tickLoadingSpinner)
+
         NSLayoutConstraint.activate([
             tickContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 42),
             tickContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1161,6 +1198,9 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
             tickStack.leadingAnchor.constraint(equalTo: tickCard.leadingAnchor, constant: 16),
             tickStack.trailingAnchor.constraint(equalTo: tickCard.trailingAnchor, constant: -16),
             tickStack.bottomAnchor.constraint(lessThanOrEqualTo: tickCard.bottomAnchor, constant: -24),
+
+            tickLoadingSpinner.centerXAnchor.constraint(equalTo: tickScroll.centerXAnchor),
+            tickLoadingSpinner.centerYAnchor.constraint(equalTo: tickScroll.centerYAnchor),
         ])
     }
 
@@ -1483,14 +1523,20 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         }
 
         group.notify(queue: .main) { [weak self] in
-            self?.endPankouRefresh()
-            self?.renderPankou()
+            guard let self else { return }
+            self.hasLoadedPankouOnce = true
+            self.pankouLoadingSpinner.stopAnimating()
+            self.pankouStack.isHidden = false
+            self.endPankouRefresh()
+            self.renderPankou()
         }
     }
 
     private func loadTicks() {
         StockDetailService.shared.fetchRealTimeTicks(for: quote, limit: 120) { [weak self] ticks in
             guard let self else { return }
+            self.hasLoadedTicksOnce = true
+            self.tickLoadingSpinner.stopAnimating()
             self.endTickRefresh()
             self.tickStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let prev = self.pankou?.prevClose ?? self.quote.prevClose

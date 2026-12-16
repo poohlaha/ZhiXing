@@ -138,6 +138,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private var expandedUSSessionTags: Set<String> = []
     private var latestUSCrossLink: CrossMarketQuoteLink?
     private var latestUSExtRows: [USExtendedSessionRow] = []
+    private var latestUSEarnings: StockDetailService.StockEarningsDisclosure?
 
     // 中国大 A 指数顶部（图8：涨跌家数 / 涨跌停 / 净流入 / 更多> / 资金揭秘）
     private let cnBreadthValLbl = UILabel()
@@ -192,6 +193,12 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateStickyTabsPosition()
+    }
+
+    /// 供分屏工作台刷新按钮调用，手动刷新最新报价与图表
+    func reloadFromSplitPane() {
+        loadAllData()
+        loadCNIndexStatsIfNeeded()
     }
 
     // MARK: - 导航栏
@@ -658,9 +665,10 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             leftPrice.spacing = 2
             leftPrice.setContentHuggingPriority(.required, for: .horizontal)
 
+            let isUSStock = quote.region == .us && quote.kind != .index
             let gridTop = UIStackView(arrangedSubviews: [
                 makeMiniMetric("高", highValLbl),
-                makeMiniMetric("开", openValLbl),
+                makeMiniMetric(isUSStock ? "今开" : "开", openValLbl),
                 makeMiniMetric("量", volValLbl),
             ])
             gridTop.axis = .horizontal
@@ -669,8 +677,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
             let gridBot = UIStackView(arrangedSubviews: [
                 makeMiniMetric("低", lowValLbl),
-                makeMiniMetric("换", turnValLbl),
-                makeMiniMetric("额", amtValLbl),
+                makeMiniMetric(isUSStock ? "昨收" : "换", turnValLbl),
+                makeMiniMetric(isUSStock ? "振幅" : "额", amtValLbl),
             ])
             gridBot.axis = .horizontal
             gridBot.distribution = .fillEqually
@@ -950,8 +958,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         subIndBtn.backgroundColor = MarketTheme.softFill
         subIndBtn.layer.cornerRadius = 11
         subIndBtn.applyContentInsets(UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9))
-        subIndBtn.showsMenuAsPrimaryAction = true
-        subIndBtn.menu = makeSubIndicatorMenu()
+        subIndBtn.addTarget(self, action: #selector(handleSubIndicatorTap(_:)), for: .touchUpInside)
 
         subValLbl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         subValLbl.textColor = .secondaryLabel
@@ -1291,18 +1298,25 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self.latestUSExtRows = rows
             self.renderUSExtendedSection()
         }
+        StockDetailService.shared.fetchUpcomingEarningsDisclosure(for: quote) { [weak self] disclosure in
+            guard let self else { return }
+            self.latestUSEarnings = disclosure
+            self.renderUSExtendedSection()
+        }
     }
 
     private func renderUSExtendedSection() {
+        usExtSectionStack.spacing = 0
         usExtSectionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let hasCross = latestUSCrossLink != nil
         let hasRows = !latestUSExtRows.isEmpty
-        usExtSectionStack.isHidden = !(hasCross || hasRows)
+        let hasEarnings = latestUSEarnings != nil
+        usExtSectionStack.isHidden = !(hasCross || hasRows || hasEarnings)
         guard !usExtSectionStack.isHidden else { return }
 
         if let link = latestUSCrossLink {
             let rowCtrl = UIControl()
-            rowCtrl.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            rowCtrl.heightAnchor.constraint(equalToConstant: 26).isActive = true
             let leftLbl = UILabel()
             let col = MarketTheme.changeColor(for: link.changePercent)
             let attr = NSMutableAttributedString(string: "\(link.marketTitle)  ", attributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor.secondaryLabel])
@@ -1332,7 +1346,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             let isExpanded = expandedUSSessionTags.contains(item.sessionTag)
 
             let headerCtrl = UIControl()
-            headerCtrl.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            headerCtrl.heightAnchor.constraint(equalToConstant: 26).isActive = true
             let col = MarketTheme.changeColor(for: item.changePercent)
             let leftLbl = UILabel()
             let attr = NSMutableAttributedString(string: "\(item.sessionTag)  ", attributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor.secondaryLabel])
@@ -1405,11 +1419,144 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                     makeExtKV("最低", String(format: "%.3f", item.low), MarketTheme.downColor, "成交量", item.volumeText),
                 ])
                 detailBox.axis = .vertical
-                detailBox.spacing = 6
-                detailBox.layoutMargins = UIEdgeInsets(top: 2, left: 0, bottom: 8, right: 0)
+                detailBox.spacing = 5
+                detailBox.layoutMargins = UIEdgeInsets(top: 2, left: 0, bottom: 6, right: 0)
                 detailBox.isLayoutMarginsRelativeArrangement = true
                 usExtSectionStack.addArrangedSubview(detailBox)
             }
+        }
+
+        if let earnings = latestUSEarnings {
+            let eCtrl = UIControl()
+            eCtrl.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+            let icon = UIImageView(image: UIImage(systemName: "doc.text", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)))
+            icon.tintColor = MarketTheme.primaryColor
+            icon.isUserInteractionEnabled = false
+            icon.translatesAutoresizingMaskIntoConstraints = false
+
+            let lbl = UILabel()
+            lbl.text = earnings.summaryText
+            lbl.font = .systemFont(ofSize: 12.5, weight: .regular)
+            lbl.textColor = .label
+            lbl.lineBreakMode = .byTruncatingTail
+            lbl.isUserInteractionEnabled = false
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+
+            eCtrl.addSubview(icon)
+            eCtrl.addSubview(lbl)
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: eCtrl.leadingAnchor),
+                icon.centerYAnchor.constraint(equalTo: eCtrl.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 14),
+                icon.heightAnchor.constraint(equalToConstant: 14),
+
+                lbl.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+                lbl.trailingAnchor.constraint(equalTo: eCtrl.trailingAnchor),
+                lbl.centerYAnchor.constraint(equalTo: eCtrl.centerYAnchor),
+            ])
+            eCtrl.addAction(UIAction { [weak self] _ in
+                self?.presentEarningsDisclosurePopup(earnings)
+            }, for: .touchUpInside)
+            usExtSectionStack.addArrangedSubview(eCtrl)
+        }
+    }
+
+    private func presentEarningsDisclosurePopup(_ disclosure: StockDetailService.StockEarningsDisclosure) {
+        let overlay = UIView()
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+        overlay.alpha = 0
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+
+        let dismissTap = UIControl()
+        dismissTap.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(dismissTap)
+
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 16
+        card.clipsToBounds = true
+        card.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(card)
+
+        let titleLbl = UILabel()
+        titleLbl.text = "报表披露"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLbl.textColor = .label
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let dateLbl = UILabel()
+        dateLbl.text = disclosure.dateText
+        dateLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+        dateLbl.textColor = .secondaryLabel
+        dateLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
+        closeBtn.tintColor = .secondaryLabel
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let bodyLbl = UILabel()
+        bodyLbl.numberOfLines = 0
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 5
+        bodyLbl.attributedText = NSAttributedString(
+            string: disclosure.detailText,
+            attributes: [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.label, .paragraphStyle: para]
+        )
+        bodyLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        card.addSubview(titleLbl)
+        card.addSubview(dateLbl)
+        card.addSubview(closeBtn)
+        card.addSubview(bodyLbl)
+
+        let host = navigationController?.view ?? view!
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+
+            dismissTap.topAnchor.constraint(equalTo: overlay.topAnchor),
+            dismissTap.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
+            dismissTap.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+            dismissTap.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
+
+            card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            card.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 28),
+            card.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -28),
+
+            titleLbl.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
+            titleLbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+
+            dateLbl.leadingAnchor.constraint(equalTo: titleLbl.trailingAnchor, constant: 8),
+            dateLbl.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+
+            closeBtn.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            closeBtn.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+            closeBtn.widthAnchor.constraint(equalToConstant: 28),
+            closeBtn.heightAnchor.constraint(equalToConstant: 28),
+
+            bodyLbl.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 14),
+            bodyLbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+            bodyLbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+            bodyLbl.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
+        ])
+
+        let closeAction = UIAction { _ in
+            UIView.animate(withDuration: 0.18, animations: {
+                overlay.alpha = 0
+            }) { _ in
+                overlay.removeFromSuperview()
+            }
+        }
+        dismissTap.addAction(closeAction, for: .touchUpInside)
+        closeBtn.addAction(closeAction, for: .touchUpInside)
+
+        UIView.animate(withDuration: 0.2) {
+            overlay.alpha = 1
         }
     }
 
@@ -1438,17 +1585,113 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         navigationController?.pushViewController(vc, animated: true)
     }
 
-    private func makeSubIndicatorMenu() -> UIMenu {
-        let actions = StockSubIndicator.portraitMenuCases.map { ind in
-            UIAction(title: ind.rawValue, state: currentSubInd == ind ? .on : .off) { [weak self] _ in
-                guard let self else { return }
+    /// 图3：副图指标自定义无下划线圆角气泡弹出框（支持直接点击切换）
+    @objc private func handleSubIndicatorTap(_ sender: UIButton) {
+        let host = navigationController?.view ?? view!
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let dimDismiss = UIView()
+        dimDismiss.backgroundColor = .clear
+        dimDismiss.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(dimDismiss)
+
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 12
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.14
+        card.layer.shadowRadius = 14
+        card.layer.shadowOffset = CGSize(width: 0, height: 4)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(card)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+
+        let dismissAction: () -> Void = {
+            UIView.animate(withDuration: 0.14, animations: { container.alpha = 0 }) { _ in
+                container.removeFromSuperview()
+            }
+        }
+        dimDismiss.addGestureRecognizer(ClosureTapGesture { dismissAction() })
+
+        for ind in StockSubIndicator.portraitMenuCases {
+            let isOn = (ind == currentSubInd)
+            let rowBtn = UIControl()
+            rowBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
+
+            let titleLbl = UILabel()
+            titleLbl.text = ind.rawValue
+            titleLbl.font = .systemFont(ofSize: 13.5, weight: isOn ? .semibold : .regular)
+            titleLbl.textColor = isOn ? MarketTheme.primaryColor : .label
+            titleLbl.isUserInteractionEnabled = false
+            titleLbl.translatesAutoresizingMaskIntoConstraints = false
+            rowBtn.addSubview(titleLbl)
+
+            let checkIV = UIImageView(image: UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+            checkIV.tintColor = MarketTheme.primaryColor
+            checkIV.isHidden = !isOn
+            checkIV.isUserInteractionEnabled = false
+            checkIV.translatesAutoresizingMaskIntoConstraints = false
+            rowBtn.addSubview(checkIV)
+
+            NSLayoutConstraint.activate([
+                titleLbl.leadingAnchor.constraint(equalTo: rowBtn.leadingAnchor, constant: 14),
+                titleLbl.centerYAnchor.constraint(equalTo: rowBtn.centerYAnchor),
+                checkIV.trailingAnchor.constraint(equalTo: rowBtn.trailingAnchor, constant: -14),
+                checkIV.centerYAnchor.constraint(equalTo: rowBtn.centerYAnchor),
+            ])
+
+            rowBtn.addAction(UIAction { [weak self] _ in
+                dismissAction()
+                guard let self, self.currentSubInd != ind else { return }
                 self.currentSubInd = ind
                 self.subChart.indicator = ind
                 self.subIndBtn.setTitle("\(ind.rawValue) ▾", for: .normal)
-                self.subIndBtn.menu = self.makeSubIndicatorMenu()
-            }
+                if ind == .volume {
+                    self.updateLatestSubVolumeText()
+                } else {
+                    self.subValLbl.text = ""
+                }
+            }, for: .touchUpInside)
+            stack.addArrangedSubview(rowBtn)
         }
-        return UIMenu(title: "副图指标", children: actions)
+
+        host.addSubview(container)
+        let anchorRect = sender.convert(sender.bounds, to: host)
+        let cardW: CGFloat = 138
+        let cardH = CGFloat(StockSubIndicator.portraitMenuCases.count * 40 + 12)
+        let leftX = min(max(12, anchorRect.minX), host.bounds.width - cardW - 12)
+        let topY = max(host.safeAreaInsets.top + 8, anchorRect.minY - cardH - 6)
+
+        NSLayoutConstraint.activate([
+            container.topAnchor.constraint(equalTo: host.topAnchor),
+            container.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+
+            dimDismiss.topAnchor.constraint(equalTo: container.topAnchor),
+            dimDismiss.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            dimDismiss.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            dimDismiss.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+
+            card.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leftX),
+            card.topAnchor.constraint(equalTo: container.topAnchor, constant: topY),
+            card.widthAnchor.constraint(equalToConstant: cardW),
+
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
+        ])
+
+        container.alpha = 0
+        UIView.animate(withDuration: 0.16) { container.alpha = 1 }
     }
 
     /// 绘制对角双折角全屏图标（右上 ┐ + 左下 └）
@@ -1538,7 +1781,6 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self.currentSubInd = subInd
             self.subChart.indicator = subInd
             self.subIndBtn.setTitle("\(subInd.rawValue) ▾", for: .normal)
-            self.subIndBtn.menu = self.makeSubIndicatorMenu()
             if periodChanged {
                 self.selectPeriod(period)
             } else if adjustChanged, !period.isIntraday {
@@ -1737,7 +1979,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         crosshairBar.isHidden = false
         subChart.crosshairRatio = r
 
-        let volStr = c.volume >= 10000 ? String(format: "%.2f万手", c.volume / 10000) : String(format: "%.0f手", c.volume)
+        let volStr = formatSubVolume(c.volume)
         subValLbl.text = volStr
 
         let grayAttrs: [NSAttributedString.Key: Any] = [
@@ -1820,11 +2062,17 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         crosshairTimeCenterX.constant = clampedX
     }
 
+    private func formatSubVolume(_ vol: Double) -> String {
+        guard vol > 0 else { return "--" }
+        let unit = (quote.region == .us || quote.region == .hk || quote.region == .kr) ? "股" : "手"
+        if vol >= 1e8 { return String(format: "%.2f亿%@", vol / 1e8, unit) }
+        if vol >= 1e4 { return String(format: "%.2f万%@", vol / 1e4, unit) }
+        return String(format: "%.0f%@", vol, unit)
+    }
+
     private func updateLatestSubVolumeText() {
-        guard let lastVol = currentCandles.last?.volume else { return }
-        subValLbl.text = lastVol >= 10000
-            ? String(format: "%.2f万手", lastVol / 10000.0)
-            : String(format: "%.0f手", lastVol)
+        let latestNonZero = currentCandles.last(where: { $0.volume > 0 })?.volume ?? 0
+        subValLbl.text = formatSubVolume(latestNonZero)
     }
 
     private func updateLegendText() {
@@ -1859,7 +2107,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private func openPankouDropdown() {
         guard !quote.isOverseasMajorIndex, !quote.isUSMajorIndex, let pk = pankou else { return }
         pankouTopConstraint.constant = dropdownTopOffsetUnderQuoteHeader()
-        pankouDropdown.configure(pankou: pk, stockCode: quote.code, isETF: quote.isExchangeETF)
+        let isUSStock = quote.region == .us && quote.kind != .index
+        pankouDropdown.configure(pankou: pk, stockCode: quote.code, isETF: quote.isExchangeETF, isUSStock: isUSStock, priceDecimals: quote.priceDecimals)
         pankouDropdown.isHidden = false
         // 顺带拉取最新盘口，确保换手率/成交量实时同步
         StockDetailService.shared.fetchPankouDetail(for: quote) { [weak self] latest in
@@ -1867,7 +2116,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self.pankou = latest
             self.renderQuoteHeader()
             if !self.pankouDropdown.isHidden {
-                self.pankouDropdown.configure(pankou: latest, stockCode: self.quote.code, isETF: self.quote.isExchangeETF)
+                self.pankouDropdown.configure(pankou: latest, stockCode: self.quote.code, isETF: self.quote.isExchangeETF, isUSStock: isUSStock, priceDecimals: self.quote.priceDecimals)
             }
         }
     }
@@ -2361,17 +2610,25 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         } else {
             changeLbl.text = "\(MarketTheme.formatSigned(quote.change, decimals: quote.priceDecimals))  \(MarketTheme.formatPercent(quote.changePercent))"
             changeLbl.textColor = color
+            let prev = livePK?.prevClose ?? quote.prevClose
             let high = livePK?.high ?? quote.high
             let low = livePK?.low ?? quote.low
             let open = livePK?.open ?? quote.open
             highValLbl.text = String(format: "%.\(quote.priceDecimals)f", high)
-            highValLbl.textColor = MarketTheme.upColor
+            highValLbl.textColor = MarketTheme.changeColor(for: high - prev)
             lowValLbl.text = String(format: "%.\(quote.priceDecimals)f", low)
-            lowValLbl.textColor = MarketTheme.downColor
+            lowValLbl.textColor = MarketTheme.changeColor(for: low - prev)
             openValLbl.text = String(format: "%.\(quote.priceDecimals)f", open)
+            openValLbl.textColor = MarketTheme.changeColor(for: open - prev)
             volValLbl.text = livePK?.volumeText ?? quote.volumeText
-            turnValLbl.text = livePK?.turnoverRateText ?? quote.turnoverRateText
-            amtValLbl.text = livePK?.amountText ?? quote.volumeText
+            if quote.region == .us, quote.kind != .index {
+                turnValLbl.text = prev > 0 ? String(format: "%.\(quote.priceDecimals)f", prev) : "--"
+                let ampText = livePK?.amplitudeText ?? (prev > 0 && high > 0 && low > 0 ? String(format: "%.2f%%", (high - low) / prev * 100) : "--")
+                amtValLbl.text = ampText
+            } else {
+                turnValLbl.text = livePK?.turnoverRateText ?? quote.turnoverRateText
+                amtValLbl.text = livePK?.amountText ?? quote.volumeText
+            }
         }
         if currentCandles.isEmpty {
             subValLbl.text = "--"

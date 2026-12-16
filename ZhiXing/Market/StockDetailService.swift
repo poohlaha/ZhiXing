@@ -275,7 +275,12 @@ final class StockDetailService {
 
     func fetchPankouDetail(for quote: MarketQuote, completion: @escaping (StockPankouDetail) -> Void) {
         let fallback = makeFallbackPankou(for: quote)
-        if quote.isOverseasMajorIndex {
+        let upperCode = quote.code.uppercased()
+        if quote.isOverseasMajorIndex
+            || quote.id.hasPrefix("em_100_")
+            || upperCode.hasSuffix(".KS")
+            || upperCode.hasSuffix(".TW")
+        {
             fetchGlobalIndexPankou(for: quote, fallback: fallback, completion: completion)
             return
         }
@@ -296,6 +301,9 @@ final class StockDetailService {
             case "usNDX": tencentMainId = "us.NDX"
             default: break
             }
+        } else if quote.id.hasPrefix("us") {
+            // 腾讯 qt.gtimg.cn 美股接口严格区分大小写（如 usTSM / usSKHY），兼容旧自选保存的小写 ID
+            tencentMainId = "us" + String(quote.id.dropFirst(2)).uppercased()
         }
         var queryIds = [tencentMainId]
         if let ah = ahMatch {
@@ -393,13 +401,14 @@ final class StockDetailService {
                 return
             }
 
+            let isUSMarket = (quote.region == .us) || (f.first == "200")
             let price = Double(f[3]) ?? quote.price
             let prevClose = Double(f[4]) ?? quote.prevClose
             let open = Double(f[5]) ?? quote.open
-            let volRaw = Double(f[6]) ?? 0 // 腾讯 A 股为手（科创板部分字段为股，做量级兼容）
+            let volRaw = Double(f[6]) ?? 0 // 腾讯 A 股为手（科创板部分字段为股），美股/港股为股
             let high = Double(f[33]) ?? quote.high
             let low = Double(f[34]) ?? quote.low
-            let amtWan = Double(f[37]) ?? 0
+            let amtRaw = Double(f[37]) ?? 0 // A 股单位万元，美股单位美元元
             let turnover = Double(f[38])
             let peTTM = Double(f[39])
             let amp = Double(f[43])
@@ -408,11 +417,28 @@ final class StockDetailService {
             let pb = Double(f[46])
             let peStatic = f.count > 53 ? Double(f[53]) : (f.count > 52 ? Double(f[52]) : nil)
 
-            // 腾讯字段6：科创板 688 返回股数（需除以100转手），普通A股返回手
+            // 腾讯字段6：科创板 688 返回股数（需除以100转手），普通A股返回手，美股返回股
             let volHands = quote.code.hasPrefix("688") && volRaw > 1_000_000 ? (volRaw / 100.0) : volRaw
             let floatShares = (price > 0 && floatCapYi > 0) ? (floatCapYi * 1e8 / price) : 0
-            let eps = (peTTM != nil && (peTTM ?? 0) > 0) ? (price / peTTM!) : nil
+            let usDirectEPS = (isUSMarket && f.count > 47) ? Double(f[47]) : nil
+            let eps = usDirectEPS ?? ((peTTM != nil && (peTTM ?? 0) > 0) ? (price / peTTM!) : nil)
             let bvps = (pb != nil && (pb ?? 0) > 0) ? (price / pb!) : nil
+            let usW52High = (isUSMarket && f.count > 48) ? Double(f[48]).flatMap { $0 > 0 ? $0 : nil } : nil
+            let usW52Low = (isUSMarket && f.count > 49) ? Double(f[49]).flatMap { $0 > 0 ? $0 : nil } : nil
+            let computedVolText: String = {
+                if volRaw <= 0 { return quote.volumeText }
+                if isUSMarket || quote.region == .hk { return self.formatShares(volRaw) }
+                return self.formatHand(volHands)
+            }()
+            let computedAmountText: String = {
+                if amtRaw > 0 {
+                    return isUSMarket ? self.formatYi(amtRaw) : self.formatYi(amtRaw * 1e4)
+                }
+                if isUSMarket, price > 0, volRaw > 0 {
+                    return self.formatYi(price * volRaw)
+                }
+                return "--"
+            }()
 
             // 解析五档买卖盘（腾讯字段 9..18 买1~买5，19..28 卖1~卖5）
             var bids: [StockOrderBookLevel] = []
@@ -432,9 +458,9 @@ final class StockDetailService {
                 open: open > 0 ? open : quote.open,
                 low: low > 0 ? low : quote.low,
                 prevClose: prevClose > 0 ? prevClose : quote.prevClose,
-                volumeText: volHands > 0 ? self.formatHand(volHands) : quote.volumeText,
+                volumeText: computedVolText,
                 turnoverRateText: turnover.map { String(format: "%.2f%%", $0) } ?? quote.turnoverRateText,
-                amountText: amtWan > 0 ? self.formatYi(amtWan * 1e4) : quote.volumeText,
+                amountText: computedAmountText,
                 amplitudeText: amp.map { String(format: "%.2f%%", $0) } ?? self.calcAmplitude(high: high, low: low, prev: prevClose),
                 peStaticText: peStatic.map { String(format: "%.2f", $0) } ?? "--",
                 epsText: eps.map { String(format: "%.2f", $0) } ?? "--",
@@ -471,6 +497,9 @@ final class StockDetailService {
                 retailInflow: 0,
                 retailOutflow: 0
             )
+
+            if let usW52High { detail.fiftyTwoWeekHigh = usW52High }
+            if let usW52Low { detail.fiftyTwoWeekLow = usW52Low }
 
             // 解析实时港元兑人民币汇率（whHKDCNY）
             if let fxFields = parsedMap["whHKDCNY"], fxFields.count > 3,
@@ -997,9 +1026,10 @@ final class StockDetailService {
         completion: @escaping (IntradaySeriesResult) -> Void
     ) {
         let slotsPerDay: Int = {
+            if quote.code.uppercased().hasSuffix(".TW") { return 271 }
             switch quote.region {
             case .hk: return 331
-            case .us: return 391
+            case .us, .kr: return 391
             default: return 242
             }
         }()
@@ -1010,9 +1040,13 @@ final class StockDetailService {
             if let sched = quote.globalIndexSchedule {
                 return [sched.startHM, sched.tzLabel, sched.endHM]
             }
+            if quote.code.uppercased().hasSuffix(".TW") {
+                return ["09:00", "台北时间", "13:30"]
+            }
             switch quote.region {
             case .hk: return ["09:30", "12:00/13:00", "16:00"]
             case .us: return ["09:30", "美东时间", "16:00"]
+            case .kr: return ["09:00", "首尔时间", "15:30"]
             default: return ["09:30", "11:30/13:00", "15:00"]
             }
         }()
@@ -1262,7 +1296,82 @@ final class StockDetailService {
         }.resume()
     }
 
-    /// 美股 23 小时分时：Yahoo 盘前/盘中/盘后 + Nasdaq 真实夜盘 + 美股指期货 24h 连续分时（时间轴严格对齐美东时钟）
+    /// 拉取美股即将披露的真实财报/年报预披露日期（纳斯达克官网接口，仅展示未来 60 天内即将披露的公告）
+    struct StockEarningsDisclosure {
+        let dateText: String
+        let titlePrefix: String
+        let summaryText: String
+        let detailText: String
+    }
+
+    func fetchUpcomingEarningsDisclosure(
+        for quote: MarketQuote,
+        completion: @escaping (StockEarningsDisclosure?) -> Void
+    ) {
+        guard quote.region == .us, quote.kind != .index else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        let sym = MarketService.shared.yahooSymbol(for: quote)
+        guard let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.nasdaq.com/api/analyst/\(enc)/earnings-date")
+        else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 5)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        session.zxDataTask(with: req) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let d = root["data"] as? [String: Any],
+                  let text = d["reportText"] as? String,
+                  let regex = try? NSRegularExpression(pattern: #"(\d{2})/(\d{2})/(\d{4})"#),
+                  let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let rMon = Range(m.range(at: 1), in: text),
+                  let rDay = Range(m.range(at: 2), in: text),
+                  let rYear = Range(m.range(at: 3), in: text),
+                  let mon = Int(text[rMon]),
+                  let day = Int(text[rDay]),
+                  let year = Int(text[rYear])
+            else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+            var comps = DateComponents()
+            comps.year = year
+            comps.month = mon
+            comps.day = day
+            guard let reportDate = cal.date(from: comps) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let daysAway = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: reportDate).day ?? -1
+            guard daysAway >= 0, daysAway <= 60 else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            let dateText = String(format: "%04d-%02d-%02d", year, mon, day)
+            let isAnnual = (mon >= 1 && mon <= 4)
+            let titlePrefix = isAnnual ? "年报预披露" : "财报预披露"
+            let reportLabel = isAnnual ? "\(year - 1)财年年报" : "\(year)财年季报"
+            let detail = "于\(dateText)披露\(reportLabel)（数据来源于纳斯达克官网，预计披露日期为美国当地时间，实际披露日期以公司公告为准）"
+            let disclosure = StockEarningsDisclosure(
+                dateText: dateText,
+                titlePrefix: titlePrefix,
+                summaryText: "\(titlePrefix)：\(detail)",
+                detailText: detail
+            )
+            DispatchQueue.main.async { completion(disclosure) }
+        }.resume()
+    }
+
+    /// 拉取美股 23 小时分时：Yahoo 盘前/盘中/盘后 + Nasdaq 真实夜盘 + 美股指期货 24h 连续分时（时间轴严格对齐美东时钟）
     private func fetchUSIntradaySeries(
         for quote: MarketQuote,
         isFiveDay: Bool,
