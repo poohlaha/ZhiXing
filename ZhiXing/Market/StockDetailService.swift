@@ -46,6 +46,16 @@ final class StockDetailService {
         case "usIXIC": return ["100.IXIC"]
         case "usINX": return ["100.SPX"]
         case "usNDX": return ["100.NDX"]
+        case "krKS11": return ["100.KS11"]
+        case "jpN225": return ["100.N225"]
+        default: break
+        }
+        let upperCode = quote.code.uppercased()
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "^", with: "")
+        switch upperCode {
+        case "KS11", "KOSPI": return ["100.KS11"]
+        case "N225", "NI225": return ["100.N225"]
         default: break
         }
         if quote.id.hasPrefix("sh") { return ["1.\(quote.id.dropFirst(2))"] }
@@ -1340,7 +1350,8 @@ final class StockDetailService {
         endSlot: Int,
         startMinuteOfDay: Int,
         seedPrice: Double,
-        padLeadingWithSeed: Bool = false
+        padLeadingWithSeed: Bool = false,
+        lunchBreak: (startMin: Int, endMin: Int)? = nil
     ) -> [MarketCandle] {
         guard !pointsBySlot.isEmpty, totalSlots > 0 else { return [] }
         let clampedEnd = max(1, min(totalSlots, endSlot))
@@ -1350,6 +1361,9 @@ final class StockDetailService {
         result.reserveCapacity(clampedEnd)
         for slot in 0 ..< clampedEnd {
             let totalMin = (startMinuteOfDay + slot) % 1440
+            if let lb = lunchBreak, totalMin > lb.startMin, totalMin < lb.endMin {
+                continue
+            }
             let hm = String(format: "%02d:%02d", totalMin / 60, totalMin % 60)
             if let p = pointsBySlot[slot], p.close > 0 {
                 lastPrice = p.close
@@ -1929,6 +1943,67 @@ final class StockDetailService {
     ) {
         let sym = MarketService.shared.yahooSymbol(for: quote)
         let isFuture = quote.isUSFuture
+        let upperCode = quote.code.uppercased()
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "^", with: "")
+        // 韩国综指 Yahoo 1m 分时在 15:00 截断（缺失 15:01~15:30 真实成交与收盘价），优先走东方财富完整 09:00~15:30（391 点）
+        if !isFiveDay, upperCode == "KS11" || upperCode == "KOSPI", let sched = quote.globalIndexSchedule {
+            let isKRLive: Bool = {
+                guard let tz = TimeZone(identifier: sched.tzIdentifier) else { return false }
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = tz
+                let comps = cal.dateComponents([.weekday, .hour, .minute], from: Date())
+                let wd = comps.weekday ?? 2
+                guard wd >= 2, wd <= 6 else { return false }
+                let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+                return m >= 9 * 60 && m <= 15 * 60 + 30
+            }()
+            let labels = [sched.startHM, sched.tzLabel, sched.endHM]
+            fetchEastMoneyIntradayFallback(
+                for: quote,
+                isFiveDay: false,
+                slotsPerDay: sched.slots + 1,
+                defaultLabels: labels
+            ) { [weak self] emRes in
+                if !emRes.candles.isEmpty {
+                    let fixed = IntradaySeriesResult(
+                        candles: emRes.candles,
+                        prevClose: emRes.prevClose > 0 ? emRes.prevClose : quote.prevClose,
+                        totalSlots: max(emRes.candles.count, sched.slots + 1),
+                        axisLabels: labels,
+                        isLiveSession: isKRLive
+                    )
+                    completion(fixed)
+                    return
+                }
+                self?.fetchUSIntradaySeriesViaYahoo(
+                    for: quote,
+                    isFiveDay: isFiveDay,
+                    usSession: usSession,
+                    defaultLabels: defaultLabels,
+                    completion: completion
+                )
+            }
+            return
+        }
+        fetchUSIntradaySeriesViaYahoo(
+            for: quote,
+            isFiveDay: isFiveDay,
+            usSession: usSession,
+            defaultLabels: defaultLabels,
+            completion: completion
+        )
+    }
+
+    private func fetchUSIntradaySeriesViaYahoo(
+        for quote: MarketQuote,
+        isFiveDay: Bool,
+        usSession: USMarketSession,
+        defaultLabels: [String],
+        completion: @escaping (IntradaySeriesResult) -> Void
+    ) {
+        let sym = MarketService.shared.yahooSymbol(for: quote)
+        let isFuture = quote.isUSFuture
         let interval = isFiveDay ? "5m" : "1m"
         let range = isFiveDay ? "5d" : (isFuture ? "2d" : "1d")
 
@@ -2136,10 +2211,10 @@ final class StockDetailService {
                                 postMap[mins - 960] = candle
                             }
                         }
-                    } else if regStart > 0, ts >= regStart, ts < regEnd {
+                    } else if regStart > 0, ts >= regStart, ts <= regEnd {
                         let regTotalSlots = regEnd > regStart ? max(60, (regEnd - regStart) / 60) : (quote.globalIndexSchedule?.slots ?? 390)
                         let slot = (ts - regStart) / 60
-                        if slot >= 0, slot < regTotalSlots { regMap[slot] = candle }
+                        if slot >= 0, slot <= regTotalSlots { regMap[slot] = candle }
                     }
                 }
 
@@ -2256,7 +2331,10 @@ final class StockDetailService {
 
             if !quote.supportsUSExtendedSessions {
                 let sched = quote.globalIndexSchedule
-                let idxTotalSlots = sched?.slots ?? 390
+                let idxSpanMin = sched?.slots ?? 390
+                let idxTotalSlots = idxSpanMin + 1
+                let lunchBreak = quote.globalIndexLunchBreak
+                let lunchSkipCount = lunchBreak.map { max(0, $0.endMin - $0.startMin - 1) } ?? 0
                 let idxStartMin: Int = {
                     guard let hm = sched?.startHM else { return 570 }
                     let p = hm.split(separator: ":").compactMap { Int($0) }
@@ -2272,7 +2350,7 @@ final class StockDetailService {
                     let wd = comps.weekday ?? 2
                     guard wd >= 2, wd <= 6 else { return false }
                     let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-                    return m >= idxStartMin && m < (idxStartMin + idxTotalSlots)
+                    return m >= idxStartMin && m <= (idxStartMin + idxSpanMin)
                 }()
                 isLiveNow = idxIsLive
                 let latestIdxSlot = (regSource.keys.max() ?? 0) + 1
@@ -2294,11 +2372,14 @@ final class StockDetailService {
                         totalSlots: idxTotalSlots,
                         endSlot: idxEndSlot,
                         startMinuteOfDay: idxStartMin,
-                        seedPrice: prevClose
+                        seedPrice: prevClose,
+                        lunchBreak: lunchBreak
                     )
                 chosenCandles = usePts
                 refClose = prevClose
-                slots = max(usePts.count, idxTotalSlots)
+                slots = idxIsLive
+                    ? max(usePts.count, idxTotalSlots - lunchSkipCount)
+                    : max(1, usePts.count)
                 if let sched {
                     axisLabels = [sched.startHM, sched.tzLabel, sched.endHM]
                 } else {
@@ -2590,13 +2671,34 @@ final class StockDetailService {
                 let pre = self.num(dataObj["preClose"]) ?? quote.prevClose
                 var prevPrice = pre
                 var labels: [String] = []
+                let bjFmt = DateFormatter()
+                bjFmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+                bjFmt.dateFormat = "yyyy-MM-dd HH:mm"
+                let localTZ = quote.globalIndexSchedule.flatMap { TimeZone(identifier: $0.tzIdentifier) }
+                let localHM = DateFormatter()
+                localHM.timeZone = localTZ ?? TimeZone(identifier: "Asia/Shanghai")
+                localHM.dateFormat = "HH:mm"
+                let localMDHM = DateFormatter()
+                localMDHM.timeZone = localTZ ?? TimeZone(identifier: "Asia/Shanghai")
+                localMDHM.dateFormat = "MM-dd HH:mm"
+                let localMD = DateFormatter()
+                localMD.timeZone = localTZ ?? TimeZone(identifier: "Asia/Shanghai")
+                localMD.dateFormat = "MM-dd"
                 let parsed: [MarketCandle] = trends.compactMap { line in
                     let p = line.components(separatedBy: ",")
                     guard p.count >= 6, let close = Double(p[2]), close > 0 else { return nil }
                     let fullDT = p[0]
-                    let dayPart = String(fullDT.prefix(10).suffix(5))
+                    let timeLabel: String
+                    let dayPart: String
+                    if let localTZ, let dt = bjFmt.date(from: fullDT) {
+                        _ = localTZ
+                        dayPart = localMD.string(from: dt)
+                        timeLabel = isFiveDay ? localMDHM.string(from: dt) : localHM.string(from: dt)
+                    } else {
+                        dayPart = String(fullDT.prefix(10).suffix(5))
+                        timeLabel = isFiveDay ? String(fullDT.suffix(11)) : (fullDT.components(separatedBy: " ").last ?? fullDT)
+                    }
                     if isFiveDay, !labels.contains(dayPart) { labels.append(dayPart) }
-                    let timeLabel = isFiveDay ? String(fullDT.suffix(11)) : (fullDT.components(separatedBy: " ").last ?? fullDT)
                     let c = MarketCandle(date: timeLabel, open: prevPrice, close: close, high: Double(p[3]) ?? close, low: Double(p[4]) ?? close, volume: Double(p[5]) ?? 0)
                     prevPrice = close
                     return c

@@ -432,6 +432,19 @@ struct MarketQuote: Codable, Equatable, Identifiable {
         }
     }
 
+    /// 海外大盘指数午间休市区间（本地时间分钟数，不含端点；如东京 11:30~12:30 跳过 11:31~12:29）
+    var globalIndexLunchBreak: (startMin: Int, endMin: Int)? {
+        let upper = code.uppercased()
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "^", with: "")
+        switch upper {
+        case "N225", "NI225":
+            return (11 * 60 + 30, 12 * 60 + 30)
+        default:
+            return nil
+        }
+    }
+
     /// 是否为美股大盘指数（图3：道琼斯/纳斯达克/标普500/纳斯达克100）
     var isUSMajorIndex: Bool {
         let upper = code.uppercased().replacingOccurrences(of: ".", with: "")
