@@ -1725,8 +1725,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         ctrl.addSubview(leftStack)
 
         let priceLbl = UILabel()
-        priceLbl.text = q.formattedPrice
-        priceLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+        priceLbl.text = String(format: "%.3f", q.price)
+        priceLbl.font = .monospacedDigitSystemFont(ofSize: 15.5, weight: .semibold)
         priceLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
         priceLbl.textAlignment = .right
         priceLbl.adjustsFontSizeToFitWidth = true
@@ -1738,11 +1738,10 @@ final class MarketStockWatchlistViewController: UIViewController {
         let isSusp = q.isSuspendedNow
         let isFlat = abs(q.changePercent) < 0.0001
         let pctBtn = UIButton(type: .system)
-        pctBtn.setTitle(isSusp ? "停牌" : columnValue(activeRightColumnKey, for: q), for: .normal)
-        pctBtn.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+        let badgeRaw = isSusp ? "停牌" : columnValue(activeRightColumnKey, for: q)
+        pctBtn.setAttributedTitle(makeStyledPctBadgeTitle(badgeRaw, color: .white), for: .normal)
         pctBtn.titleLabel?.adjustsFontSizeToFitWidth = true
         pctBtn.titleLabel?.minimumScaleFactor = 0.72
-        pctBtn.setTitleColor(.white, for: .normal)
         pctBtn.backgroundColor = (isSusp || isFlat) ? MarketTheme.suspendedGrayColor : MarketTheme.changeColor(for: q.changePercent)
         pctBtn.layer.cornerRadius = 6
         pctBtn.clipsToBounds = true
@@ -1782,7 +1781,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             let extPctLbl = UILabel()
             extPctLbl.text = MarketTheme.formatPercent(ext.changePercent)
             extPctLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-            extPctLbl.textColor = .secondaryLabel
+            extPctLbl.textColor = .label
             extPctLbl.isUserInteractionEnabled = false
             extPctLbl.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1948,9 +1947,8 @@ final class MarketStockWatchlistViewController: UIViewController {
                     let pill = UILabel()
                     let isSusp = q.isSuspendedNow
                     let isFlat = abs(q.changePercent) < 0.0001
-                    pill.text = isSusp ? "停牌" : MarketTheme.formatPercent(q.changePercent)
-                    pill.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
-                    pill.textColor = .white
+                    let badgeText = isSusp ? "停牌" : MarketTheme.formatPercent(q.changePercent)
+                    pill.attributedText = makeStyledPctBadgeTitle(badgeText, color: .white)
                     pill.textAlignment = .center
                     pill.backgroundColor = (isSusp || isFlat) ? MarketTheme.suspendedGrayColor : MarketTheme.changeColor(for: q.changePercent)
                     pill.layer.cornerRadius = 6
@@ -1969,7 +1967,7 @@ final class MarketStockWatchlistViewController: UIViewController {
                         let extPctLbl = UILabel()
                         extPctLbl.text = MarketTheme.formatPercent(ext.changePercent)
                         extPctLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-                        extPctLbl.textColor = .secondaryLabel
+                        extPctLbl.textColor = .label
                         extPctLbl.translatesAutoresizingMaskIntoConstraints = false
 
                         let extTagLbl = UILabel()
@@ -1998,7 +1996,7 @@ final class MarketStockWatchlistViewController: UIViewController {
                     cellWrap.translatesAutoresizingMaskIntoConstraints = false
                     let l = UILabel()
                     l.text = columnValue(col.key, for: q)
-                    l.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
+                    l.font = .monospacedDigitSystemFont(ofSize: 15.5, weight: .semibold)
                     l.textAlignment = .right
                     l.adjustsFontSizeToFitWidth = true
                     l.minimumScaleFactor = 0.78
@@ -2027,7 +2025,9 @@ final class MarketStockWatchlistViewController: UIViewController {
                 } else {
                     let l = UILabel()
                     l.text = columnValue(col.key, for: q)
-                    l.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
+                    l.font = col.key == "price"
+                        ? .monospacedDigitSystemFont(ofSize: 15.5, weight: .semibold)
+                        : .monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
                     l.textAlignment = .right
                     l.adjustsFontSizeToFitWidth = true
                     l.minimumScaleFactor = 0.78
@@ -2098,9 +2098,27 @@ final class MarketStockWatchlistViewController: UIViewController {
         return Double(s) ?? 0
     }
 
+    /// 涨跌幅胶囊富文本：数字部分加粗，百分号 `%` 细体且更小（对齐图2）
+    private func makeStyledPctBadgeTitle(_ text: String, color: UIColor) -> NSAttributedString {
+        let numAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold),
+            .foregroundColor: color,
+        ]
+        guard text.hasSuffix("%") else {
+            return NSAttributedString(string: text, attributes: numAttrs)
+        }
+        let numPart = String(text.dropLast())
+        let attr = NSMutableAttributedString(string: numPart, attributes: numAttrs)
+        attr.append(NSAttributedString(string: "%", attributes: [
+            .font: UIFont.systemFont(ofSize: 10.5, weight: .regular),
+            .foregroundColor: color,
+        ]))
+        return attr
+    }
+
     private func columnValue(_ key: String, for q: MarketQuote) -> String {
         switch key {
-        case "price": return q.formattedPrice
+        case "price": return String(format: "%.3f", q.price)
         case "pct": return MarketTheme.formatPercent(q.changePercent)
         case "chg": return MarketTheme.formatSigned(q.change)
         case "amp":

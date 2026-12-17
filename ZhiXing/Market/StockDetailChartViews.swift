@@ -190,7 +190,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
         let baseRef = prevClose > 0 ? prevClose : (validVisible.first?.open ?? (minP + maxP) / 2)
 
         if period.isIntraday {
-            let minSpan = max(0.01, baseRef * 0.006)
+            let minSpan = max(0.001, baseRef * 0.001)
             let maxDiff = max(abs(maxP - baseRef), abs(baseRef - minP), minSpan)
             maxP = baseRef + maxDiff
             minP = baseRef - maxDiff
@@ -395,8 +395,9 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             }
 
             // 左侧上下价位标注 + 区间最高/最低价标注
-            drawAxisText(String(format: "%.2f", maxP), at: CGPoint(x: 4, y: 2), color: .secondaryLabel, alignRight: false)
-            drawAxisText(String(format: "%.2f", minP), at: CGPoint(x: 4, y: rect.height - 13), color: .secondaryLabel, alignRight: false)
+            let kFmt = "%.\(priceDecimals)f"
+            drawAxisText(String(format: kFmt, maxP), at: CGPoint(x: 4, y: 2), color: .secondaryLabel, alignRight: false)
+            drawAxisText(String(format: kFmt, minP), at: CGPoint(x: 4, y: rect.height - 13), color: .secondaryLabel, alignRight: false)
 
             // 区间最高/最低价引线标注（细灰斜线直指影线端点，左右自动避让，底部防裁剪）
             let leaderColor = UIColor.secondaryLabel.withAlphaComponent(0.6)
@@ -414,7 +415,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             ctx.strokePath()
             ctx.restoreGState()
             drawAxisText(
-                String(format: "%.2f", visibleCandles[hiIdx].high),
+                String(format: kFmt, visibleCandles[hiIdx].high),
                 at: CGPoint(x: hiPointLeft ? hiEndX - 3 : hiEndX + 3, y: hiEndY - 5.5),
                 color: .label,
                 alignRight: hiPointLeft
@@ -433,7 +434,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             ctx.strokePath()
             ctx.restoreGState()
             drawAxisText(
-                String(format: "%.2f", visibleCandles[loIdx].low),
+                String(format: kFmt, visibleCandles[loIdx].low),
                 at: CGPoint(x: loPointLeft ? loEndX - 3 : loEndX + 3, y: loEndY - 5.5),
                 color: .label,
                 alignRight: loPointLeft
@@ -469,7 +470,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             primary.setFill()
             UIBezierPath(ovalIn: CGRect(x: cx - 3, y: cy - 3, width: 6, height: 6)).fill()
 
-            let priceText = String(format: "%.2f", c.close)
+            let priceText = String(format: "%.3f", c.close)
             let clampedY = max(2, min(rect.height - 18, cy - 8))
             if period.isIntraday {
                 drawBadgePill(priceText, origin: CGPoint(x: 2, y: clampedY), alignRight: false)

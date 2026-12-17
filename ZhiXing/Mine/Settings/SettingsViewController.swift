@@ -44,6 +44,7 @@ final class SettingsViewController: UIViewController {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         themeColorRow?.setRightText(AppTheme.currentDisplayName)
+        logoutButton.setTitleColor(AppTheme.primaryColor, for: .normal)
     }
 
     // MARK: - 导航栏
@@ -147,15 +148,7 @@ final class SettingsViewController: UIViewController {
     /// 创建底部退出登录按钮
     private func setupLogoutCard() {
         logoutButton.setTitle("退出登录", for: .normal)
-        logoutButton.setTitleColor(
-            UIColor(
-                red: 220 / 255.0,
-                green: 70 / 255.0,
-                blue: 70 / 255.0,
-                alpha: 1
-            ),
-            for: .normal
-        )
+        logoutButton.setTitleColor(AppTheme.primaryColor, for: .normal)
 
         logoutButton.titleLabel?.font = .systemFont(
             ofSize: 16,

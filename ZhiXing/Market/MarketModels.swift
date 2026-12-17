@@ -457,8 +457,7 @@ struct MarketQuote: Codable, Equatable, Identifiable {
 
     var priceDecimals: Int {
         if kind == .fund { return 4 }
-        if isExchangeETF { return 3 }
-        return 2
+        return 3
     }
 
     var formattedPrice: String {

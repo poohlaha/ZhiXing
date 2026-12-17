@@ -224,6 +224,8 @@ final class MarketService {
         let fundItems = baseQuotes.filter { $0.id.hasPrefix("fund_") }
 
         var resultMap = Dictionary(baseQuotes.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var sinaFallbackMap: [String: MarketQuote] = [:]
+        var authoritativeGlobalIDs = Set<String>()
         let group = DispatchGroup()
         let lock = NSLock()
 
@@ -278,7 +280,8 @@ final class MarketService {
                             if let prev = Double(p[9]), prev > 0 { item.prevClose = prev }
                             if let h = Double(p[10]), h > 0 { item.high = h }
                             if let l = Double(p[11]), l > 0 { item.low = l }
-                            resultMap[quoteID] = item
+                            // 新浪 b_ 外盘指数（如 b_UKX）偶发隔日昨收偏差，仅在 Yahoo 与东财均未返回时作为兜底使用
+                            sinaFallbackMap[quoteID] = item
                         }
                     }
                     lock.unlock()
@@ -286,6 +289,50 @@ final class MarketService {
             } else {
                 group.leave()
             }
+        }
+
+        // 全球指数（英国富时100 FTSE、德国 DAX、法国 CAC40、日经225、韩国 KOSPI 等）同步拉取 Yahoo 5日日线修正新浪偶发隔日昨收偏差
+        let yahooGlobalIndices = eastMoneyItems.filter { $0.id.hasPrefix("em_100_") }
+        for item in yahooGlobalIndices {
+            let ySym = yahooSymbol(for: item)
+            guard let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let yUrl = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=5d")
+            else { continue }
+            var yReq = URLRequest(url: yUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
+            yReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+            group.enter()
+            session.zxDataTask(with: yReq) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let chart = root["chart"] as? [String: Any],
+                      let arr = chart["result"] as? [[String: Any]],
+                      let first = arr.first,
+                      let meta = first["meta"] as? [String: Any]
+                else { return }
+                let qObj = (first["indicators"] as? [String: Any]).flatMap { ($0["quote"] as? [[String: Any]])?.first }
+                let closes = (qObj?["close"] as? [Any])?.compactMap { Self.parseNumber($0) }.filter { $0 > 0 } ?? []
+                guard let px = Self.parseNumber(meta["regularMarketPrice"]) ?? closes.last, px > 0 else { return }
+                let prev: Double = {
+                    if closes.count >= 2 { return closes[closes.count - 2] }
+                    return Self.parseNumber(meta["previousClose"]) ?? Self.parseNumber(meta["chartPreviousClose"]) ?? 0
+                }()
+                lock.lock()
+                if var cur = resultMap[item.id] {
+                    cur.price = px
+                    if prev > 0 {
+                        cur.prevClose = prev
+                        cur.change = px - prev
+                        cur.changePercent = (px - prev) / prev * 100.0
+                    }
+                    if let h = Self.parseNumber(meta["regularMarketDayHigh"]), h > 0 { cur.high = h }
+                    if let l = Self.parseNumber(meta["regularMarketDayLow"]), l > 0 { cur.low = l }
+                    if let o = Self.parseNumber(meta["regularMarketOpen"]), o > 0 { cur.open = o }
+                    resultMap[item.id] = cur
+                    authoritativeGlobalIDs.insert(item.id)
+                }
+                lock.unlock()
+            }.resume()
         }
 
         if !eastMoneyItems.isEmpty {
@@ -321,6 +368,7 @@ final class MarketService {
                         }
                         let secID = "\(mktNum).\(code)"
                         guard let quoteID = secIDToQuoteID[secID],
+                              !authoritativeGlobalIDs.contains(quoteID),
                               var item = resultMap[quoteID]
                         else { continue }
 
@@ -346,6 +394,7 @@ final class MarketService {
                             item.prevClose = prevClose
                         }
                         resultMap[quoteID] = item
+                        authoritativeGlobalIDs.insert(quoteID)
                     }
                     lock.unlock()
                 }.resume()
@@ -536,6 +585,11 @@ final class MarketService {
 
         group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
             guard let self else { return }
+            lock.lock()
+            for (qid, sinaItem) in sinaFallbackMap where !authoritativeGlobalIDs.contains(qid) {
+                resultMap[qid] = sinaItem
+            }
+            lock.unlock()
             let ordered = baseQuotes.compactMap { resultMap[$0.id] }
             let zeroedUS = ordered.filter { self.isUSPreOpenZeroed($0) }
             guard !zeroedUS.isEmpty else {
@@ -1090,7 +1144,18 @@ final class MarketService {
             return
         }
 
-        if quote.id.hasPrefix("us") || quote.id.hasPrefix("em_100_") || quote.id.hasPrefix("em_103_") {
+        if quote.id.hasPrefix("em_100_") || quote.id.hasPrefix("em_103_") {
+            fetchYahooMinutePointsFast(for: quote) { [weak self] candles in
+                if let candles, candles.count >= 4 {
+                    DispatchQueue.main.async { completion(candles) }
+                    return
+                }
+                self?.fetchEastmoneyMinutePoints(for: quote, fallback: fallback, completion: completion)
+            }
+            return
+        }
+
+        if quote.id.hasPrefix("us") {
             fetchTencentUSMinuteFast(for: quote) { [weak self] candles in
                 if let candles, !candles.isEmpty {
                     DispatchQueue.main.async { completion(candles) }
@@ -1102,6 +1167,46 @@ final class MarketService {
         }
 
         fetchEastmoneyMinutePoints(for: quote, fallback: fallback, completion: completion)
+    }
+
+    /// 外盘指数/期货（英国富时100、德国DAX、法国CAC40、日经225、韩国KOSPI等）列表迷你分时直连 Yahoo 5m，避免东财超时后回退假直线
+    private func fetchYahooMinutePointsFast(
+        for quote: MarketQuote,
+        completion: @escaping ([MarketCandle]?) -> Void
+    ) {
+        let sym = yahooSymbol(for: quote)
+        guard let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=5m&range=1d")
+        else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+        session.zxDataTask(with: req) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let chart = root["chart"] as? [String: Any],
+                  let arr = chart["result"] as? [[String: Any]],
+                  let first = arr.first,
+                  let timestamps = first["timestamp"] as? [Int],
+                  let indicators = first["indicators"] as? [String: Any],
+                  let qObj = (indicators["quote"] as? [[String: Any]])?.first,
+                  let closes = qObj["close"] as? [Any],
+                  !timestamps.isEmpty
+            else {
+                completion(nil)
+                return
+            }
+            let n = min(timestamps.count, closes.count)
+            var parsed: [MarketCandle] = []
+            parsed.reserveCapacity(n)
+            for i in 0 ..< n {
+                guard let c = Self.parseNumber(closes[i]), c > 0 else { continue }
+                parsed.append(MarketCandle(date: "", open: c, close: c, high: c, low: c, volume: 0))
+            }
+            completion(parsed.count >= 4 ? parsed : nil)
+        }.resume()
     }
 
     private func fetchEastmoneyMinutePoints(

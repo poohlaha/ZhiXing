@@ -169,7 +169,7 @@ final class StockDetailService {
     private func fetchGlobalIndexPankou(for quote: MarketQuote, fallback: StockPankouDetail, completion: @escaping (StockPankouDetail) -> Void) {
         let sym = MarketService.shared.yahooSymbol(for: quote)
         guard let enc = sym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=2d")
+              let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=5d")
         else {
             DispatchQueue.main.async { completion(fallback) }
             return
@@ -181,7 +181,7 @@ final class StockDetailService {
         var relFundPct: Double?
         let relFund = matchedOverseasRelatedFund(for: quote)
 
-        var req = URLRequest(url: url, timeoutInterval: 3.5)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
         group.enter()
         session.zxDataTask(with: req) { data, _, _ in
@@ -256,7 +256,10 @@ final class StockDetailService {
                let meta = first["meta"] as? [String: Any]
             {
                 let quoteObj = (first["indicators"] as? [String: Any]).flatMap { ($0["quote"] as? [[String: Any]])?.first }
-                let prev = self.num(meta["previousClose"])
+                let dailyCloses = (quoteObj?["close"] as? [Any])?.compactMap { self.num($0) }.filter { $0 > 0 } ?? []
+                let truePrevClose: Double? = dailyCloses.count >= 2 ? dailyCloses[dailyCloses.count - 2] : nil
+                let prev = truePrevClose
+                    ?? self.num(meta["previousClose"])
                     ?? self.num(meta["chartPreviousClose"])
                     ?? quote.prevClose
                 let high = self.num(meta["regularMarketDayHigh"]) ?? quote.high

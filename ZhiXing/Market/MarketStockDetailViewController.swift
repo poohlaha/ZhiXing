@@ -2131,7 +2131,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         crosshairStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let priceFmt = "%.\(quote.priceDecimals)f"
+        let priceFmt = "%.3f"
         if currentPeriod.isIntraday {
             let base = mainChart.prevClose > 0 ? mainChart.prevClose : (quote.prevClose > 0 ? quote.prevClose : c.open)
             let diff = c.close - base
@@ -2140,7 +2140,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 makeField("", c.date, attrs: grayAttrs, align: .left),
                 makeField("价 ", String(format: priceFmt, c.close), attrs: changeAttrs(for: diff)),
                 makeField("幅 ", MarketTheme.formatPercent(pct), attrs: changeAttrs(for: diff)),
-                makeField("额 ", MarketTheme.formatSigned(diff, decimals: quote.priceDecimals), attrs: changeAttrs(for: diff)),
+                makeField("额 ", MarketTheme.formatSigned(diff, decimals: 3), attrs: changeAttrs(for: diff)),
                 makeField("量 ", volStr, attrs: blackAttrs, align: .right),
             ])
             row.axis = .horizontal
@@ -2167,7 +2167,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 makeField("成交 ", volStr, attrs: blackAttrs, align: .left),
                 makeField("收 ", String(format: priceFmt, c.close), attrs: changeAttrs(for: kDiff), align: .left),
                 makeField("低 ", String(format: priceFmt, c.low), attrs: changeAttrs(for: c.low - prevClose), align: .left),
-                makeField("额 ", MarketTheme.formatSigned(kDiff, decimals: quote.priceDecimals), attrs: changeAttrs(for: kDiff), align: .right),
+                makeField("额 ", MarketTheme.formatSigned(kDiff, decimals: 3), attrs: changeAttrs(for: kDiff), align: .right),
             ])
             row2.axis = .horizontal
             row2.distribution = .fillEqually
@@ -2414,6 +2414,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             if detail.isLive || self.pankou == nil {
                 self.pankou = detail
             }
+            self.syncGlobalIndexPrevCloseIfNeeded(detail)
             self.renderQuoteHeader()
             self.updateBottomSectorButton(name: detail.industryName, pct: detail.industryChangePct)
             self.setupQuickMarketDefaults()
@@ -2487,7 +2488,13 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 self.mainChart.showLiveDot = res.isLiveSession
                 self.subChart.intradayTotalSlots = res.totalSlots
                 self.subChart.isIntradayMin = true
-                self.mainChart.prevClose = res.prevClose > 0 ? res.prevClose : self.quote.prevClose
+                let resolvedPrev: Double = {
+                    if self.quote.id.hasPrefix("em_100_"), let pkPrev = self.pankou?.prevClose, pkPrev > 0 {
+                        return pkPrev
+                    }
+                    return res.prevClose > 0 ? res.prevClose : self.quote.prevClose
+                }()
+                self.mainChart.prevClose = resolvedPrev
                 self.mainChart.candles = res.candles
                 self.subChart.candles = res.candles
                 self.updateLegendText()
@@ -2528,6 +2535,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         StockDetailService.shared.fetchPankouDetail(for: quote) { [weak self] detail in
             guard let self, detail.isLive else { return }
             self.pankou = detail
+            self.syncGlobalIndexPrevCloseIfNeeded(detail)
             self.renderQuoteHeader()
             if self.isOrderBookExpanded {
                 self.refreshOrderBookFiveLevels()
@@ -2546,7 +2554,13 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 self.mainChart.intradayTotalSlots = res.totalSlots
                 self.mainChart.showLiveDot = res.isLiveSession
                 self.subChart.intradayTotalSlots = res.totalSlots
-                self.mainChart.prevClose = res.prevClose > 0 ? res.prevClose : self.quote.prevClose
+                let resolvedPrev: Double = {
+                    if self.quote.id.hasPrefix("em_100_"), let pkPrev = self.pankou?.prevClose, pkPrev > 0 {
+                        return pkPrev
+                    }
+                    return res.prevClose > 0 ? res.prevClose : self.quote.prevClose
+                }()
+                self.mainChart.prevClose = resolvedPrev
                 self.mainChart.candles = res.candles
                 self.subChart.candles = res.candles
                 if !res.axisLabels.isEmpty {
@@ -2554,6 +2568,22 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 }
                 self.updateLatestSubVolumeText()
             }
+        }
+    }
+
+    /// 外盘指数（如英国富时100 FTSE）盘口拿到真实昨收后，同步修正主价涨跌额/涨跌幅与分时图 0.00% 基准线，避免新浪隔日昨收拉扁曲线
+    private func syncGlobalIndexPrevCloseIfNeeded(_ detail: StockPankouDetail) {
+        guard quote.id.hasPrefix("em_100_"), detail.prevClose > 0 else { return }
+        if abs(detail.prevClose - quote.prevClose) > 0.01 {
+            quote.prevClose = detail.prevClose
+            if quote.price > 0 {
+                quote.change = quote.price - detail.prevClose
+                quote.changePercent = (quote.change / detail.prevClose) * 100.0
+            }
+        }
+        if currentPeriod.isIntraday, abs(mainChart.prevClose - detail.prevClose) > 0.01 {
+            mainChart.prevClose = detail.prevClose
+            mainChart.setNeedsDisplay()
         }
     }
 
