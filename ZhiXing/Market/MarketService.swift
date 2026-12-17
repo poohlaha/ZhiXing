@@ -461,13 +461,25 @@ final class MarketService {
                                 var copy = item
                                 if let orig = resultMap[origID] {
                                     copy = orig
+                                    let isTencentUSPreOpenZero = item.region == .us
+                                        && !MarketRegion.us.isTradingNow()
+                                        && abs(item.change) < 0.0001
+                                        && abs(item.changePercent) < 0.0001
+                                        && abs(item.price - item.prevClose) < 0.0001
                                     copy.price = item.price
-                                    copy.prevClose = item.prevClose
+                                    if isTencentUSPreOpenZero,
+                                       abs(orig.changePercent) > 0.0001,
+                                       abs(orig.price - item.price) < max(0.05, item.price * 0.002)
+                                    {
+                                        // 美股开盘前（如 09:00~09:30 美东）腾讯会提前归零涨跌幅，保留缓存的昨日真实收盘涨跌
+                                    } else {
+                                        copy.prevClose = item.prevClose
+                                        copy.change = item.change
+                                        copy.changePercent = item.changePercent
+                                    }
                                     copy.open = item.open
                                     copy.high = item.high
                                     copy.low = item.low
-                                    copy.change = item.change
-                                    copy.changePercent = item.changePercent
                                     copy.volumeText = item.volumeText
                                     copy.turnoverRateText = item.turnoverRateText
                                     copy.peText = item.peText
@@ -522,9 +534,136 @@ final class MarketService {
             }
         }
 
-        group.notify(queue: .main) {
+        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+            guard let self else { return }
             let ordered = baseQuotes.compactMap { resultMap[$0.id] }
-            completion(ordered)
+            let zeroedUS = ordered.filter { self.isUSPreOpenZeroed($0) }
+            guard !zeroedUS.isEmpty else {
+                DispatchQueue.main.async { completion(ordered) }
+                return
+            }
+            self.patchZeroedUSQuotesViaSina(quotes: zeroedUS) { patched in
+                var finalMap = resultMap
+                for (k, v) in patched { finalMap[k] = v }
+                let finalOrdered = baseQuotes.compactMap { finalMap[$0.id] }
+                DispatchQueue.main.async { completion(finalOrdered) }
+            }
+        }
+    }
+
+    /// 美股开盘前（如美东 09:00~09:30 / 北京 22:00~22:30）腾讯 qt.gtimg.cn 会把美股正股及三大指数的涨跌幅归零为 0.00%，
+    /// 使用新浪 hq.sinajs.cn/list=gb_<sym> 回填昨日真实收盘涨跌额/涨跌幅/昨收，避免整屏变灰 0.00%
+    private func patchZeroedUSQuotesViaSina(
+        quotes: [MarketQuote],
+        completion: @escaping ([String: MarketQuote]) -> Void
+    ) {
+        var sinaKeyToQuote: [String: MarketQuote] = [:]
+        var keys: [String] = []
+        for q in quotes {
+            let sinaKey: String
+            switch q.id.lowercased() {
+            case "usdji": sinaKey = "gb_dji"
+            case "usixic": sinaKey = "gb_ixic"
+            case "usinx": sinaKey = "gb_inx"
+            case "usndx": sinaKey = "gb_ndx"
+            default:
+                let raw = q.id.hasPrefix("us") ? String(q.id.dropFirst(2)) : q.code
+                let clean = raw.components(separatedBy: ".").first ?? raw
+                guard !clean.isEmpty else { continue }
+                sinaKey = "gb_\(clean.lowercased())"
+            }
+            if sinaKeyToQuote[sinaKey] == nil {
+                keys.append(sinaKey)
+            }
+            sinaKeyToQuote[sinaKey] = q
+        }
+        guard !keys.isEmpty else {
+            completion([:])
+            return
+        }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var result: [String: MarketQuote] = [:]
+        let chunkSize = 40
+        for start in stride(from: 0, to: keys.count, by: chunkSize) {
+            let chunk = Array(keys[start ..< min(start + chunkSize, keys.count)])
+            guard let url = URL(string: "https://hq.sinajs.cn/list=\(chunk.joined(separator: ","))") else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 4.5)
+            req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+            group.enter()
+            session.zxDataTask(with: req) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self, let data,
+                      let text = String(data: data, encoding: self.gb18030Encoding) ?? String(data: data, encoding: .utf8)
+                else { return }
+                lock.lock()
+                for line in text.components(separatedBy: "\n") {
+                    guard let eq = line.firstIndex(of: "="),
+                          let q1 = line.firstIndex(of: "\""),
+                          let q2 = line.lastIndex(of: "\""),
+                          q1 < q2
+                    else { continue }
+                    let key = String(line[..<eq])
+                        .replacingOccurrences(of: "var hq_str_", with: "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard var item = sinaKeyToQuote[key] else { continue }
+                    let p = String(line[line.index(after: q1) ..< q2]).components(separatedBy: ",")
+                    guard p.count > 26, let px = Double(p[1]), px > 0 else { continue }
+                    let pct = Double(p[2]) ?? 0
+                    let chg = Double(p[4]) ?? 0
+                    guard abs(pct) > 0.0001 || abs(chg) > 0.0001 else { continue }
+                    item.price = px
+                    item.changePercent = pct
+                    item.change = chg
+                    if let o = Double(p[5]), o > 0 { item.open = o }
+                    if let h = Double(p[6]), h > 0 { item.high = h }
+                    if let l = Double(p[7]), l > 0 { item.low = l }
+                    if let pc = Double(p[26]), pc > 0 { item.prevClose = pc }
+                    result[item.id] = item
+                }
+                lock.unlock()
+            }.resume()
+        }
+        group.notify(queue: .global(qos: .userInitiated)) {
+            completion(result)
+        }
+    }
+
+    private func isUSPreOpenZeroed(_ q: MarketQuote) -> Bool {
+        guard q.region == .us, !MarketRegion.us.isTradingNow() else { return false }
+        let zeroChange = abs(q.change) < 0.0001 && abs(q.changePercent) < 0.0001
+        let sameAsPrev = q.prevClose <= 0 || abs(q.price - q.prevClose) < 0.0001
+        return zeroChange && sameAsPrev
+    }
+
+    private func patchUSRankItemsIfZeroed(
+        _ items: [MarketUSRankItem],
+        completion: @escaping ([MarketUSRankItem]) -> Void
+    ) {
+        guard !MarketRegion.us.isTradingNow() else {
+            completion(items)
+            return
+        }
+        var zeroedQuotes: [MarketQuote] = []
+        for item in items where isUSPreOpenZeroed(item.quote) {
+            zeroedQuotes.append(item.quote)
+        }
+        guard !zeroedQuotes.isEmpty else {
+            completion(items)
+            return
+        }
+        patchZeroedUSQuotesViaSina(quotes: zeroedQuotes) { patched in
+            let merged = items.map { item -> MarketUSRankItem in
+                guard let fixedQ = patched[item.quote.id] else { return item }
+                return MarketUSRankItem(
+                    quote: fixedQ,
+                    amountYi: item.amountYi,
+                    marketCapYi: item.marketCapYi,
+                    relatedETF: item.relatedETF
+                )
+            }
+            completion(merged)
         }
     }
 
@@ -1258,6 +1397,20 @@ final class MarketService {
                 return
             }
 
+            // 美股已开盘（美东 09:30~16:00）时校验日期：若腾讯 UsMinute 仍停留在昨日日期，返回 nil 让东财实时分时接管
+            if MarketRegion.us.isTradingNow(),
+               let dateStr = inner["date"] as? String, dateStr.count == 8
+            {
+                let etFmt = DateFormatter()
+                etFmt.timeZone = TimeZone(identifier: "America/New_York")
+                etFmt.dateFormat = "yyyyMMdd"
+                let todayET = etFmt.string(from: Date())
+                if dateStr < todayET {
+                    completion(nil)
+                    return
+                }
+            }
+
             var prevCumVol = 0.0
             var prevPrice = quote.prevClose
             let parsed: [MarketCandle] = rows.compactMap { line in
@@ -1271,6 +1424,15 @@ final class MarketService {
                 let candle = MarketCandle(date: formattedTime, open: prevPrice, close: price, high: price, low: price, volume: deltaVol)
                 prevPrice = price
                 return candle
+            }
+            // 开盘前（如 22:28）腾讯 UsMinute 会短暂清空成单点或水平直线，此时返回 nil 回退昨日完整曲线
+            if !MarketRegion.us.isTradingNow() {
+                let minP = parsed.map(\.close).min() ?? 0
+                let maxP = parsed.map(\.close).max() ?? 0
+                if parsed.count < 10 || abs(maxP - minP) < 0.00001 {
+                    completion(nil)
+                    return
+                }
             }
             completion(parsed.isEmpty ? nil : parsed)
         }.resume()
@@ -2692,13 +2854,16 @@ final class MarketService {
             }
 
             qtGroup.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+                guard let self else { return }
                 let parsed = Array(bySym.values)
-                if let self, !parsed.isEmpty {
-                    self.cacheLock.lock()
-                    self.memUSPoolCache[poolKey] = (Date(), parsed)
-                    self.cacheLock.unlock()
+                self.patchUSRankItemsIfZeroed(parsed) { finalItems in
+                    if !finalItems.isEmpty {
+                        self.cacheLock.lock()
+                        self.memUSPoolCache[poolKey] = (Date(), finalItems)
+                        self.cacheLock.unlock()
+                    }
+                    finalize(finalItems)
                 }
-                finalize(parsed)
             }
         }
 

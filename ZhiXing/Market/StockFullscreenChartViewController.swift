@@ -75,7 +75,14 @@ final class StockFullscreenChartViewController: UIViewController {
     private let orderBookToggleBtn = UIButton(type: .system)
     private var isOrderBookExpanded = true
     private var supportsOrderBookPanel: Bool {
-        (quote.region == .cnSH || quote.region == .cnSZ) && quote.kind != .index
+        guard quote.kind != .index else { return false }
+        if quote.region == .cnSH || quote.region == .cnSZ { return true }
+        if quote.region == .us {
+            let saved = MarketStore.shared.selectedUSSession
+            let eff = saved == .auto ? USMarketSession.currentLiveSession() : saved
+            return eff == .regular
+        }
+        return false
     }
 
     private let klineSidebar = UIView()

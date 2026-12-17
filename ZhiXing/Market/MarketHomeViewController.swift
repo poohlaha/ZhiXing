@@ -774,10 +774,12 @@ final class MarketHomeViewController: UIViewController {
     private func fetchRegionSparklines() {
         for idxQuote in indicesByRegion[selectedRegion.key] ?? [] {
             MarketService.shared.fetchMinutePoints(for: idxQuote) { [weak self] candles in
-                guard let self, candles.count >= 4 else { return }
+                guard let self else { return }
+                let isLive = idxQuote.region.isTradingNow()
+                guard candles.count >= (isLive ? 2 : 4) else { return }
                 let existingCount = self.sparklinesById[idxQuote.id]?.count ?? 0
-                // 避免轮询时被异常短序列回退覆盖导致曲线缩成开头一小段
-                if existingCount >= 20, candles.count < existingCount / 2 {
+                // 非交易时段避免轮询时被异常短序列回退覆盖；开盘时段允许从昨日全天曲线切换到今日刚开盘的实时短曲线
+                if !isLive, existingCount >= 20, candles.count < existingCount / 2 {
                     return
                 }
                 self.sparklinesById[idxQuote.id] = candles.map(\.close)
@@ -1748,8 +1750,25 @@ final class MarketHomeViewController: UIViewController {
             self.fetchRegionRankings()
         }
 
+        let isPreOpen = MarketRegion.cnSH.isBeforeContinuousOpen()
         let body: UIView
-        if !sectorByFlow {
+        if isPreOpen {
+            let emptyBox = UIView()
+            emptyBox.translatesAutoresizingMaskIntoConstraints = false
+            emptyBox.heightAnchor.constraint(equalToConstant: 126).isActive = true
+            let emptyLbl = UILabel()
+            emptyLbl.text = "暂未开盘，请稍等哟"
+            emptyLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
+            emptyLbl.textColor = .secondaryLabel
+            emptyLbl.textAlignment = .center
+            emptyLbl.translatesAutoresizingMaskIntoConstraints = false
+            emptyBox.addSubview(emptyLbl)
+            NSLayoutConstraint.activate([
+                emptyLbl.centerXAnchor.constraint(equalTo: emptyBox.centerXAnchor),
+                emptyLbl.centerYAnchor.constraint(equalTo: emptyBox.centerYAnchor),
+            ])
+            body = emptyBox
+        } else if !sectorByFlow {
             let mosaicWrap = UIView()
             mosaicWrap.layer.cornerRadius = 12
             mosaicWrap.clipsToBounds = true
@@ -1829,31 +1848,51 @@ final class MarketHomeViewController: UIViewController {
             ))
         }
 
+        let isPreOpen = MarketRegion.cnSH.isBeforeContinuousOpen()
+
         let stack = UIStackView(arrangedSubviews: [head])
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         if sectorMoveExpanded {
-            let chartCtrl = UIControl()
-            let shQuote = (indicesByRegion["cn"] ?? []).first(where: { $0.id == "sh000001" })
-            let shCloses = sparklinesById["sh000001"] ?? []
-            let chart = MarketMovementChartView()
-            chart.shCloses = shCloses
-            chart.shPrevClose = shQuote?.prevClose ?? (shCloses.first ?? 0)
-            chart.events = liveMovements
-            chart.showPercentInPill = true
-            chart.translatesAutoresizingMaskIntoConstraints = false
-            chartCtrl.addSubview(chart)
-            NSLayoutConstraint.activate([
-                chart.topAnchor.constraint(equalTo: chartCtrl.topAnchor),
-                chart.leadingAnchor.constraint(equalTo: chartCtrl.leadingAnchor),
-                chart.trailingAnchor.constraint(equalTo: chartCtrl.trailingAnchor),
-                chart.bottomAnchor.constraint(equalTo: chartCtrl.bottomAnchor),
-                chart.heightAnchor.constraint(equalToConstant: 176),
-            ])
-            chartCtrl.addAction(UIAction { _ in openDetail() }, for: .touchUpInside)
-            stack.addArrangedSubview(chartCtrl)
+            if isPreOpen {
+                let emptyBox = UIView()
+                emptyBox.translatesAutoresizingMaskIntoConstraints = false
+                emptyBox.heightAnchor.constraint(equalToConstant: 148).isActive = true
+                let emptyLbl = UILabel()
+                emptyLbl.text = "9:30开盘，请稍等哟"
+                emptyLbl.font = .systemFont(ofSize: 14, weight: .regular)
+                emptyLbl.textColor = .secondaryLabel
+                emptyLbl.textAlignment = .center
+                emptyLbl.translatesAutoresizingMaskIntoConstraints = false
+                emptyBox.addSubview(emptyLbl)
+                NSLayoutConstraint.activate([
+                    emptyLbl.centerXAnchor.constraint(equalTo: emptyBox.centerXAnchor),
+                    emptyLbl.centerYAnchor.constraint(equalTo: emptyBox.centerYAnchor),
+                ])
+                stack.addArrangedSubview(emptyBox)
+            } else {
+                let chartCtrl = UIControl()
+                let shQuote = (indicesByRegion["cn"] ?? []).first(where: { $0.id == "sh000001" })
+                let shCloses = sparklinesById["sh000001"] ?? []
+                let chart = MarketMovementChartView()
+                chart.shCloses = shCloses
+                chart.shPrevClose = shQuote?.prevClose ?? (shCloses.first ?? 0)
+                chart.events = liveMovements
+                chart.showPercentInPill = true
+                chart.translatesAutoresizingMaskIntoConstraints = false
+                chartCtrl.addSubview(chart)
+                NSLayoutConstraint.activate([
+                    chart.topAnchor.constraint(equalTo: chartCtrl.topAnchor),
+                    chart.leadingAnchor.constraint(equalTo: chartCtrl.leadingAnchor),
+                    chart.trailingAnchor.constraint(equalTo: chartCtrl.trailingAnchor),
+                    chart.bottomAnchor.constraint(equalTo: chartCtrl.bottomAnchor),
+                    chart.heightAnchor.constraint(equalToConstant: 176),
+                ])
+                chartCtrl.addAction(UIAction { _ in openDetail() }, for: .touchUpInside)
+                stack.addArrangedSubview(chartCtrl)
+            }
         }
 
         // 底部最新一条真实异动行（蓝点 + 时间 + 快讯正文省略 + 右侧浅灰板块涨跌胶囊），点击打开「大盘异动」
@@ -1893,7 +1932,12 @@ final class MarketHomeViewController: UIViewController {
         tagPctLbl.setContentHuggingPriority(.required, for: .horizontal)
         tagPctLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        if let latest = liveMovements.first {
+        if isPreOpen {
+            dot.backgroundColor = .tertiaryLabel
+            txt.text = "暂无异动"
+            txt.textColor = .secondaryLabel
+            tagBox.isHidden = true
+        } else if let latest = liveMovements.first {
             txt.text = "\(latest.timeText) \(latest.content)"
             tagNameLbl.text = latest.sectorName
             tagPctLbl.text = MarketTheme.formatPercent(latest.sectorChangePercent)

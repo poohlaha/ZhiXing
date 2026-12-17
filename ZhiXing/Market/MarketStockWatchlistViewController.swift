@@ -1125,7 +1125,17 @@ final class MarketStockWatchlistViewController: UIViewController {
                 guard let self else { return }
                 self.sparklineInFlightIds.remove(stock.id)
                 guard !candles.isEmpty else { return }
-                self.stockSparklines[stock.id] = candles.map(\.close)
+                let closes = candles.map(\.close)
+                if stock.region == .us, !MarketRegion.us.isTradingNow(),
+                   let existing = self.stockSparklines[stock.id], existing.count >= 10
+                {
+                    let minP = closes.min() ?? 0
+                    let maxP = closes.max() ?? 0
+                    if closes.count < 10 || abs(maxP - minP) < 0.00001 {
+                        return
+                    }
+                }
+                self.stockSparklines[stock.id] = closes
                 if MarketStore.shared.stockWatchViewMode == 1 {
                     self.renderStockList()
                 }

@@ -277,11 +277,11 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             }
             ctx.restoreGState()
 
-            avgPath.lineWidth = 1.15
+            avgPath.lineWidth = 0.8
             UIColor.systemOrange.setStroke()
             avgPath.stroke()
 
-            linePath.lineWidth = 1.5
+            linePath.lineWidth = 1.0
             primary.setStroke()
             linePath.stroke()
 
@@ -398,15 +398,46 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             drawAxisText(String(format: "%.2f", maxP), at: CGPoint(x: 4, y: 2), color: .secondaryLabel, alignRight: false)
             drawAxisText(String(format: "%.2f", minP), at: CGPoint(x: 4, y: rect.height - 13), color: .secondaryLabel, alignRight: false)
 
+            // 区间最高/最低价引线标注（细灰斜线直指影线端点，左右自动避让，底部防裁剪）
+            let leaderColor = UIColor.secondaryLabel.withAlphaComponent(0.6)
+
             let hiX = slotW * (CGFloat(hiIdx) + 0.5)
-            let hiY = max(2, yFor(visibleCandles[hiIdx].high) - 11)
-            let hiRight = hiX > rect.width * 0.72
-            drawAxisText(String(format: "%.2f", visibleCandles[hiIdx].high), at: CGPoint(x: hiRight ? hiX - 4 : hiX + 4, y: hiY), color: .label, alignRight: hiRight)
+            let hiTipY = yFor(visibleCandles[hiIdx].high)
+            let hiPointLeft = hiX > rect.width * 0.65
+            let hiEndX = hiPointLeft ? max(46, hiX - 18) : min(rect.width - 46, hiX + 18)
+            let hiEndY = max(8, min(rect.height - 14, hiTipY - 5))
+            ctx.saveGState()
+            ctx.setStrokeColor(leaderColor.cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.move(to: CGPoint(x: hiX, y: hiTipY))
+            ctx.addLine(to: CGPoint(x: hiEndX, y: hiEndY))
+            ctx.strokePath()
+            ctx.restoreGState()
+            drawAxisText(
+                String(format: "%.2f", visibleCandles[hiIdx].high),
+                at: CGPoint(x: hiPointLeft ? hiEndX - 3 : hiEndX + 3, y: hiEndY - 5.5),
+                color: .label,
+                alignRight: hiPointLeft
+            )
 
             let loX = slotW * (CGFloat(loIdx) + 0.5)
-            let loY = min(rect.height - 13, yFor(visibleCandles[loIdx].low) + 2)
-            let loRight = loX > rect.width * 0.72
-            drawAxisText(String(format: "%.2f", visibleCandles[loIdx].low), at: CGPoint(x: loRight ? loX - 4 : loX + 4, y: loY), color: .label, alignRight: loRight)
+            let loTipY = yFor(visibleCandles[loIdx].low)
+            let loPointLeft = loX > rect.width * 0.35
+            let loEndX = loPointLeft ? max(46, loX - 18) : min(rect.width - 46, loX + 18)
+            let loEndY = max(10, min(rect.height - 10, loTipY + 5))
+            ctx.saveGState()
+            ctx.setStrokeColor(leaderColor.cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.move(to: CGPoint(x: loX, y: loTipY))
+            ctx.addLine(to: CGPoint(x: loEndX, y: loEndY))
+            ctx.strokePath()
+            ctx.restoreGState()
+            drawAxisText(
+                String(format: "%.2f", visibleCandles[loIdx].low),
+                at: CGPoint(x: loPointLeft ? loEndX - 3 : loEndX + 3, y: loEndY - 5.5),
+                color: .label,
+                alignRight: loPointLeft
+            )
         }
 
         // 十字星（主题色虚线 + 发光点 + 价格/涨跌幅胶囊标签）
@@ -463,7 +494,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
                 path.addLine(to: pt)
             }
         }
-        path.lineWidth = 1.1
+        path.lineWidth = 0.85
         color.setStroke()
         path.stroke()
     }

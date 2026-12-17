@@ -98,7 +98,29 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let orderBookToggleBtn = UIButton(type: .system)
     private var isOrderBookExpanded = false
     private var supportsOrderBookPanel: Bool {
-        (quote.region == .cnSH || quote.region == .cnSZ) && quote.kind != .index
+        (quote.region == .cnSH || quote.region == .cnSZ || quote.region == .us) && quote.kind != .index
+    }
+
+    private var canShowOrderBookNow: Bool {
+        guard supportsOrderBookPanel, currentPeriod == .min else { return false }
+        if quote.region == .us {
+            let eff = selectedUSSession == .auto ? USMarketSession.currentLiveSession() : selectedUSSession
+            return eff == .regular
+        }
+        return true
+    }
+
+    private func updateOrderBookControlsVisibility() {
+        let show = canShowOrderBookNow
+        orderBookToggleBtn.isHidden = !show
+        if !show {
+            orderBookPanel.isHidden = true
+            isOrderBookExpanded = false
+            orderBookToggleBtn.setImage(
+                UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)),
+                for: .normal
+            )
+        }
     }
 
     private let relatedBoardsStack = UIStackView()
@@ -811,13 +833,12 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             periodBar.addArrangedSubview(b)
         }
 
-        minuteMenuBtn.setTitle("分钟 ▾", for: .normal)
+        minuteMenuBtn.setTitle("更多 ▾", for: .normal)
         minuteMenuBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .regular)
         minuteMenuBtn.layer.cornerRadius = 12
         minuteMenuBtn.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         StockDetailUI.stylePill(minuteMenuBtn, active: false)
-        minuteMenuBtn.showsMenuAsPrimaryAction = true
-        minuteMenuBtn.menu = makeMinutePeriodMenu()
+        minuteMenuBtn.addTarget(self, action: #selector(handleMinuteMenuTap(_:)), for: .touchUpInside)
         periodBar.addArrangedSubview(minuteMenuBtn)
 
         let gearBtn = UIButton(type: .system)
@@ -907,7 +928,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         orderBookToggleBtn.backgroundColor = MarketTheme.softFill
         orderBookToggleBtn.layer.cornerRadius = 4
         orderBookToggleBtn.clipsToBounds = true
-        orderBookToggleBtn.isHidden = !supportsOrderBookPanel
+        orderBookToggleBtn.isHidden = !canShowOrderBookNow
         orderBookToggleBtn.translatesAutoresizingMaskIntoConstraints = false
         orderBookToggleBtn.addTarget(self, action: #selector(toggleOrderBookPanel), for: .touchUpInside)
         mainChartHost.addSubview(orderBookToggleBtn)
@@ -1257,14 +1278,110 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     // MARK: - 菜单与图表交互
 
-    private func makeMinutePeriodMenu() -> UIMenu {
-        let periods: [StockDetailChartPeriod] = [.m1, .m5, .m15, .m30, .m60]
-        let actions = periods.map { p in
-            UIAction(title: p.rawValue, state: currentPeriod == p ? .on : .off) { [weak self] _ in
-                self?.selectPeriod(p)
+    /// 更多周期（季K / 年K / 分钟K）自定义无下划线圆角气泡弹出框
+    @objc private func handleMinuteMenuTap(_ sender: UIButton) {
+        let periods: [StockDetailChartPeriod] = [.quarter, .year, .m1, .m5, .m15, .m30, .m60]
+        let host = navigationController?.view ?? view!
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let dimDismiss = UIView()
+        dimDismiss.backgroundColor = .clear
+        dimDismiss.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(dimDismiss)
+
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 12
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.14
+        card.layer.shadowRadius = 14
+        card.layer.shadowOffset = CGSize(width: 0, height: 4)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(card)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+
+        let dismissAction: () -> Void = {
+            UIView.animate(withDuration: 0.14, animations: { container.alpha = 0 }) { _ in
+                container.removeFromSuperview()
             }
         }
-        return UIMenu(title: "分钟周期", children: actions)
+        dimDismiss.addGestureRecognizer(ClosureTapGesture { dismissAction() })
+
+        for p in periods {
+            let isOn = (currentPeriod == p)
+            let rowBtn = UIControl()
+            rowBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
+
+            let titleLbl = UILabel()
+            titleLbl.text = p.rawValue
+            titleLbl.font = .systemFont(ofSize: 13.5, weight: isOn ? .semibold : .regular)
+            titleLbl.textColor = isOn ? MarketTheme.primaryColor : .label
+            titleLbl.isUserInteractionEnabled = false
+            titleLbl.translatesAutoresizingMaskIntoConstraints = false
+            rowBtn.addSubview(titleLbl)
+
+            let checkIV = UIImageView(image: UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+            checkIV.tintColor = MarketTheme.primaryColor
+            checkIV.isHidden = !isOn
+            checkIV.isUserInteractionEnabled = false
+            checkIV.translatesAutoresizingMaskIntoConstraints = false
+            rowBtn.addSubview(checkIV)
+
+            NSLayoutConstraint.activate([
+                titleLbl.leadingAnchor.constraint(equalTo: rowBtn.leadingAnchor, constant: 14),
+                titleLbl.centerYAnchor.constraint(equalTo: rowBtn.centerYAnchor),
+                checkIV.trailingAnchor.constraint(equalTo: rowBtn.trailingAnchor, constant: -14),
+                checkIV.centerYAnchor.constraint(equalTo: rowBtn.centerYAnchor),
+            ])
+
+            rowBtn.addAction(UIAction { [weak self] _ in
+                dismissAction()
+                guard let self, self.currentPeriod != p else { return }
+                self.selectPeriod(p)
+            }, for: .touchUpInside)
+            stack.addArrangedSubview(rowBtn)
+        }
+
+        host.addSubview(container)
+        let anchorRect = sender.convert(sender.bounds, to: host)
+        let cardW: CGFloat = 128
+        let leftX = min(max(12, anchorRect.midX - cardW * 0.5), host.bounds.width - cardW - 12)
+        let topY = anchorRect.maxY + 6
+
+        NSLayoutConstraint.activate([
+            container.topAnchor.constraint(equalTo: host.topAnchor),
+            container.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+
+            dimDismiss.topAnchor.constraint(equalTo: container.topAnchor),
+            dimDismiss.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            dimDismiss.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            dimDismiss.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+
+            card.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leftX),
+            card.topAnchor.constraint(equalTo: container.topAnchor, constant: topY),
+            card.widthAnchor.constraint(equalToConstant: cardW),
+
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
+        ])
+
+        container.alpha = 0
+        card.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.16, delay: 0, options: .curveEaseOut) {
+            container.alpha = 1
+            card.transform = .identity
+        }
     }
 
     private func makeMainIndicatorMenu() -> UIMenu {
@@ -1294,6 +1411,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 if self.currentPeriod != .min {
                     self.selectPeriod(.min)
                 } else {
+                    self.updateOrderBookControlsVisibility()
                     self.loadChartData()
                 }
             }
@@ -1888,6 +2006,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 if self.currentPeriod != .min {
                     self.selectPeriod(.min)
                 } else {
+                    self.updateOrderBookControlsVisibility()
                     self.loadChartData()
                 }
             }, for: .touchUpInside)
@@ -1925,26 +2044,19 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         for (i, b) in periodButtons.enumerated() {
             StockDetailUI.stylePill(b, active: basePeriods[i] == period)
         }
-        if period.isMinuteSub {
+        if period.isMoreSub {
             minuteMenuBtn.setTitle("\(period.rawValue) ▾", for: .normal)
             StockDetailUI.stylePill(minuteMenuBtn, active: true)
         } else {
-            minuteMenuBtn.setTitle("分钟 ▾", for: .normal)
+            minuteMenuBtn.setTitle("更多 ▾", for: .normal)
             StockDetailUI.stylePill(minuteMenuBtn, active: false)
         }
-        minuteMenuBtn.menu = makeMinutePeriodMenu()
 
         let isK = !period.isIntraday
         legendRow.isHidden = !isK
         maPickerBtn.isHidden = !isK
         adjustBadgeLbl.isHidden = !isK
-        let showOrderBookControls = supportsOrderBookPanel && period == .min
-        orderBookToggleBtn.isHidden = !showOrderBookControls
-        if !showOrderBookControls {
-            orderBookPanel.isHidden = true
-            isOrderBookExpanded = false
-            orderBookToggleBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)), for: .normal)
-        }
+        updateOrderBookControlsVisibility()
         adjustBadgeLbl.text = " \(chartSettings.adjustType.title) "
         mainChart.period = period
         subChart.isIntradayMin = period.isIntraday

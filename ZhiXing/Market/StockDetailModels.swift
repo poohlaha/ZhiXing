@@ -15,6 +15,8 @@ enum StockDetailChartPeriod: String, CaseIterable {
     case day = "日K"
     case week = "周K"
     case month = "月K"
+    case quarter = "季K"
+    case year = "年K"
     case m1 = "1分"
     case m5 = "5分"
     case m15 = "15分"
@@ -32,13 +34,20 @@ enum StockDetailChartPeriod: String, CaseIterable {
         }
     }
 
+    var isMoreSub: Bool {
+        switch self {
+        case .quarter, .year, .m1, .m5, .m15, .m30, .m60: return true
+        default: return false
+        }
+    }
+
     /// 东方财富 klt 参数
     var eastMoneyKlt: Int {
         switch self {
         case .min, .fiveDay: return 1
         case .day: return 101
         case .week: return 102
-        case .month: return 103
+        case .month, .quarter, .year: return 103
         case .m1: return 1
         case .m5: return 5
         case .m15: return 15
