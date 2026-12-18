@@ -224,7 +224,8 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             guard weekday >= 2, weekday <= 6 else { return false }
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            return (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 935)
+            // 09:00–11:30 或 12:30–15:30 东京时间
+            return (mins >= 540 && mins <= 690) || (mins >= 750 && mins < 930)
 
         case .kr:
             let tz = TimeZone(identifier: "Asia/Seoul") ?? .current
@@ -395,8 +396,8 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             if weekday == 1 || weekday == 7 { return "休市" }
-            if (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 935) { return "交易中 东京" }
-            if mins > 692 && mins < 750 { return "午间休市 东京" }
+            if (mins >= 540 && mins <= 690) || (mins >= 750 && mins < 930) { return "交易中 东京" }
+            if mins > 690 && mins < 750 { return "午间休市 东京" }
             if mins < 540 { return "待开盘 东京" }
             return "已收盘 东京15:30"
 

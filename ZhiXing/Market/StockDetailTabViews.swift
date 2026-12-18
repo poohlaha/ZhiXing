@@ -62,6 +62,10 @@ enum StockDetailUI {
         b.tag = tag
         b.setTitle(title, for: .normal)
         b.titleLabel?.font = .systemFont(ofSize: 12, weight: active ? .semibold : .regular)
+        b.titleLabel?.numberOfLines = 1
+        b.titleLabel?.lineBreakMode = .byClipping
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        b.setContentHuggingPriority(.required, for: .horizontal)
         b.layer.cornerRadius = 12
         b.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         stylePill(b, active: active)
@@ -81,6 +85,7 @@ enum StockDetailUI {
         b.titleLabel?.font = font
         if var cfg = b.configuration {
             cfg.baseForegroundColor = fg
+            cfg.titleLineBreakMode = .byClipping
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = font

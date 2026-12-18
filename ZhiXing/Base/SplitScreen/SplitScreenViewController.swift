@@ -127,6 +127,14 @@ final class SplitScreenViewController: UIViewController {
         SplitScreenStore.shared.updateWorkspace(currentWorkspace)
     }
 
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .allButUpsideDown
+    }
+
+    override var shouldAutorotate: Bool {
+        true
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
@@ -134,12 +142,36 @@ final class SplitScreenViewController: UIViewController {
         secondaryPane.refreshTodoIfNeeded()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyIdleTimerSetting()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        UIApplication.shared.isIdleTimerDisabled = false
         if isMovingFromParent || isBeingDismissed, didRequestLandscapeByButton {
             didRequestLandscapeByButton = false
             requestInterfaceOrientation(.portrait)
         }
+    }
+
+    deinit {
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private static let keepScreenOnKey = "splitScreenKeepScreenOn"
+
+    private var isKeepScreenOn: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.keepScreenOnKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.keepScreenOnKey)
+            applyIdleTimerSetting()
+        }
+    }
+
+    private func applyIdleTimerSetting() {
+        UIApplication.shared.isIdleTimerDisabled = isKeepScreenOn && isViewLoaded && view.window != nil
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -357,34 +389,41 @@ final class SplitScreenViewController: UIViewController {
 
     @objc private func moreCapsuleMenuTapped() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(
-            UIAlertAction(title: "保存为新分屏方案", style: .default) { [weak self] _ in
-                self?.saveAsNewWorkspaceTapped()
+        sheet.view.tintColor = .label
+        func addDefaultAction(title: String, checkmarkTheme: Bool = false, handler: @escaping () -> Void) {
+            let action = UIAlertAction(title: title, style: .default) { _ in handler() }
+            action.setValue(UIColor.label, forKey: "titleTextColor")
+            if checkmarkTheme,
+               let checkImg = UIImage(systemName: "checkmark")?
+                   .withTintColor(MarketTheme.primaryColor, renderingMode: .alwaysOriginal)
+            {
+                action.setValue(checkImg, forKey: "image")
             }
-        )
-        sheet.addAction(
-            UIAlertAction(title: "切换 / 管理分屏方案", style: .default) { [weak self] _ in
-                self?.openWorkspaceListTapped()
-            }
-        )
+            sheet.addAction(action)
+        }
+        addDefaultAction(title: "保存为新分屏方案") { [weak self] in
+            self?.saveAsNewWorkspaceTapped()
+        }
+        addDefaultAction(title: "切换 / 管理分屏方案") { [weak self] in
+            self?.openWorkspaceListTapped()
+        }
         let swapTitle = isLandscapeLayout ? "左右窗口互换" : "上下窗口互换"
-        sheet.addAction(
-            UIAlertAction(title: swapTitle, style: .default) { [weak self] _ in
-                self?.swapPanesTapped()
-            }
-        )
+        addDefaultAction(title: swapTitle) { [weak self] in
+            self?.swapPanesTapped()
+        }
         let orientTitle = isLandscapeLayout ? "切回竖屏上下分屏" : "旋转横屏左右分屏"
-        sheet.addAction(
-            UIAlertAction(title: orientTitle, style: .default) { [weak self] _ in
-                self?.toggleOrientationTapped()
-            }
-        )
-        sheet.addAction(
-            UIAlertAction(title: "恢复 50/50 均分", style: .default) { [weak self] _ in
-                self?.resetRatioTapped()
-            }
-        )
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        addDefaultAction(title: orientTitle) { [weak self] in
+            self?.toggleOrientationTapped()
+        }
+        addDefaultAction(title: "恢复 50/50 均分") { [weak self] in
+            self?.resetRatioTapped()
+        }
+        addDefaultAction(title: "盯盘屏幕常亮（不熄屏）", checkmarkTheme: isKeepScreenOn) { [weak self] in
+            self?.isKeepScreenOn.toggle()
+        }
+        let cancelAction = UIAlertAction(title: "取消", style: .cancel)
+        cancelAction.setValue(UIColor.label, forKey: "titleTextColor")
+        sheet.addAction(cancelAction)
 
         if let popover = sheet.popoverPresentationController {
             if let source = moreCapsuleButton {

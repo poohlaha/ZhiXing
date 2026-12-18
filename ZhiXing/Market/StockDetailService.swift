@@ -18,8 +18,8 @@ final class StockDetailService {
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 4.0
-        config.timeoutIntervalForResource = 6.0
+        config.timeoutIntervalForRequest = 7.0
+        config.timeoutIntervalForResource = 12.0
         session = URLSession(configuration: config)
     }
 
@@ -2775,7 +2775,11 @@ final class StockDetailService {
             return
         }
 
-        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
+        let upperCode = quote.code.uppercased()
+            .replacingOccurrences(of: ".", with: "")
+            .replacingOccurrences(of: "^", with: "")
+        let isPrimaryEM = upperCode == "KS11" || upperCode == "KOSPI" || upperCode == "N225" || upperCode == "NI225"
+        let handleResponse: (Data?, URLResponse?, Error?) -> Void = { [weak self] data, _, _ in
             if let self,
                let data,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -2835,7 +2839,12 @@ final class StockDetailService {
                 defaultLabels: defaultLabels,
                 completion: completion
             )
-        }.resume()
+        }
+        if isPrimaryEM {
+            session.dataTask(with: makeRequest(url: url), completionHandler: handleResponse).resume()
+        } else {
+            session.zxDataTask(with: makeRequest(url: url), completionHandler: handleResponse).resume()
+        }
     }
 
     /// 新浪美股 5 分钟 K 线组装近 5 日分时（国内 5G 直连，解决 Yahoo 超时下「五日」空白问题）

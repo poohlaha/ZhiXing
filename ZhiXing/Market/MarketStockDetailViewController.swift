@@ -144,6 +144,11 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let bottomSectorPctLbl = UILabel()
     private let bottomSectorNameLbl = UILabel()
     private let watchBtn = UIButton(type: .system)
+    private let collapseBottomBtn = UIButton(type: .system)
+    private let expandBottomBarBtn = UIButton(type: .system)
+    private var isBottomBarCollapsed = false
+    private var scrollBottomToBarConstraint: NSLayoutConstraint!
+    private var scrollBottomToViewConstraint: NSLayoutConstraint!
     private let quickMarketPopup = StockQuickMarketPopupView()
     private var quickMarketItems: [QuickMarketPopupItem] = []
 
@@ -226,6 +231,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateStickyTabsPosition()
+        updateHorizontalSplitBottomBarControls()
     }
 
     /// 供分屏工作台刷新按钮调用，手动刷新最新报价与图表
@@ -335,6 +341,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         pankouTopConstraint = pankouDropdown.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56)
         ahTopConstraint = ahDropdown.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56)
 
+        scrollBottomToBarConstraint = scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor)
+        scrollBottomToViewConstraint = scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+
         NSLayoutConstraint.activate([
             bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -343,7 +352,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            scrollBottomToBarConstraint,
 
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
@@ -835,6 +844,10 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         minuteMenuBtn.setTitle("更多 ▾", for: .normal)
         minuteMenuBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .regular)
+        minuteMenuBtn.titleLabel?.numberOfLines = 1
+        minuteMenuBtn.titleLabel?.lineBreakMode = .byClipping
+        minuteMenuBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        minuteMenuBtn.setContentHuggingPriority(.required, for: .horizontal)
         minuteMenuBtn.layer.cornerRadius = 12
         minuteMenuBtn.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         StockDetailUI.stylePill(minuteMenuBtn, active: false)
@@ -844,6 +857,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         let gearBtn = UIButton(type: .system)
         gearBtn.setImage(UIImage(systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)), for: .normal)
         gearBtn.tintColor = .secondaryLabel
+        gearBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        gearBtn.setContentHuggingPriority(.required, for: .horizontal)
         gearBtn.addTarget(self, action: #selector(openChartSettings), for: .touchUpInside)
         periodBar.addArrangedSubview(gearBtn)
 
@@ -1106,12 +1121,43 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         refreshBtn.widthAnchor.constraint(equalToConstant: 42).isActive = true
         refreshBtn.addTarget(self, action: #selector(manualRefresh), for: .touchUpInside)
 
-        let barStack = UIStackView(arrangedSubviews: [leftSectorStack, watchBtn, refreshBtn])
+        // 横向分屏专用的底部收起图标按钮（点击收起底栏释放纵向盯盘空间）
+        collapseBottomBtn.setImage(
+            UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        collapseBottomBtn.tintColor = .secondaryLabel
+        collapseBottomBtn.backgroundColor = MarketTheme.softFill
+        collapseBottomBtn.layer.cornerRadius = 13
+        collapseBottomBtn.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        collapseBottomBtn.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        collapseBottomBtn.isHidden = true
+        collapseBottomBtn.addTarget(self, action: #selector(collapseBottomBarTapped), for: .touchUpInside)
+
+        let barStack = UIStackView(arrangedSubviews: [leftSectorStack, watchBtn, refreshBtn, collapseBottomBtn])
         barStack.axis = .horizontal
         barStack.alignment = .center
-        barStack.spacing = 12
+        barStack.spacing = 10
         barStack.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(barStack)
+
+        expandBottomBarBtn.setImage(
+            UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        expandBottomBarBtn.tintColor = .secondaryLabel
+        expandBottomBarBtn.backgroundColor = MarketTheme.cardBackground.withAlphaComponent(0.94)
+        expandBottomBarBtn.layer.cornerRadius = 15
+        expandBottomBarBtn.layer.borderWidth = 0.5
+        expandBottomBarBtn.layer.borderColor = UIColor.separator.cgColor
+        expandBottomBarBtn.layer.shadowColor = UIColor.black.cgColor
+        expandBottomBarBtn.layer.shadowOpacity = 0.12
+        expandBottomBarBtn.layer.shadowOffset = CGSize(width: 0, height: 2)
+        expandBottomBarBtn.layer.shadowRadius = 4
+        expandBottomBarBtn.isHidden = true
+        expandBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
+        expandBottomBarBtn.addTarget(self, action: #selector(expandBottomBarTapped), for: .touchUpInside)
+        view.addSubview(expandBottomBarBtn)
 
         NSLayoutConstraint.activate([
             topSep.topAnchor.constraint(equalTo: bottomBar.topAnchor),
@@ -1123,7 +1169,43 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             barStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 14),
             barStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
             barStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+
+            expandBottomBarBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            expandBottomBarBtn.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            expandBottomBarBtn.widthAnchor.constraint(equalToConstant: 30),
+            expandBottomBarBtn.heightAnchor.constraint(equalToConstant: 30),
         ])
+    }
+
+    private func updateHorizontalSplitBottomBarControls() {
+        let isHorizontalSplit = (parent is SplitScreenViewController)
+            && (parent?.view.bounds.width ?? 0) > (parent?.view.bounds.height ?? 0)
+        collapseBottomBtn.isHidden = !isHorizontalSplit
+        if !isHorizontalSplit, isBottomBarCollapsed {
+            setBottomBarCollapsed(false, animated: false)
+        }
+    }
+
+    @objc private func collapseBottomBarTapped() {
+        setBottomBarCollapsed(true, animated: true)
+    }
+
+    @objc private func expandBottomBarTapped() {
+        setBottomBarCollapsed(false, animated: true)
+    }
+
+    private func setBottomBarCollapsed(_ collapsed: Bool, animated: Bool) {
+        guard isBottomBarCollapsed != collapsed else { return }
+        isBottomBarCollapsed = collapsed
+        scrollBottomToBarConstraint.isActive = !collapsed
+        scrollBottomToViewConstraint.isActive = collapsed
+        bottomBar.isHidden = collapsed
+        expandBottomBarBtn.isHidden = !collapsed
+        if animated {
+            UIView.animate(withDuration: 0.22) {
+                self.view.layoutIfNeeded()
+            }
+        }
     }
 
     // MARK: - 回调绑定
@@ -2575,9 +2657,46 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
-    /// 将头部实时夜盘/期货最新价同步到分时图末点，避免 5 分钟 K 线或 Yahoo 10 分钟延迟导致图末涨跌幅与头部实时报价不一致
+    /// 将头部实时夜盘/期货/海外指数最新价同步到分时图末点，避免 5 分钟 K 线或 Yahoo 延迟/截断导致图末时间与涨跌幅滞后
     private func syncLatestExtendedPointIfNeeded() {
         guard currentPeriod == .min, mainChart.selectedIndex == nil, !currentCandles.isEmpty else { return }
+        if quote.isOverseasMajorIndex, quote.price > 0,
+           let sched = quote.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier)
+        {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = tz
+            let comps = cal.dateComponents([.hour, .minute], from: Date())
+            let curMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            let isTrading = quote.region.isTradingNow()
+            let targetHM = isTrading ? String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0) : sched.endHM
+            if let last = currentCandles.last {
+                let lastParts = last.date.split(separator: ":").compactMap { Int($0) }
+                let lastMin = lastParts.count == 2 ? (lastParts[0] * 60 + lastParts[1]) : curMin
+                let endParts = sched.endHM.split(separator: ":").compactMap { Int($0) }
+                let endMin = endParts.count == 2 ? (endParts[0] * 60 + endParts[1]) : curMin
+                let targetMin = isTrading ? curMin : endMin
+                let lunch = quote.globalIndexLunchBreak
+                if targetMin > lastMin {
+                    let gap = min(35, targetMin - lastMin)
+                    for step in 1 ..< gap {
+                        let m = lastMin + step
+                        if let lb = lunch, m > lb.startMin, m < lb.endMin { continue }
+                        let stepHM = String(format: "%02d:%02d", m / 60, m % 60)
+                        currentCandles.append(MarketCandle(date: stepHM, open: last.close, close: last.close, high: last.close, low: last.close, volume: 0))
+                    }
+                    currentCandles.append(MarketCandle(date: targetHM, open: last.close, close: quote.price, high: max(last.close, quote.price), low: min(last.close, quote.price), volume: 0))
+                    mainChart.candles = currentCandles
+                    subChart.candles = currentCandles
+                } else if abs(last.close - quote.price) > 0.005 {
+                    currentCandles[currentCandles.count - 1] = MarketCandle(
+                        date: last.date, open: last.open, close: quote.price, high: max(last.high, quote.price), low: min(last.low, quote.price), volume: last.volume
+                    )
+                    mainChart.candles = currentCandles
+                    subChart.candles = currentCandles
+                }
+            }
+            return
+        }
         if quote.isUSFuture, quote.price > 0, let last = currentCandles.last, abs(last.close - quote.price) > 0.0001 {
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
