@@ -163,9 +163,10 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
         } else {
             let range = currentVisibleRange
             let visCount = max(1, range.count)
-            let localIdx = min(visCount - 1, max(0, Int(floor(rawRatio * CGFloat(visCount)))))
+            let slotCount = max(visibleCandleCount, visCount)
+            let localIdx = min(visCount - 1, max(0, Int(floor(rawRatio * CGFloat(slotCount)))))
             let globalIdx = range.lowerBound + localIdx
-            let snappedRatio = (CGFloat(localIdx) + 0.5) / CGFloat(visCount)
+            let snappedRatio = (CGFloat(localIdx) + 0.5) / CGFloat(slotCount)
             selectedIndex = globalIdx
             onCrosshairChanged?(globalIdx, candles[globalIdx], snappedRatio)
         }
@@ -339,8 +340,9 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
                 ctx.setLineDash(phase: 0, lengths: [])
             }
 
-            // K线蜡烛（绘制当前可视滑动窗口）
-            let slotW = rect.width / CGFloat(max(1, visibleCandles.count))
+            // K线蜡烛（绘制当前可视滑动窗口；数据少于一屏时固定槽位宽度靠左排列，避免少数柱子铺满全屏）
+            let klineSlotCount = max(visibleCandleCount, visibleCandles.count)
+            let slotW = rect.width / CGFloat(max(1, klineSlotCount))
             let bodyW = max(2.6, min(10, slotW * 0.62))
             var hiIdx = 0
             var loIdx = 0
@@ -450,7 +452,8 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             } else {
                 let localIdx = idx - range.lowerBound
                 guard localIdx >= 0, localIdx < visibleCandles.count else { return }
-                cx = (rect.width / CGFloat(visibleCandles.count)) * (CGFloat(localIdx) + 0.5)
+                let klineSlotCount = max(visibleCandleCount, visibleCandles.count)
+                cx = (rect.width / CGFloat(max(1, klineSlotCount))) * (CGFloat(localIdx) + 0.5)
             }
             let cy = yFor(c.close)
             let primary = MarketTheme.primaryColor
@@ -470,7 +473,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
             primary.setFill()
             UIBezierPath(ovalIn: CGRect(x: cx - 3, y: cy - 3, width: 6, height: 6)).fill()
 
-            let priceText = String(format: "%.3f", c.close)
+            let priceText = String(format: "%.\(priceDecimals)f", c.close)
             let clampedY = max(2, min(rect.height - 18, cy - 8))
             if period.isIntraday {
                 drawBadgePill(priceText, origin: CGPoint(x: 2, y: clampedY), alignRight: false)
@@ -576,6 +579,7 @@ final class StockDetailSubChartView: UIView {
     var indicator: StockSubIndicator = .volume { didSet { setNeedsDisplay() } }
     var isIntradayMin = true { didSet { setNeedsDisplay() } }
     var intradayTotalSlots = 241 { didSet { setNeedsDisplay() } }
+    var visibleCandleCount = 48 { didSet { setNeedsDisplay() } }
     var crosshairRatio: CGFloat? { didSet { setNeedsDisplay() } }
 
     override init(frame: CGRect) {
@@ -599,7 +603,7 @@ final class StockDetailSubChartView: UIView {
         let padTop: CGFloat = 4
         let padBot: CGFloat = 2
         let h = max(1, rect.height - padTop - padBot)
-        let totalSlots = isIntradayMin ? max(intradayTotalSlots, drawCandles.count) : drawCandles.count
+        let totalSlots = isIntradayMin ? max(intradayTotalSlots, drawCandles.count) : max(visibleCandleCount, drawCandles.count)
         let slotW = rect.width / CGFloat(max(1, totalSlots))
 
         switch indicator {

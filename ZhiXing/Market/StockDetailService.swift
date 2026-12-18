@@ -186,6 +186,7 @@ final class StockDetailService {
         }
         let group = DispatchGroup()
         var yahooData: Data?
+        var emQuoteData: Data?
         var emKlineData: Data?
         var relFundPriceText: String?
         var relFundPct: Double?
@@ -199,19 +200,22 @@ final class StockDetailService {
             group.leave()
         }.resume()
 
-        // 国内 5G 兜底：同步拉取东方财富 250 日 K 线以补全 52 周最高/最低与当日总量（受熔断器保护，代理下 0ms 跳过）
-        if quote.id.hasPrefix("em_"),
-           let emCode = quote.id.split(separator: "_").last,
-           let emMkt = quote.id.split(separator: "_").dropFirst().first,
-           let emUrl = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(emMkt).\(emCode)&klt=101&fqt=1&lmt=250&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57")
-        {
-            var emReq = URLRequest(url: emUrl, timeoutInterval: 4)
-            emReq.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-            group.enter()
-            session.zxDataTask(with: emReq) { data, _, _ in
-                emKlineData = data
-                group.leave()
-            }.resume()
+        // 同步拉取东方财富实时盘口（f44高/f45低/f46开/f47量/f48额/f60昨收）与 250 日 K 线（52周高低）
+        if let emSecID = eastMoneySecID(for: quote) {
+            if let qUrl = URL(string: "https://push2.eastmoney.com/api/qt/stock/get?fltt=2&secid=\(emSecID)&fields=f43,f44,f45,f46,f47,f48,f60,f169,f170") {
+                group.enter()
+                session.zxDataTask(with: makeRequest(url: qUrl)) { data, _, _ in
+                    emQuoteData = data
+                    group.leave()
+                }.resume()
+            }
+            if let emUrl = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(emSecID)&klt=101&fqt=1&lmt=250&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57") {
+                group.enter()
+                session.zxDataTask(with: makeRequest(url: emUrl)) { data, _, _ in
+                    emKlineData = data
+                    group.leave()
+                }.resume()
+            }
         }
 
         if let rf = relFund {
@@ -266,19 +270,40 @@ final class StockDetailService {
                let meta = first["meta"] as? [String: Any]
             {
                 let quoteObj = (first["indicators"] as? [String: Any]).flatMap { ($0["quote"] as? [[String: Any]])?.first }
-                let dailyCloses = (quoteObj?["close"] as? [Any])?.compactMap { self.num($0) }.filter { $0 > 0 } ?? []
-                let truePrevClose: Double? = dailyCloses.count >= 2 ? dailyCloses[dailyCloses.count - 2] : nil
+                let timestamps = first["timestamp"] as? [Int] ?? []
+                let rawCloses = quoteObj?["close"] as? [Any] ?? []
+                var validDaily: [(ts: Int, close: Double)] = []
+                for idx in 0 ..< min(timestamps.count, rawCloses.count) {
+                    if let c = self.num(rawCloses[idx]), c > 0 {
+                        validDaily.append((timestamps[idx], c))
+                    }
+                }
+                let tzName = meta["exchangeTimezoneName"] as? String ?? quote.globalIndexSchedule?.tzIdentifier
+                let tz = tzName.flatMap { TimeZone(identifier: $0) }
+                    ?? (self.num(meta["gmtoffset"]).map { TimeZone(secondsFromGMT: Int($0)) } ?? nil)
+                    ?? .current
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = tz
+                let marketTS = self.num(meta["regularMarketTime"]) ?? 0
+                let lastBarSameDayAsMarket: Bool = {
+                    guard marketTS > 0, let lastTS = validDaily.last?.ts else { return false }
+                    return cal.isDate(Date(timeIntervalSince1970: TimeInterval(lastTS)), inSameDayAs: Date(timeIntervalSince1970: marketTS))
+                }()
+                let truePrevClose: Double? = {
+                    if lastBarSameDayAsMarket, validDaily.count >= 2 { return validDaily[validDaily.count - 2].close }
+                    return self.num(meta["previousClose"])
+                        ?? self.num(meta["regularMarketPreviousClose"])
+                        ?? (!lastBarSameDayAsMarket ? validDaily.last?.close : nil)
+                }()
                 let prev = truePrevClose
-                    ?? self.num(meta["previousClose"])
-                    ?? self.num(meta["chartPreviousClose"])
                     ?? quote.prevClose
                 let high = self.num(meta["regularMarketDayHigh"]) ?? quote.high
                 let low = self.num(meta["regularMarketDayLow"]) ?? quote.low
                 let open = self.num(meta["regularMarketOpen"])
-                    ?? (quoteObj?["open"] as? [Any])?.compactMap { self.num($0) }.last
+                    ?? (lastBarSameDayAsMarket ? (quoteObj?["open"] as? [Any])?.compactMap { self.num($0) }.last : nil)
                     ?? quote.open
                 var vol = self.num(meta["regularMarketVolume"]) ?? 0
-                if vol <= 0, let vols = quoteObj?["volume"] as? [Any] {
+                if vol <= 0, lastBarSameDayAsMarket, let vols = quoteObj?["volume"] as? [Any] {
                     vol = vols.compactMap { self.num($0) }.last(where: { $0 > 0 }) ?? 0
                 }
                 let w52H = self.num(meta["fiftyTwoWeekHigh"]).flatMap { $0 > 0 ? $0 : nil }
@@ -294,7 +319,21 @@ final class StockDetailService {
                 detail.fiftyTwoWeekHigh = w52H
                 detail.fiftyTwoWeekLow = w52L
             }
-            // 若 Yahoo 在国内 5G 不可达，从东方财富 250 日 K 线补齐 52 周最高/最低、总量与成交额
+            // 东方财富实时盘口优先校准开/高/低/昨收与实时成交量（避免 Yahoo 开盘初段返回隔日 OHLC 或 2 日前昨收）
+            if let data = emQuoteData,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let d = root["data"] as? [String: Any]
+            {
+                detail.isLive = true
+                if let emPrev = self.num(d["f60"]), emPrev > 0 { detail.prevClose = emPrev }
+                if let emOpen = self.num(d["f46"]), emOpen > 0 { detail.open = emOpen }
+                if let emHigh = self.num(d["f44"]), emHigh > 0 { detail.high = emHigh }
+                if let emLow = self.num(d["f45"]), emLow > 0 { detail.low = emLow }
+                if let emVol = self.num(d["f47"]), emVol > 0 { detail.volumeText = self.formatShares(emVol) }
+                if let emAmt = self.num(d["f48"]), emAmt > 0 { detail.amountText = self.formatYi(emAmt) }
+                detail.amplitudeText = self.calcAmplitude(high: detail.high, low: detail.low, prev: detail.prevClose)
+            }
+            // 从东方财富 250 日 K 线补齐 52 周最高/最低（仅在未拿到当日实时量时才用最新同日 K 线量）
             if let data = emKlineData,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let d = root["data"] as? [String: Any],
@@ -305,8 +344,10 @@ final class StockDetailService {
                 var minL: Double = .greatestFiniteMagnitude
                 var lastVol: Double = 0
                 var lastAmt: Double = 0
+                var lastDateStr = ""
                 for line in klines {
                     let p = line.components(separatedBy: ",")
+                    if !p.isEmpty { lastDateStr = p[0] }
                     if p.count > 4 {
                         if let h = Double(p[3]), h > maxH { maxH = h }
                         if let l = Double(p[4]), l > 0, l < minL { minL = l }
@@ -317,11 +358,33 @@ final class StockDetailService {
                 detail.isLive = true
                 if detail.fiftyTwoWeekHigh == nil, maxH > 0 { detail.fiftyTwoWeekHigh = maxH }
                 if detail.fiftyTwoWeekLow == nil, minL < .greatestFiniteMagnitude { detail.fiftyTwoWeekLow = minL }
-                if detail.volumeText == "--" || detail.volumeText.isEmpty, lastVol > 0 {
-                    detail.volumeText = self.formatShares(lastVol)
+                let isLastKlineToday: Bool = {
+                    guard let tzId = quote.globalIndexSchedule?.tzIdentifier, let tz = TimeZone(identifier: tzId) else { return true }
+                    let df = DateFormatter()
+                    df.timeZone = tz
+                    df.dateFormat = "yyyy-MM-dd"
+                    return lastDateStr == df.string(from: Date())
+                }()
+                if isLastKlineToday {
+                    if detail.volumeText == "--" || detail.volumeText.isEmpty, lastVol > 0 {
+                        detail.volumeText = self.formatShares(lastVol)
+                    }
+                    if detail.amountText == "--" || detail.amountText.isEmpty, lastAmt > 0 {
+                        detail.amountText = self.formatYi(lastAmt)
+                    }
                 }
-                if detail.amountText == "--" || detail.amountText.isEmpty, lastAmt > 0 {
-                    detail.amountText = self.formatYi(lastAmt)
+                // 当 Yahoo 与东方财富实时盘口均未返回时，用 250 日 K 线末两根收盘价校正昨收与今开/最高/最低（避免新浪 b_ 隔日昨收偏差）
+                if yahooData == nil, emQuoteData == nil, klines.count >= 2 {
+                    let prevParts = klines[klines.count - 2].components(separatedBy: ",")
+                    let lastParts = klines[klines.count - 1].components(separatedBy: ",")
+                    if prevParts.count > 2, let kPrev = Double(prevParts[2]), kPrev > 0 {
+                        detail.prevClose = kPrev
+                    }
+                    if lastParts.count > 4 {
+                        if let kOpen = Double(lastParts[1]), kOpen > 0 { detail.open = kOpen }
+                        if let kHigh = Double(lastParts[3]), kHigh > 0 { detail.high = kHigh }
+                        if let kLow = Double(lastParts[4]), kLow > 0 { detail.low = kLow }
+                    }
                 }
                 detail.amplitudeText = self.calcAmplitude(high: detail.high, low: detail.low, prev: detail.prevClose)
             }
@@ -833,6 +896,7 @@ final class StockDetailService {
 
         var webullPostRow: USExtendedSessionRow?
         var nasdaqNightRow: USExtendedSessionRow?
+        var robinhoodNightRow: USExtendedSessionRow?
 
         // 1.9 Webull 实时盘后/扩展快照（国内 5G 毫秒级直连，确保夜盘时段 Sina 切走后依然保留准确的「盘后」行）
         group.enter()
@@ -841,8 +905,31 @@ final class StockDetailService {
             group.leave()
         }
 
-        // 2.0 夜盘时段并行拉取 Nasdaq 官方实时夜盘分时，生成头部「夜盘」兜底行
+        // 2.0 夜盘时段并行拉取 Robinhood 24/5 与 Nasdaq 官方实时夜盘分时，生成头部「夜盘」行
         if !isWeekend, live == .overnight {
+            group.enter()
+            fetchRobinhoodOvernightBars(symbol: sym) { bars, _, prevClose in
+                defer { group.leave() }
+                guard let last = bars.last, last.close > 0 else { return }
+                let baseReg = (prevClose ?? 0) > 0 ? (prevClose ?? last.close) : (quote.price > 0 ? quote.price : last.close)
+                let hi = bars.map(\.high).max() ?? last.close
+                let lo = bars.map(\.low).filter { $0 > 0 }.min() ?? last.close
+                let totalVol = bars.reduce(0.0) { $0 + $1.volume }
+                let totalAmt = bars.reduce(0.0) { $0 + $1.close * $1.volume }
+                let chg = last.close - baseReg
+                let pct = baseReg > 0 ? chg / baseReg * 100.0 : 0
+                robinhoodNightRow = USExtendedSessionRow(
+                    sessionTag: "夜盘",
+                    price: last.close,
+                    change: chg,
+                    changePercent: pct,
+                    timeText: "\(last.date) 美东",
+                    high: hi,
+                    low: lo,
+                    amountText: totalAmt > 0 ? self.formatYi(totalAmt) : "--",
+                    volumeText: totalVol > 0 ? "\(self.formatShares(totalVol))股" : "--"
+                )
+            }
             group.enter()
             fetchNasdaqSessionPoints(symbol: sym) { buckets in
                 defer { group.leave() }
@@ -1067,12 +1154,14 @@ final class StockDetailService {
                 case .postMarket:
                     if let post = bestPost { rows.append(post) }
                 case .overnight:
-                    if let post = bestPost { rows.append(post) }
                     if let sNight = sinaNightRow, sNight.sessionTag == "夜盘" {
                         rows.append(sNight)
+                    } else if let rhNight = robinhoodNightRow {
+                        rows.append(rhNight)
                     } else if let nNight = nasdaqNightRow {
                         rows.append(nNight)
                     }
+                    if let post = bestPost { rows.append(post) }
                 default:
                     if let post = bestPost { rows.append(post) }
                 }
@@ -1946,9 +2035,14 @@ final class StockDetailService {
         let upperCode = quote.code.uppercased()
             .replacingOccurrences(of: ".", with: "")
             .replacingOccurrences(of: "^", with: "")
-        // 韩国综指 Yahoo 1m 分时在 15:00 截断（缺失 15:01~15:30 真实成交与收盘价），优先走东方财富完整 09:00~15:30（391 点）
-        if !isFiveDay, upperCode == "KS11" || upperCode == "KOSPI", let sched = quote.globalIndexSchedule {
-            let isKRLive: Bool = {
+        // 日韩大盘指数（KS11 09:00~15:30 共 391 点；N225 09:00~11:30 + 12:30~15:30 共 332 点）优先走东方财富实时分时，避免 Yahoo 15:00 截断、国内超时或开盘初段无今日 1m 数据
+        if !isFiveDay,
+           upperCode == "KS11" || upperCode == "KOSPI" || upperCode == "N225" || upperCode == "NI225",
+           let sched = quote.globalIndexSchedule
+        {
+            let lunchSkipCount = quote.globalIndexLunchBreak.map { max(0, $0.endMin - $0.startMin - 1) } ?? 0
+            let expectedSlots = sched.slots + 1 - lunchSkipCount
+            let isIndexLive: Bool = {
                 guard let tz = TimeZone(identifier: sched.tzIdentifier) else { return false }
                 var cal = Calendar(identifier: .gregorian)
                 cal.timeZone = tz
@@ -1962,16 +2056,16 @@ final class StockDetailService {
             fetchEastMoneyIntradayFallback(
                 for: quote,
                 isFiveDay: false,
-                slotsPerDay: sched.slots + 1,
+                slotsPerDay: expectedSlots,
                 defaultLabels: labels
             ) { [weak self] emRes in
                 if !emRes.candles.isEmpty {
                     let fixed = IntradaySeriesResult(
                         candles: emRes.candles,
                         prevClose: emRes.prevClose > 0 ? emRes.prevClose : quote.prevClose,
-                        totalSlots: max(emRes.candles.count, sched.slots + 1),
+                        totalSlots: max(emRes.candles.count, expectedSlots),
                         axisLabels: labels,
-                        isLiveSession: isKRLive
+                        isLiveSession: isIndexLive
                     )
                     completion(fixed)
                     return
@@ -2004,15 +2098,15 @@ final class StockDetailService {
     ) {
         let sym = MarketService.shared.yahooSymbol(for: quote)
         let isFuture = quote.isUSFuture
-        let interval = isFiveDay ? "5m" : "1m"
-        let range = isFiveDay ? "5d" : (isFuture ? "2d" : "1d")
-
         let isWeekend = USMarketSession.isWeekend()
         let liveSession = USMarketSession.currentLiveSession()
         let effective: USMarketSession = {
             guard quote.supportsUSExtendedSessions else { return .regular }
             return usSession == .auto ? liveSession : usSession
         }()
+        let interval = isFiveDay ? "5m" : "1m"
+        let needPrevPost = !isFiveDay && !isFuture && quote.supportsUSExtendedSessions && effective == .postMarket && liveSession != .postMarket
+        let range = isFiveDay ? "5d" : ((isFuture || needPrevPost) ? "2d" : "1d")
 
         let needOvernightFeed = !isFiveDay && !isFuture && quote.supportsUSExtendedSessions
             && (effective == .overnight || effective == .all)
@@ -2074,6 +2168,7 @@ final class StockDetailService {
             var preMap: [Int: MarketCandle] = [:]
             var regMap: [Int: MarketCandle] = [:]
             var postMap: [Int: MarketCandle] = [:]
+            var prevPostMap: [Int: MarketCandle] = [:]
             var futureOvernightMap: [Int: MarketCandle] = [:]
             var futurePreMap: [Int: MarketCandle] = [:]
             var futureRegMap: [Int: MarketCandle] = [:]
@@ -2200,9 +2295,9 @@ final class StockDetailService {
                         }
                     } else if quote.supportsUSExtendedSessions {
                         // 美股按美东墙钟时间（自动适配冬令时 EST / 夏令时 EDT）直接落入盘前/盘中/盘后槽位
+                        let comps = etCal.dateComponents([.hour, .minute], from: dt)
+                        let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
                         if latestValidYMD.isEmpty || ymdFmt.string(from: dt) == latestValidYMD {
-                            let comps = etCal.dateComponents([.hour, .minute], from: dt)
-                            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
                             if mins >= 240, mins < 570 {
                                 preMap[mins - 240] = candle
                             } else if mins >= 570, mins < 960 {
@@ -2210,6 +2305,8 @@ final class StockDetailService {
                             } else if mins >= 960, mins < 1200 {
                                 postMap[mins - 960] = candle
                             }
+                        } else if mins >= 960, mins < 1200 {
+                            prevPostMap[mins - 960] = candle
                         }
                     } else if regStart > 0, ts >= regStart, ts <= regEnd {
                         let regTotalSlots = regEnd > regStart ? max(60, (regEnd - regStart) / 60) : (quote.globalIndexSchedule?.slots ?? 390)
@@ -2253,7 +2350,7 @@ final class StockDetailService {
                     regMap = !emUSBuckets.reg.isEmpty ? emUSBuckets.reg : nasdaqBuckets.reg
                 }
                 if postMap.isEmpty {
-                    postMap = !emUSBuckets.post.isEmpty ? emUSBuckets.post : nasdaqBuckets.post
+                    postMap = !emUSBuckets.post.isEmpty ? emUSBuckets.post : (!nasdaqBuckets.post.isEmpty ? nasdaqBuckets.post : (needPrevPost ? prevPostMap : [:]))
                 }
                 if prevClose <= 0, let emPC = emUSBuckets.prevClose, emPC > 0 {
                     prevClose = emPC
@@ -2365,9 +2462,11 @@ final class StockDetailService {
                     let wallSlot = min(idxTotalSlots, max(1, m - idxStartMin + 1))
                     return min(wallSlot, max(1, latestIdxSlot))
                 }()
-                let usePts = regSource.isEmpty
-                    ? rawAllPts
-                    : self.buildAlignedSessionCandles(
+                let usePts: [MarketCandle] = {
+                    if regSource.isEmpty {
+                        return idxIsLive ? [] : rawAllPts
+                    }
+                    return self.buildAlignedSessionCandles(
                         pointsBySlot: regSource,
                         totalSlots: idxTotalSlots,
                         endSlot: idxEndSlot,
@@ -2375,6 +2474,7 @@ final class StockDetailService {
                         seedPrice: prevClose,
                         lunchBreak: lunchBreak
                     )
+                }()
                 chosenCandles = usePts
                 refClose = prevClose
                 slots = idxIsLive
@@ -2431,9 +2531,9 @@ final class StockDetailService {
                         totalSlots: 330,
                         endSlot: endSlot,
                         startMinuteOfDay: 240,
-                        seedPrice: prevClose
+                        seedPrice: regCloseRef
                     )
-                    refClose = prevClose
+                    refClose = regCloseRef
                     slots = 330
 
                 case .postMarket:
@@ -2540,7 +2640,7 @@ final class StockDetailService {
             {
                 let res = IntradaySeriesResult(
                     candles: [],
-                    prevClose: effective == .preMarket ? prevClose : regCloseRef,
+                    prevClose: regCloseRef,
                     totalSlots: slots,
                     axisLabels: effective.axisLabels,
                     isLiveSession: false
@@ -2550,7 +2650,8 @@ final class StockDetailService {
             }
 
             // Yahoo 不可达（如国内 5G 无代理）或无数据时，全球指数/期货优先走东方财富 trends2/get 实时分时，美股正股回退腾讯 UsMinute/query
-            let schedSlots = quote.globalIndexSchedule?.slots ?? (isFuture ? slots : 391)
+            let lunchSkipCount = quote.globalIndexLunchBreak.map { max(0, $0.endMin - $0.startMin - 1) } ?? 0
+            let schedSlots = quote.globalIndexSchedule.map { $0.slots + 1 - lunchSkipCount } ?? (isFuture ? slots : 391)
             let localIsLive: Bool = {
                 if isFuture { return !isWeekend }
                 if let sched = quote.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
@@ -2562,12 +2663,12 @@ final class StockDetailService {
                     let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
                     let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
                     let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-                    return m >= startMin && m < (startMin + sched.slots)
+                    return m >= startMin && m <= (startMin + sched.slots)
                 }
                 return !isWeekend && liveSession == .regular
             }()
 
-            if quote.id.hasPrefix("em_") || isFuture {
+            if quote.id.hasPrefix("em_") || isFuture || quote.globalIndexSchedule != nil {
                 self.fetchEastMoneyIntradayFallback(
                     for: quote,
                     isFiveDay: isFiveDay,
@@ -3086,7 +3187,7 @@ final class StockDetailService {
         guard index < secIDs.count,
               let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(secIDs[index])&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=\(period.eastMoneyKlt)&fqt=\(adjust.rawValue)&end=20500101&lmt=\(lmt)")
         else {
-            MarketService.shared.fetchCandles(for: quote, period: "day", completion: completion)
+            fetchYahooKLineFallback(for: quote, period: period, completion: completion)
             return
         }
 
@@ -3115,6 +3216,73 @@ final class StockDetailService {
             }
             self?.tryEastMoneyKLine(secIDs: secIDs, index: index + 1, quote: quote, period: period, adjust: adjust, completion: completion)
         }.resume()
+    }
+
+    /// 东方财富 K 线不可达或海外指数无分钟 K 时，回退 Yahoo Finance 真实 OHLCV K 线（绝不生成合成假数据）
+    private func fetchYahooKLineFallback(
+        for quote: MarketQuote,
+        period: StockDetailChartPeriod,
+        completion: @escaping ([MarketCandle]) -> Void
+    ) {
+        let sym = MarketService.shared.yahooSymbol(for: quote)
+        let (interval, range): (String, String) = {
+            switch period {
+            case .m1: return ("1m", "5d")
+            case .m5: return ("5m", "1mo")
+            case .m15: return ("15m", "1mo")
+            case .m30: return ("30m", "1mo")
+            case .m60: return ("60m", "3mo")
+            case .week: return ("1wk", "5y")
+            case .month, .quarter, .year: return ("1mo", "max")
+            default: return ("1d", "2y")
+            }
+        }()
+        fetchYahooChartData(symbol: sym, interval: interval, range: range, includePrePost: false) { [weak self] data in
+            guard let self,
+                  let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let chart = root["chart"] as? [String: Any],
+                  let arr = chart["result"] as? [[String: Any]],
+                  let first = arr.first,
+                  let meta = first["meta"] as? [String: Any],
+                  let timestamps = first["timestamp"] as? [Int],
+                  let qObj = ((first["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first
+            else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            let opens = qObj["open"] as? [Any] ?? []
+            let closes = qObj["close"] as? [Any] ?? []
+            let highs = qObj["high"] as? [Any] ?? []
+            let lows = qObj["low"] as? [Any] ?? []
+            let vols = qObj["volume"] as? [Any] ?? []
+            let tzName = meta["exchangeTimezoneName"] as? String ?? quote.globalIndexSchedule?.tzIdentifier
+            let tz = tzName.flatMap { TimeZone(identifier: $0) }
+                ?? (self.num(meta["gmtoffset"]).map { TimeZone(secondsFromGMT: Int($0)) } ?? nil)
+                ?? .current
+            let df = DateFormatter()
+            df.timeZone = tz
+            if period == .m1 || period == .m5 {
+                df.dateFormat = "HH:mm"
+            } else if period.isMinuteSub {
+                df.dateFormat = "MM-dd HH:mm"
+            } else {
+                df.dateFormat = "yyyy-MM-dd"
+            }
+            let limit = period.isMinuteSub ? 180 : 240
+            var parsed: [MarketCandle] = []
+            for i in 0 ..< min(timestamps.count, closes.count) {
+                guard let c = self.num(closes[i]), c > 0 else { continue }
+                let o = (i < opens.count ? self.num(opens[i]) : nil) ?? c
+                let h = (i < highs.count ? self.num(highs[i]) : nil) ?? max(o, c)
+                let l = (i < lows.count ? self.num(lows[i]) : nil) ?? min(o, c)
+                let v = (i < vols.count ? self.num(vols[i]) : nil) ?? 0
+                let label = df.string(from: Date(timeIntervalSince1970: TimeInterval(timestamps[i])))
+                parsed.append(MarketCandle(date: label, open: o, close: c, high: h, low: l, volume: v))
+            }
+            let sliced = parsed.count > limit ? Array(parsed.suffix(limit)) : parsed
+            DispatchQueue.main.async { completion(sliced) }
+        }
     }
 
     // MARK: - 3. 相关板块 & 底部快捷大盘弹层

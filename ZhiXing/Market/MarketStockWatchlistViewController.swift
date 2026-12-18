@@ -1725,7 +1725,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         ctrl.addSubview(leftStack)
 
         let priceLbl = UILabel()
-        priceLbl.text = String(format: "%.3f", q.price)
+        priceLbl.text = q.formattedPrice
         priceLbl.font = .monospacedDigitSystemFont(ofSize: 15.5, weight: .semibold)
         priceLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
         priceLbl.textAlignment = .right
@@ -2118,7 +2118,7 @@ final class MarketStockWatchlistViewController: UIViewController {
 
     private func columnValue(_ key: String, for q: MarketQuote) -> String {
         switch key {
-        case "price": return String(format: "%.3f", q.price)
+        case "price": return q.formattedPrice
         case "pct": return MarketTheme.formatPercent(q.changePercent)
         case "chg": return MarketTheme.formatSigned(q.change)
         case "amp":

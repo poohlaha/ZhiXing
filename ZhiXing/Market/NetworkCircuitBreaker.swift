@@ -28,7 +28,7 @@ final class NetworkCircuitBreaker {
     static let shared = NetworkCircuitBreaker()
 
     /// 熔断冷却时长（秒），到期后仅放行单次探测请求，避免并发洪峰把连接池打爆
-    private let cooldown: TimeInterval = 300
+    private let cooldown: TimeInterval = 30
     private var blockedUntil: [String: Date] = [:]
     private var probingHosts: Set<String> = []
     private let lock = NSLock()

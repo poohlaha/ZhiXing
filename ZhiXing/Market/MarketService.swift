@@ -311,11 +311,33 @@ final class MarketService {
                       let meta = first["meta"] as? [String: Any]
                 else { return }
                 let qObj = (first["indicators"] as? [String: Any]).flatMap { ($0["quote"] as? [[String: Any]])?.first }
-                let closes = (qObj?["close"] as? [Any])?.compactMap { Self.parseNumber($0) }.filter { $0 > 0 } ?? []
+                let timestamps = first["timestamp"] as? [Int] ?? []
+                let rawCloses = qObj?["close"] as? [Any] ?? []
+                var validDaily: [(ts: Int, close: Double)] = []
+                for idx in 0 ..< min(timestamps.count, rawCloses.count) {
+                    if let c = Self.parseNumber(rawCloses[idx]), c > 0 {
+                        validDaily.append((timestamps[idx], c))
+                    }
+                }
+                let closes = validDaily.map(\.close)
                 guard let px = Self.parseNumber(meta["regularMarketPrice"]) ?? closes.last, px > 0 else { return }
+                let tzName = meta["exchangeTimezoneName"] as? String ?? item.globalIndexSchedule?.tzIdentifier
+                let tz = tzName.flatMap { TimeZone(identifier: $0) }
+                    ?? (Self.parseNumber(meta["gmtoffset"]).map { TimeZone(secondsFromGMT: Int($0)) } ?? nil)
+                    ?? .current
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = tz
+                let marketTS = Self.parseNumber(meta["regularMarketTime"]) ?? 0
+                let lastBarSameDay: Bool = {
+                    guard marketTS > 0, let lastTS = validDaily.last?.ts else { return false }
+                    return cal.isDate(Date(timeIntervalSince1970: TimeInterval(lastTS)), inSameDayAs: Date(timeIntervalSince1970: marketTS))
+                }()
                 let prev: Double = {
-                    if closes.count >= 2 { return closes[closes.count - 2] }
-                    return Self.parseNumber(meta["previousClose"]) ?? Self.parseNumber(meta["chartPreviousClose"]) ?? 0
+                    if lastBarSameDay, closes.count >= 2 { return closes[closes.count - 2] }
+                    return Self.parseNumber(meta["previousClose"])
+                        ?? Self.parseNumber(meta["regularMarketPreviousClose"])
+                        ?? (!lastBarSameDay ? closes.last : nil)
+                        ?? 0
                 }()
                 lock.lock()
                 if var cur = resultMap[item.id] {
@@ -328,8 +350,9 @@ final class MarketService {
                     if let h = Self.parseNumber(meta["regularMarketDayHigh"]), h > 0 { cur.high = h }
                     if let l = Self.parseNumber(meta["regularMarketDayLow"]), l > 0 { cur.low = l }
                     if let o = Self.parseNumber(meta["regularMarketOpen"]), o > 0 { cur.open = o }
-                    resultMap[item.id] = cur
-                    authoritativeGlobalIDs.insert(item.id)
+                    if !authoritativeGlobalIDs.contains(item.id) {
+                        resultMap[item.id] = cur
+                    }
                 }
                 lock.unlock()
             }.resume()
@@ -1239,7 +1262,7 @@ final class MarketService {
                         return MarketCandle(date: timePart, open: open, close: close, high: high, low: low, volume: vol)
                     }
 
-                    if parsed.count >= 4 {
+                    if !parsed.isEmpty {
                         DispatchQueue.main.async {
                             completion(parsed)
                         }

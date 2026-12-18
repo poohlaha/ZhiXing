@@ -289,6 +289,20 @@ enum MarketRegion: String, Codable {
             guard weekday >= 2 && weekday <= 6 else { return false }
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             return mins >= 570 && mins < 960 // 09:30 ~ 16:00（含 12:00~13:00 午间休市）
+        case .jp:
+            let tz = TimeZone(identifier: "Asia/Tokyo") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2 && weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 540 && mins < 930 // 09:00 ~ 15:30（含 11:30~12:30 午间休市）
+        case .kr:
+            let tz = TimeZone(identifier: "Asia/Seoul") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            guard weekday >= 2 && weekday <= 6 else { return false }
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            return mins >= 540 && mins < 930 // 09:00 ~ 15:30
         default:
             return isTradingNow(now: now)
         }
@@ -353,10 +367,27 @@ enum MarketRegion: String, Codable {
             return "夜盘 \(hm) 美东"
 
         case .jp:
-            return isTradingNow(now: now) ? "交易中 东京" : "已收盘 东京15:30"
+            let cal = Calendar(identifier: .gregorian)
+            let tz = TimeZone(identifier: "Asia/Tokyo") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            if weekday == 1 || weekday == 7 { return "休市" }
+            if (mins >= 540 && mins <= 692) || (mins >= 750 && mins <= 935) { return "交易中 东京" }
+            if mins > 692 && mins < 750 { return "午间休市 东京" }
+            if mins < 540 { return "待开盘 东京" }
+            return "已收盘 东京15:30"
 
         case .kr:
-            return isTradingNow(now: now) ? "交易中 首尔" : "已收盘 首尔15:30"
+            let cal = Calendar(identifier: .gregorian)
+            let tz = TimeZone(identifier: "Asia/Seoul") ?? .current
+            let comps = cal.dateComponents(in: tz, from: now)
+            let weekday = comps.weekday ?? 2
+            let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            if weekday == 1 || weekday == 7 { return "休市" }
+            if mins >= 540 && mins <= 930 { return "交易中 首尔" }
+            if mins < 540 { return "待开盘 首尔" }
+            return "已收盘 首尔15:30"
 
         case .fund:
             return "净值估算 15:00"
@@ -470,6 +501,7 @@ struct MarketQuote: Codable, Equatable, Identifiable {
 
     var priceDecimals: Int {
         if kind == .fund { return 4 }
+        if kind == .index || isUSMajorIndex || isCNMajorIndex || isOverseasMajorIndex { return 2 }
         return 3
     }
 

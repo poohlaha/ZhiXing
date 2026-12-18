@@ -680,6 +680,7 @@ final class StockFullscreenChartViewController: UIViewController {
         stockNameLbl.text = quote.name
         priceLbl.text = quote.formattedPrice
         priceLbl.textColor = MarketTheme.changeColor(for: quote.changePercent)
+        mainChart.priceDecimals = quote.priceDecimals
 
         let volText = pankou?.volumeText ?? "--"
         let volAttr = NSMutableAttributedString(
