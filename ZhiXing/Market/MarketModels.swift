@@ -119,6 +119,28 @@ enum MarketTheme {
         let sign = value > 0 ? "+" : ""
         return String(format: "%@%.\(decimals)f", sign, value)
     }
+
+    /// 除中国大陆外的地区标签（圆角主题色胶囊 + 与右侧代码留间距，适配深浅色模式）
+    static func makeCodeRow(for quote: MarketQuote, codeLabel: UILabel) -> UIView {
+        guard let tag = quote.marketRegionTag else { return codeLabel }
+        let badge = UILabel()
+        badge.text = " \(tag) "
+        badge.font = .systemFont(ofSize: 9.5, weight: .bold)
+        badge.textColor = .white
+        badge.backgroundColor = primaryColor
+        badge.layer.cornerRadius = 3
+        badge.clipsToBounds = true
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badge.heightAnchor.constraint(equalToConstant: 14).isActive = true
+
+        let row = UIStackView(arrangedSubviews: [badge, codeLabel])
+        row.axis = .horizontal
+        row.spacing = 5
+        row.alignment = .center
+        row.isUserInteractionEnabled = false
+        return row
+    }
 }
 
 // MARK: - 核心标的类型与行情模型
@@ -459,6 +481,10 @@ struct MarketQuote: Codable, Equatable, Identifiable {
         case "DJI", "DJIA", "IXIC", "INX", "SPX", "NDX", "NDX100":
             return ("America/New_York", "美东时间", "09:30", "16:00", 390)
         default:
+            let rawUpper = code.uppercased()
+            if rawUpper.hasSuffix(".TW") || rawUpper.hasSuffix(".TWO") {
+                return ("Asia/Taipei", "台北时间", "09:00", "13:30", 270)
+            }
             return nil
         }
     }
@@ -493,6 +519,29 @@ struct MarketQuote: Codable, Equatable, Identifiable {
         guard !isUSMajorIndex, !isUSFuture else { return false }
         if region == .cnSH || region == .cnSZ || region == .hk { return false }
         return globalIndexSchedule != nil || (kind == .index && (region == .jp || region == .kr || region == .commodity))
+    }
+
+    /// 除中国大陆（沪深京/基金）外，各海外地区代码标签（US / HK / JP / KR / TW / UK / DE / FR / EU / AU / IN / GL）
+    var marketRegionTag: String? {
+        if region == .cnSH || region == .cnSZ || region == .fund { return nil }
+        let upper = code.uppercased()
+        if upper.hasSuffix(".TW") || upper.hasSuffix(".TWO") || upper == "TWII" { return "TW" }
+        if upper.hasSuffix(".KS") || upper.hasSuffix(".KQ") || upper == "KS11" || upper == "KOSPI" { return "KR" }
+        if upper.hasSuffix(".T") || upper == "N225" || upper == "NI225" { return "JP" }
+        if upper.hasSuffix(".L") || upper == "FTSE" || upper == "UKX" { return "UK" }
+        if upper.hasSuffix(".DE") || upper == "GDAXI" || upper == "DAX" { return "DE" }
+        if upper.hasSuffix(".PA") || upper == "FCHI" || upper == "CAC" { return "FR" }
+        if upper == "SX5E" || upper == "STOXX50E" { return "EU" }
+        if upper.hasSuffix(".AX") || upper == "AS51" || upper == "AXJO" { return "AU" }
+        if upper == "SENSEX" || upper == "BSESN" { return "IN" }
+        switch region {
+        case .us: return "US"
+        case .hk: return "HK"
+        case .jp: return "JP"
+        case .kr: return "KR"
+        case .commodity: return "GL"
+        case .cnSH, .cnSZ, .fund: return nil
+        }
     }
 
     var statusText: String {

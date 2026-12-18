@@ -1717,7 +1717,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         codeLbl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         codeLbl.textColor = .secondaryLabel
 
-        let leftStack = UIStackView(arrangedSubviews: [nameLbl, codeLbl])
+        let codeRow = MarketTheme.makeCodeRow(for: q, codeLabel: codeLbl)
+        let leftStack = UIStackView(arrangedSubviews: [nameLbl, codeRow])
         leftStack.axis = .vertical
         leftStack.spacing = 2
         leftStack.isUserInteractionEnabled = false
@@ -3349,7 +3350,8 @@ extension MarketWatchlistStockEditViewController: UITableViewDataSource, UITable
         codeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         codeLbl.textColor = .tertiaryLabel
 
-        let infoStack = UIStackView(arrangedSubviews: [nameLbl, codeLbl])
+        let codeRow = MarketTheme.makeCodeRow(for: q, codeLabel: codeLbl)
+        let infoStack = UIStackView(arrangedSubviews: [nameLbl, codeRow])
         infoStack.axis = .vertical
         infoStack.spacing = 2
         infoStack.translatesAutoresizingMaskIntoConstraints = false

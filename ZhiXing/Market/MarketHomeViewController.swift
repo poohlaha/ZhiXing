@@ -2090,7 +2090,8 @@ final class MarketHomeViewController: UIViewController {
                 codeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
                 codeLbl.textColor = .tertiaryLabel
 
-                let leftCol = UIStackView(arrangedSubviews: [nameLbl, codeLbl])
+                let codeRow = MarketTheme.makeCodeRow(for: q, codeLabel: codeLbl)
+                let leftCol = UIStackView(arrangedSubviews: [nameLbl, codeRow])
                 leftCol.axis = .vertical
                 leftCol.spacing = 3
                 leftCol.isUserInteractionEnabled = false
@@ -2316,7 +2317,8 @@ final class MarketHomeViewController: UIViewController {
                 codeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
                 codeLbl.textColor = .tertiaryLabel
 
-                let leftCol = UIStackView(arrangedSubviews: [nameLbl, codeLbl])
+                let codeRow = MarketTheme.makeCodeRow(for: q, codeLabel: codeLbl)
+                let leftCol = UIStackView(arrangedSubviews: [nameLbl, codeRow])
                 leftCol.axis = .vertical
                 leftCol.spacing = 3
                 leftCol.isUserInteractionEnabled = false
