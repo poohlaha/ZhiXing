@@ -1154,6 +1154,7 @@ final class StockDetailService {
                 case .postMarket:
                     if let post = bestPost { rows.append(post) }
                 case .overnight:
+                    if let post = bestPost { rows.append(post) }
                     if let sNight = sinaNightRow, sNight.sessionTag == "夜盘" {
                         rows.append(sNight)
                     } else if let rhNight = robinhoodNightRow {
@@ -1161,7 +1162,6 @@ final class StockDetailService {
                     } else if let nNight = nasdaqNightRow {
                         rows.append(nNight)
                     }
-                    if let post = bestPost { rows.append(post) }
                 default:
                     if let post = bestPost { rows.append(post) }
                 }
@@ -2207,7 +2207,7 @@ final class StockDetailService {
                 mdFmt.timeZone = tz
                 mdFmt.dateFormat = "MM-dd"
 
-                if let pc = self.num(meta["chartPreviousClose"]), pc > 0 { prevClose = pc }
+                if let pc = self.num(meta["previousClose"]) ?? self.num(meta["chartPreviousClose"]), pc > 0 { prevClose = pc }
                 if let rp = self.num(meta["regularMarketPrice"]), rp > 0 { regPrice = rp }
 
                 let periods = meta["currentTradingPeriod"] as? [String: Any] ?? [:]
@@ -2418,7 +2418,14 @@ final class StockDetailService {
             let regSource = isFuture ? futureRegMap : regMap
             let postSource = isFuture ? futurePostMap : postMap
 
-            let regCloseRef = regPrice > 0 ? regPrice : (robinhoodPrevClose ?? nasdaqBuckets.prevClose ?? prevClose)
+            let regCloseRef: Double = {
+                if isFuture {
+                    if let sp = sinaFuturePrevClose, sp > 0 { return sp }
+                    if prevClose > 0 { return prevClose }
+                    return quote.prevClose
+                }
+                return regPrice > 0 ? regPrice : (robinhoodPrevClose ?? nasdaqBuckets.prevClose ?? prevClose)
+            }()
             var isLiveNow = !isWeekend && (effective == liveSession || effective == .all)
 
             let chosenCandles: [MarketCandle]
@@ -2521,6 +2528,10 @@ final class StockDetailService {
                     }
 
                 case .preMarket:
+                    // 盘前进行中（04:00~09:30）取上一交易日正股收盘 regCloseRef；盘中/盘后/夜盘/周末回看当日已完成盘前，取开盘前昨收 prevClose
+                    let preRef: Double = (!isWeekend && liveSession == .preMarket)
+                        ? regCloseRef
+                        : (prevClose > 0 ? prevClose : quote.prevClose)
                     let latestPre = (preSource.keys.max() ?? 0) + 1
                     let wallPre = (!isWeekend && liveSession == .preMarket)
                         ? min(330, max(1, etMinutesNow - 240 + 1))
@@ -2531,9 +2542,9 @@ final class StockDetailService {
                         totalSlots: 330,
                         endSlot: endSlot,
                         startMinuteOfDay: 240,
-                        seedPrice: regCloseRef
+                        seedPrice: preRef
                     )
-                    refClose = regCloseRef
+                    refClose = preRef
                     slots = 330
 
                 case .postMarket:
@@ -2638,9 +2649,12 @@ final class StockDetailService {
             if !isFuture, quote.supportsUSExtendedSessions,
                effective == .overnight || effective == .preMarket || effective == .postMarket || effective == .all
             {
+                let emptyRef: Double = (effective == .preMarket && !(!isWeekend && liveSession == .preMarket))
+                    ? (prevClose > 0 ? prevClose : quote.prevClose)
+                    : regCloseRef
                 let res = IntradaySeriesResult(
                     candles: [],
-                    prevClose: regCloseRef,
+                    prevClose: emptyRef,
                     totalSlots: slots,
                     axisLabels: effective.axisLabels,
                     isLiveSession: false

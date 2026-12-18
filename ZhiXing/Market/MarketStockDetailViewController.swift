@@ -1426,6 +1426,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self.latestUSCrossLink = crossLink
             self.latestUSExtRows = rows
             self.renderUSExtendedSection()
+            self.syncLatestExtendedPointIfNeeded()
         }
         StockDetailService.shared.fetchUpcomingEarningsDisclosure(for: quote) { [weak self] disclosure in
             guard let self else { return }
@@ -2156,7 +2157,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 makeField("", c.date, attrs: grayAttrs, align: .left),
                 makeField("开 ", String(format: priceFmt, c.open), attrs: changeAttrs(for: c.open - prevClose), align: .left),
                 makeField("高 ", String(format: priceFmt, c.high), attrs: changeAttrs(for: c.high - prevClose), align: .left),
-                makeField("幅 ", MarketTheme.formatPercent(kPct), attrs: changeAttrs(for: kDiff), align: .right),
+                makeField("幅 ", MarketTheme.formatPercent(kPct), attrs: changeAttrs(for: kDiff), align: .left),
             ])
             row1.axis = .horizontal
             row1.distribution = .fillEqually
@@ -2167,7 +2168,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 makeField("成交 ", volStr, attrs: blackAttrs, align: .left),
                 makeField("收 ", String(format: priceFmt, c.close), attrs: changeAttrs(for: kDiff), align: .left),
                 makeField("低 ", String(format: priceFmt, c.low), attrs: changeAttrs(for: c.low - prevClose), align: .left),
-                makeField("额 ", MarketTheme.formatSigned(kDiff, decimals: 3), attrs: changeAttrs(for: kDiff), align: .right),
+                makeField("额 ", MarketTheme.formatSigned(kDiff, decimals: quote.priceDecimals), attrs: changeAttrs(for: kDiff), align: .left),
             ])
             row2.axis = .horizontal
             row2.distribution = .fillEqually
@@ -2498,6 +2499,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 self.mainChart.prevClose = resolvedPrev
                 self.mainChart.candles = res.candles
                 self.subChart.candles = res.candles
+                self.syncLatestExtendedPointIfNeeded()
                 self.updateLegendText()
                 if !res.axisLabels.isEmpty {
                     self.updateTimeAxisLabels(res.axisLabels)
@@ -2564,12 +2566,49 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 self.mainChart.prevClose = resolvedPrev
                 self.mainChart.candles = res.candles
                 self.subChart.candles = res.candles
+                self.syncLatestExtendedPointIfNeeded()
                 if !res.axisLabels.isEmpty {
                     self.updateTimeAxisLabels(res.axisLabels)
                 }
                 self.updateLatestSubVolumeText()
             }
         }
+    }
+
+    /// 将头部实时夜盘/期货最新价同步到分时图末点，避免 5 分钟 K 线或 Yahoo 10 分钟延迟导致图末涨跌幅与头部实时报价不一致
+    private func syncLatestExtendedPointIfNeeded() {
+        guard currentPeriod == .min, mainChart.selectedIndex == nil, !currentCandles.isEmpty else { return }
+        if quote.isUSFuture, quote.price > 0, let last = currentCandles.last, abs(last.close - quote.price) > 0.0001 {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+            let comps = cal.dateComponents([.hour, .minute], from: Date())
+            let hm = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+            let updated = MarketCandle(date: hm, open: last.open, close: quote.price, high: max(last.high, quote.price), low: min(last.low, quote.price), volume: last.volume)
+            if last.date == hm {
+                currentCandles[currentCandles.count - 1] = updated
+            } else {
+                currentCandles.append(updated)
+            }
+            mainChart.candles = currentCandles
+            subChart.candles = currentCandles
+            return
+        }
+        let liveSession = USMarketSession.currentLiveSession()
+        let effective = selectedUSSession == .auto ? liveSession : selectedUSSession
+        guard quote.supportsUSExtendedSessions, !USMarketSession.isWeekend(), effective == .overnight, liveSession == .overnight,
+              let nightRow = latestUSExtRows.first(where: { $0.sessionTag == "夜盘" }), nightRow.price > 0,
+              let last = currentCandles.last
+        else { return }
+        let hm = nightRow.timeText.replacingOccurrences(of: " 美东", with: "").trimmingCharacters(in: .whitespaces)
+        guard !hm.isEmpty, abs(last.close - nightRow.price) > 0.0001 || last.date != hm else { return }
+        let updated = MarketCandle(date: hm, open: last.open, close: nightRow.price, high: max(last.high, nightRow.price), low: min(last.low, nightRow.price), volume: last.volume)
+        if last.date == hm {
+            currentCandles[currentCandles.count - 1] = updated
+        } else {
+            currentCandles.append(updated)
+        }
+        mainChart.candles = currentCandles
+        subChart.candles = currentCandles
     }
 
     /// 外盘指数（如英国富时100 FTSE）盘口拿到真实昨收后，同步修正主价涨跌额/涨跌幅与分时图 0.00% 基准线，避免新浪隔日昨收拉扁曲线
