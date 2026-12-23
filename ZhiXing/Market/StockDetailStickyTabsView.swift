@@ -12,6 +12,7 @@ enum StockDetailMainTab: Int, CaseIterable {
     case dynamic = 1
     case oneChart = 2
     case profile = 3
+    case holdings = 4
 }
 
 /// 吸顶双行 Tab 栏：
@@ -22,11 +23,14 @@ final class StockDetailStickyTabsView: UIView {
     var onSelectDynamicSub: ((Int) -> Void)?
     var onSelectProfileSub: ((Int) -> Void)?
 
+    private(set) var isETFMode = false
     private(set) var selectedMainTab: StockDetailMainTab = .capital
-    private(set) var selectedDynamicSub = 2 // 默认研报
+    private(set) var selectedDynamicSub = 2 // 默认研报（ETF 默认新闻 0）
     private(set) var selectedProfileSub = 0 // 默认基本信息
 
+    private var visibleTabs: [StockDetailMainTab] = [.capital, .dynamic, .oneChart, .profile]
     private let mainRowContainer = UIView()
+    private let mainRowStack = UIStackView()
     private let activeFolderShape = CAShapeLayer()
     private let underlineBar = UIView()
     private var mainButtons: [UIButton] = []
@@ -55,7 +59,7 @@ final class StockDetailStickyTabsView: UIView {
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     var preferredHeight: CGFloat {
-        let hasSub = selectedMainTab == .dynamic || selectedMainTab == .profile
+        let hasSub = selectedMainTab == .dynamic || (!isETFMode && selectedMainTab == .profile)
         return 52 + (hasSub ? 44 : 0)
     }
 
@@ -69,19 +73,12 @@ final class StockDetailStickyTabsView: UIView {
         activeFolderShape.fillColor = MarketTheme.cardBackground.cgColor
         mainRowContainer.layer.addSublayer(activeFolderShape)
 
-        let rowStack = UIStackView()
-        rowStack.axis = .horizontal
-        rowStack.distribution = .fillEqually
-        rowStack.translatesAutoresizingMaskIntoConstraints = false
-        mainRowContainer.addSubview(rowStack)
+        mainRowStack.axis = .horizontal
+        mainRowStack.distribution = .fillEqually
+        mainRowStack.translatesAutoresizingMaskIntoConstraints = false
+        mainRowContainer.addSubview(mainRowStack)
 
-        for tab in StockDetailMainTab.allCases {
-            let btn = UIButton(type: .custom)
-            btn.tag = tab.rawValue
-            btn.addTarget(self, action: #selector(handleMainTap(_:)), for: .touchUpInside)
-            rowStack.addArrangedSubview(btn)
-            mainButtons.append(btn)
-        }
+        rebuildMainButtons()
 
         underlineBar.backgroundColor = .label
         underlineBar.layer.cornerRadius = 1.75
@@ -115,10 +112,10 @@ final class StockDetailStickyTabsView: UIView {
             mainRowContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             mainRowContainer.heightAnchor.constraint(equalToConstant: 46),
 
-            rowStack.topAnchor.constraint(equalTo: mainRowContainer.topAnchor),
-            rowStack.leadingAnchor.constraint(equalTo: mainRowContainer.leadingAnchor),
-            rowStack.trailingAnchor.constraint(equalTo: mainRowContainer.trailingAnchor),
-            rowStack.bottomAnchor.constraint(equalTo: mainRowContainer.bottomAnchor),
+            mainRowStack.topAnchor.constraint(equalTo: mainRowContainer.topAnchor),
+            mainRowStack.leadingAnchor.constraint(equalTo: mainRowContainer.leadingAnchor),
+            mainRowStack.trailingAnchor.constraint(equalTo: mainRowContainer.trailingAnchor),
+            mainRowStack.bottomAnchor.constraint(equalTo: mainRowContainer.bottomAnchor),
 
             subRowContainer.topAnchor.constraint(equalTo: mainRowContainer.bottomAnchor),
             subRowContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -155,13 +152,37 @@ final class StockDetailStickyTabsView: UIView {
         updateMainButtonTitles()
     }
 
+    func configureForETF(_ isETF: Bool) {
+        isETFMode = isETF
+        bottomSeparator.isHidden = isETF
+        visibleTabs = isETF ? [.dynamic, .holdings, .profile] : [.capital, .dynamic, .oneChart, .profile]
+        if isETF {
+            selectedDynamicSub = 0 // ETF 动态仅保留新闻/公告，默认选中新闻
+        }
+        rebuildMainButtons()
+        selectMainTab(isETF ? .dynamic : .capital, notify: false)
+    }
+
+    private func rebuildMainButtons() {
+        mainRowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        mainButtons.removeAll()
+        for tab in visibleTabs {
+            let btn = UIButton(type: .custom)
+            btn.tag = tab.rawValue
+            btn.addTarget(self, action: #selector(handleMainTap(_:)), for: .touchUpInside)
+            mainRowStack.addArrangedSubview(btn)
+            mainButtons.append(btn)
+        }
+    }
+
     func selectMainTab(_ tab: StockDetailMainTab, notify: Bool = true) {
-        selectedMainTab = tab
+        let resolvedTab = visibleTabs.contains(tab) ? tab : (visibleTabs.first ?? .dynamic)
+        selectedMainTab = resolvedTab
         updateMainButtonTitles()
         rebuildSubPills()
         setNeedsLayout()
         if notify {
-            onSelectMainTab?(tab)
+            onSelectMainTab?(resolvedTab)
         }
     }
 
@@ -177,17 +198,19 @@ final class StockDetailStickyTabsView: UIView {
                 : UIColor(red: 0.227, green: 0.227, blue: 0.235, alpha: 1) // #3A3A3C
         }
 
-        for (idx, btn) in mainButtons.enumerated() {
-            let isActive = idx == selectedMainTab.rawValue
+        for (tab, btn) in zip(visibleTabs, mainButtons) {
+            let isActive = tab == selectedMainTab
             let font = UIFont.systemFont(ofSize: 15, weight: isActive ? .bold : .regular)
             let textColor = isActive ? UIColor.label : inactiveColor
 
-            switch idx {
-            case 0:
+            switch tab {
+            case .capital:
                 btn.setAttributedTitle(NSAttributedString(string: "资金", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
-            case 1:
+            case .dynamic:
                 btn.setAttributedTitle(NSAttributedString(string: "动态", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
-            case 2:
+            case .holdings:
+                btn.setAttributedTitle(NSAttributedString(string: "持仓", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
+            case .oneChart:
                 let attr = NSMutableAttributedString()
                 let italicDesc = UIFont.systemFont(ofSize: 17.5, weight: .black).fontDescriptor.withSymbolicTraits(.traitItalic)
                 let oneFont = italicDesc.map { UIFont(descriptor: $0, size: 17.5) } ?? UIFont.italicSystemFont(ofSize: 17.5)
@@ -197,7 +220,7 @@ final class StockDetailStickyTabsView: UIView {
                 ]))
                 attr.append(NSAttributedString(string: "图看懂", attributes: [.font: font, .foregroundColor: textColor]))
                 btn.setAttributedTitle(attr, for: .normal)
-            default:
+            case .profile:
                 btn.setAttributedTitle(NSAttributedString(string: "简况", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
             }
         }
@@ -207,17 +230,19 @@ final class StockDetailStickyTabsView: UIView {
     private func updateActiveFolderShape() {
         let w = mainRowContainer.bounds.width
         let h = mainRowContainer.bounds.height
-        guard w > 0, h > 0 else { return }
+        guard w > 0, h > 0, !visibleTabs.isEmpty,
+              let activeIdx = visibleTabs.firstIndex(of: selectedMainTab)
+        else { return }
 
-        let count = CGFloat(StockDetailMainTab.allCases.count)
+        let count = CGFloat(visibleTabs.count)
         let tabW = w / count
-        let idx = CGFloat(selectedMainTab.rawValue)
+        let idx = CGFloat(activeIdx)
         let x0 = idx * tabW
         let x1 = x0 + tabW
         let r: CGFloat = 15
         let ear: CGFloat = 12
-        let hasLeftEar = selectedMainTab.rawValue > 0
-        let hasRightEar = selectedMainTab.rawValue < StockDetailMainTab.allCases.count - 1
+        let hasLeftEar = activeIdx > 0
+        let hasRightEar = activeIdx < visibleTabs.count - 1
 
         let path = UIBezierPath()
         if hasLeftEar {
@@ -251,14 +276,23 @@ final class StockDetailStickyTabsView: UIView {
         let selectedIdx: Int
         switch selectedMainTab {
         case .dynamic:
-            titles = ["新闻", "公告", "研报"]
+            titles = isETFMode ? ["新闻", "公告"] : ["新闻", "公告", "研报"]
+            if selectedDynamicSub >= titles.count {
+                selectedDynamicSub = 0
+            }
             selectedIdx = selectedDynamicSub
             subHeightConstraint.constant = 44
         case .profile:
-            titles = ["基本信息", "财务分析", "股本股东", "题材概念"]
-            selectedIdx = selectedProfileSub
-            subHeightConstraint.constant = 44
-        case .capital, .oneChart:
+            if isETFMode {
+                titles = []
+                selectedIdx = 0
+                subHeightConstraint.constant = 0
+            } else {
+                titles = ["基本信息", "财务分析", "股本股东", "题材概念"]
+                selectedIdx = selectedProfileSub
+                subHeightConstraint.constant = 44
+            }
+        case .capital, .oneChart, .holdings:
             titles = []
             selectedIdx = 0
             subHeightConstraint.constant = 0

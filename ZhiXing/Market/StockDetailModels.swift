@@ -453,3 +453,77 @@ struct StockOneChartSnapshot {
     let indexSimilarityPct: Double
     let valuationZoneText: String
 }
+
+// MARK: - ETF 持仓（前10大重仓个股）
+
+struct StockETFHoldingItem {
+    let code: String
+    let name: String
+    let marketCode: String
+    let weightPct: Double
+    let changePct: Double?
+    let weightChangeType: String
+    let weightChangePct: Double?
+    let linkedQuote: MarketQuote?
+}
+
+struct StockETFHoldingsSnapshot {
+    let reportDate: String
+    let holdings: [StockETFHoldingItem]
+
+    var top10WeightSum: Double {
+        holdings.prefix(10).reduce(0) { $0 + $1.weightPct }
+    }
+
+    var concentrationLabel: String {
+        let total = top10WeightSum
+        if total >= 60 { return "集中度较高" }
+        if total >= 30 { return "集中度适中" }
+        return "集中度较分散"
+    }
+}
+
+// MARK: - ETF 简况（业绩回顾 / 基金信息 / 基金经理 / 持仓分布）
+
+struct StockETFPeriodReturnItem {
+    let key: String // Z, Y, 3Y, 6Y, 1N, 2N, 3N, 5N, 10N, LN, JN
+    let shortLabel: String // 近1周
+    let fullLabel: String // 近一周
+    let returnPct: Double?
+    let peerAvgPct: Double?
+    let rank: Int?
+    let peerTotal: Int?
+
+    var ratingText: String? {
+        guard let r = rank, let t = peerTotal, t > 0 else { return nil }
+        let ratio = Double(r) / Double(t)
+        if ratio <= 0.25 { return "优秀" }
+        if ratio <= 0.50 { return "良好" }
+        if ratio <= 0.75 { return "一般" }
+        return "较差"
+    }
+}
+
+struct StockETFNavHistoryItem {
+    let date: String
+    let unitNav: Double
+    let accNav: Double
+    let dailyChangePct: Double?
+}
+
+struct StockETFProfileSnapshot {
+    let periodReturns: [StockETFPeriodReturnItem]
+    let navHistory: [StockETFNavHistoryItem]
+    let fullName: String
+    let establishDate: String
+    let investType: String
+    let latestSharesText: String
+    let latestScaleText: String
+    let fundCompany: String
+    let custodianBank: String
+    let managers: [FundManagerProfile]
+    let assetDate: String
+    let assetSlices: [FundAssetSlice]
+    let industryDate: String
+    let industries: [FundIndustryItem]
+}

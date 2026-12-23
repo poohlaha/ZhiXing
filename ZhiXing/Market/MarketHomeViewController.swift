@@ -208,6 +208,15 @@ final class MarketHomeViewController: UIViewController {
         watchBtn.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         watchBtn.addTarget(self, action: #selector(openWatchlist), for: .touchUpInside)
 
+        let monitorBtn = UIButton(type: .system)
+        monitorBtn.setImage(UIImage(systemName: "waveform.path.ecg", withConfiguration: iconConfig), for: .normal)
+        monitorBtn.tintColor = MarketTheme.primaryColor
+        monitorBtn.accessibilityLabel = "盯盘管理"
+        monitorBtn.translatesAutoresizingMaskIntoConstraints = false
+        monitorBtn.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        monitorBtn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        monitorBtn.addTarget(self, action: #selector(openFloatingMonitorManage), for: .touchUpInside)
+
         let searchBtn = UIButton(type: .system)
         searchBtn.setImage(UIImage(systemName: "magnifyingglass", withConfiguration: iconConfig), for: .normal)
         searchBtn.tintColor = .label
@@ -222,7 +231,7 @@ final class MarketHomeViewController: UIViewController {
         colorToggleButton.addTarget(self, action: #selector(toggleColorScheme), for: .touchUpInside)
         updateColorToggleIcon()
 
-        let rightStack = UIStackView(arrangedSubviews: [watchBtn, searchBtn, colorToggleButton])
+        let rightStack = UIStackView(arrangedSubviews: [watchBtn, monitorBtn, searchBtn, colorToggleButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = 4
@@ -2985,6 +2994,7 @@ final class MarketHomeViewController: UIViewController {
     }
 
     @objc private func openWatchlist() { pushVC(MarketStockWatchlistViewController()) }
+    @objc private func openFloatingMonitorManage() { pushVC(FloatingMonitorManageViewController()) }
     @objc private func openSearch() { pushVC(MarketSearchViewController()) }
     @objc private func openIndexManager() { pushVC(MarketIndexManagerViewController()) }
     private func openStockDetail(_ q: MarketQuote) { pushVC(MarketStockDetailViewController(quote: q)) }

@@ -197,27 +197,79 @@ final class MarketStore {
         quotaRemindFundIds.contains(fundId)
     }
 
+    private let quotaLastSnapshotKey = "zx_market_quota_last_snapshot_v1"
+
     func setQuotaRemindEnabled(_ enabled: Bool, fund: MarketQuote, quotaYuan: Int?) {
         var set = quotaRemindFundIds
+        var snaps = (UserDefaults.standard.dictionary(forKey: quotaLastSnapshotKey) as? [String: Int]) ?? [:]
         if enabled {
             set.insert(fund.id)
+            snaps[fund.id] = quotaYuan ?? -1
+            UserDefaults.standard.set(snaps, forKey: quotaLastSnapshotKey)
             requestNotificationAndRecord(fund: fund, quotaYuan: quotaYuan)
         } else {
             set.remove(fund.id)
+            snaps.removeValue(forKey: fund.id)
+            UserDefaults.standard.set(snaps, forKey: quotaLastSnapshotKey)
         }
         quotaRemindFundIds = set
+    }
+
+    /// 每次刷新基金实时数据时检查已订阅基金的额度/申购状态是否变更，若有变更立即推送系统通知栏通知 + 站内消息
+    func checkAndNotifyQuotaChange(fund: MarketQuote, newQuotaYuan: Int?) {
+        guard isQuotaRemindEnabled(for: fund.id) else { return }
+        var snaps = (UserDefaults.standard.dictionary(forKey: quotaLastSnapshotKey) as? [String: Int]) ?? [:]
+        let newVal = newQuotaYuan ?? -1
+        guard let oldVal = snaps[fund.id] else {
+            snaps[fund.id] = newVal
+            UserDefaults.standard.set(snaps, forKey: quotaLastSnapshotKey)
+            return
+        }
+        guard oldVal != newVal else { return }
+        snaps[fund.id] = newVal
+        UserDefaults.standard.set(snaps, forKey: quotaLastSnapshotKey)
+
+        func desc(_ v: Int) -> String {
+            if v == 0 { return "暂停申购" }
+            if v < 0 { return "开放不限额申购" }
+            return "单日限额 \(v) 元"
+        }
+
+        let title = "基金额度变动提醒"
+        let body = "「\(fund.name)（\(fund.code)）」申购状态已变更为：\(desc(newVal))（原：\(desc(oldVal))）。"
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(
+            identifier: "zx_quota_chg_\(fund.code)_\(Int(Date().timeIntervalSince1970))",
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        )
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+
+        _ = AppMessageDataStore.shared.addMessage(
+            sourceKey: "market_quota_chg_\(fund.id)_\(newVal)_\(Int(Date().timeIntervalSince1970))",
+            category: .system,
+            title: title,
+            body: body
+        )
     }
 
     private func requestNotificationAndRecord(fund: MarketQuote, quotaYuan: Int?) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
 
-        let limitDesc = quotaYuan.map { "\($0) 元" } ?? "不限额"
+        let limitDesc: String = {
+            guard let q = quotaYuan else { return "不限额" }
+            return q == 0 ? "暂停申购（开放买入时将通知您）" : "\(q) 元"
+        }()
         _ = AppMessageDataStore.shared.addMessage(
             sourceKey: "market_quota_\(fund.id)_\(Int(Date().timeIntervalSince1970))",
             category: .system,
             title: "已开启基金限额变动提醒",
-            body: "已订阅「\(fund.name)（\(fund.code)）」单日限额变动提醒，当前单日限额 \(limitDesc)。"
+            body: "已订阅「\(fund.name)（\(fund.code)）」申购额度变动提醒，当前状态：\(limitDesc)。"
         )
     }
 

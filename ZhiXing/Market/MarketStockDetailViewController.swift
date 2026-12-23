@@ -131,10 +131,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let stickyTabsView = StockDetailStickyTabsView()
     private var stickyTopConstraint: NSLayoutConstraint!
 
-    // 4 个 Tab 内容视图
+    // Tab 内容视图（个股：资金/动态/1图看懂/简况；ETF：动态/持仓/简况）
     private let tabContainer = UIView()
+    private var tabHostTopConstraint: NSLayoutConstraint!
+    private var tabHostLeadingConstraint: NSLayoutConstraint!
+    private var tabHostTrailingConstraint: NSLayoutConstraint!
     private let capitalTabView = StockCapitalTabView()
     private let dynamicTabView = StockDynamicTabView()
+    private let etfHoldingsTabView = StockETFHoldingsTabView()
+    private let etfProfileTabView = StockETFProfileTabView()
     private let oneChartTabView = StockOneChartTabView()
     private let profileTabView = StockProfileTabView()
 
@@ -209,6 +214,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if quote.isExchangeETF {
+            etfHoldingsTabView.refreshWatchBadges()
+        }
         liveTimer?.invalidate()
         let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
             guard let self, self.view.window != nil else { return }
@@ -248,7 +256,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         titleStack.alignment = .center
         titleStack.spacing = 1
 
-        navTitleLbl.text = "\(quote.name) \(quote.code)"
+        navTitleLbl.text = quote.name
         navTitleLbl.font = .systemFont(ofSize: 15.5, weight: .bold)
         navTitleLbl.textColor = .label
 
@@ -291,6 +299,13 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         let upperBlock = buildUpperQuoteAndChartBlock()
         contentStack.addArrangedSubview(upperBlock)
 
+        // 配置吸顶 Tab（ETF 仅显示 动态/持仓/简况，默认选中动态-新闻）
+        stickyTabsView.configureForETF(quote.isExchangeETF)
+        dynamicTabView.isETFMode = quote.isExchangeETF
+        if quote.isExchangeETF {
+            dynamicTabView.selectSubTab(0)
+        }
+
         // 吸顶占位视图
         stickyPlaceholder.backgroundColor = .clear
         stickyPlaceholder.translatesAutoresizingMaskIntoConstraints = false
@@ -298,23 +313,26 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         stickyPlaceholderHeight.isActive = true
         contentStack.addArrangedSubview(stickyPlaceholder)
 
-        // 4 Tab 内容区（使用垂直 StackView，隐藏非激活 Tab 时高度自动收起无约束冲突）
-        tabContainer.backgroundColor = MarketTheme.pageBackground
+        // Tab 内容区（使用垂直 StackView，隐藏非激活 Tab 时高度自动收起无约束冲突）
+        tabContainer.backgroundColor = Self.softTabContainerBg
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(tabContainer)
 
-        let tabHostStack = UIStackView(arrangedSubviews: [capitalTabView, dynamicTabView, oneChartTabView, profileTabView])
+        let tabHostStack = UIStackView(arrangedSubviews: [capitalTabView, dynamicTabView, etfHoldingsTabView, etfProfileTabView, oneChartTabView, profileTabView])
         tabHostStack.axis = .vertical
         tabHostStack.spacing = 0
         tabHostStack.translatesAutoresizingMaskIntoConstraints = false
         tabContainer.addSubview(tabHostStack)
+        tabHostTopConstraint = tabHostStack.topAnchor.constraint(equalTo: tabContainer.topAnchor, constant: 12)
+        tabHostLeadingConstraint = tabHostStack.leadingAnchor.constraint(equalTo: tabContainer.leadingAnchor, constant: 12)
+        tabHostTrailingConstraint = tabHostStack.trailingAnchor.constraint(equalTo: tabContainer.trailingAnchor, constant: -12)
         NSLayoutConstraint.activate([
-            tabHostStack.topAnchor.constraint(equalTo: tabContainer.topAnchor, constant: 12),
-            tabHostStack.leadingAnchor.constraint(equalTo: tabContainer.leadingAnchor, constant: 12),
-            tabHostStack.trailingAnchor.constraint(equalTo: tabContainer.trailingAnchor, constant: -12),
+            tabHostTopConstraint,
+            tabHostLeadingConstraint,
+            tabHostTrailingConstraint,
             tabHostStack.bottomAnchor.constraint(equalTo: tabContainer.bottomAnchor, constant: -24),
         ])
-        showTabPane(.capital)
+        showTabPane(quote.isExchangeETF ? .dynamic : .capital)
 
         // 浮动吸顶双行 Tab（叠在 scrollView 之上）
         stickyTabsView.translatesAutoresizingMaskIntoConstraints = false
@@ -341,13 +359,16 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         pankouTopConstraint = pankouDropdown.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56)
         ahTopConstraint = ahDropdown.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56)
 
-        scrollBottomToBarConstraint = scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor)
+        scrollBottomToBarConstraint = scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         scrollBottomToViewConstraint = scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        scrollView.contentInset.bottom = 72
+        scrollView.verticalScrollIndicatorInsets.bottom = 72
 
         NSLayoutConstraint.activate([
-            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            bottomBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+            bottomBar.heightAnchor.constraint(equalToConstant: 62),
 
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -366,7 +387,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             quickMarketPopup.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             quickMarketPopup.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             quickMarketPopup.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            quickMarketPopup.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            quickMarketPopup.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -8),
 
             pankouTopConstraint,
             pankouDropdown.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1047,36 +1068,40 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         chartAreaRow.spacing = 8
         stack.addArrangedSubview(chartAreaRow)
 
-        // 6. 相关板块横滑条
-        let boardScroll = UIScrollView()
-        boardScroll.showsHorizontalScrollIndicator = false
-        boardScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        relatedBoardsStack.axis = .horizontal
-        relatedBoardsStack.spacing = 8
-        relatedBoardsStack.alignment = .center
-        relatedBoardsStack.translatesAutoresizingMaskIntoConstraints = false
-        boardScroll.addSubview(relatedBoardsStack)
-        NSLayoutConstraint.activate([
-            relatedBoardsStack.topAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.topAnchor),
-            relatedBoardsStack.bottomAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.bottomAnchor),
-            relatedBoardsStack.leadingAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.leadingAnchor),
-            relatedBoardsStack.trailingAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.trailingAnchor),
-            relatedBoardsStack.heightAnchor.constraint(equalTo: boardScroll.frameLayoutGuide.heightAnchor),
-        ])
-        stack.addArrangedSubview(boardScroll)
+        // 6. 相关板块横滑条（ETF 不显示相关板块）
+        if !quote.isExchangeETF {
+            let boardScroll = UIScrollView()
+            boardScroll.showsHorizontalScrollIndicator = false
+            boardScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            relatedBoardsStack.axis = .horizontal
+            relatedBoardsStack.spacing = 8
+            relatedBoardsStack.alignment = .center
+            relatedBoardsStack.translatesAutoresizingMaskIntoConstraints = false
+            boardScroll.addSubview(relatedBoardsStack)
+            NSLayoutConstraint.activate([
+                relatedBoardsStack.topAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.topAnchor),
+                relatedBoardsStack.bottomAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.bottomAnchor),
+                relatedBoardsStack.leadingAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.leadingAnchor),
+                relatedBoardsStack.trailingAnchor.constraint(equalTo: boardScroll.contentLayoutGuide.trailingAnchor),
+                relatedBoardsStack.heightAnchor.constraint(equalTo: boardScroll.frameLayoutGuide.heightAnchor),
+            ])
+            stack.addArrangedSubview(boardScroll)
+        }
 
         return container
     }
 
     private func setupBottomBar() {
         bottomBar.backgroundColor = MarketTheme.cardBackground
+        bottomBar.layer.cornerRadius = 31
+        bottomBar.layer.borderWidth = 0.5
+        bottomBar.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
+        bottomBar.layer.shadowColor = UIColor.black.cgColor
+        bottomBar.layer.shadowOpacity = 0.10
+        bottomBar.layer.shadowOffset = CGSize(width: 0, height: 4)
+        bottomBar.layer.shadowRadius = 12
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
-
-        let topSep = UIView()
-        topSep.backgroundColor = .separator
-        topSep.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.addSubview(topSep)
 
         // 左下：行业板块快捷弹层触发
         bottomSectorChev.text = "⌃"
@@ -1105,19 +1130,67 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         watchBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .semibold)
         watchBtn.setTitleColor(.white, for: .normal)
         watchBtn.backgroundColor = MarketTheme.primaryColor
-        watchBtn.layer.cornerRadius = 19
-        watchBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        watchBtn.layer.cornerRadius = 21
+        watchBtn.heightAnchor.constraint(equalToConstant: 42).isActive = true
         watchBtn.setContentHuggingPriority(.defaultLow, for: .horizontal)
         watchBtn.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         watchBtn.addTarget(self, action: #selector(toggleWatch), for: .touchUpInside)
 
-        // 右侧：刷新按钮
+        // 提醒按钮（复用编辑分组中的铃铛图标与提醒设置页）
+        let alertBtn = UIButton(type: .system)
+        var alertCfg = UIButton.Configuration.plain()
+        let hasAlert = MarketStore.shared.stockPriceAlert(for: quote.id)?.hasAnyRule == true
+        alertCfg.image = UIImage(
+            systemName: hasAlert ? "bell.fill" : "bell",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        )
+        alertCfg.title = "提醒"
+        alertCfg.imagePlacement = .top
+        alertCfg.imagePadding = 3
+        alertCfg.contentInsets = .zero
+        alertCfg.baseForegroundColor = hasAlert ? MarketTheme.primaryColor : .secondaryLabel
+        alertCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 10.5, weight: .medium)
+            return out
+        }
+        alertBtn.configuration = alertCfg
+        alertBtn.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        alertBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let vc = MarketStockAlertSheetViewController(quote: self.quote)
+            vc.onSaved = { [weak alertBtn, weak self] in
+                guard let self, let alertBtn else { return }
+                let active = MarketStore.shared.stockPriceAlert(for: self.quote.id)?.hasAnyRule == true
+                var cfg = alertBtn.configuration
+                cfg?.image = UIImage(
+                    systemName: active ? "bell.fill" : "bell",
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+                )
+                cfg?.baseForegroundColor = active ? MarketTheme.primaryColor : .secondaryLabel
+                alertBtn.configuration = cfg
+            }
+            self.navigationController?.pushViewController(vc, animated: true)
+        }, for: .touchUpInside)
+
+        // 右侧：刷新按钮（与提醒按钮图标、字号、间距完全一致）
         let refreshBtn = UIButton(type: .system)
-        refreshBtn.setTitle("↻\n刷新", for: .normal)
-        refreshBtn.titleLabel?.numberOfLines = 2
-        refreshBtn.titleLabel?.textAlignment = .center
-        refreshBtn.titleLabel?.font = .systemFont(ofSize: 10.5, weight: .medium)
-        refreshBtn.setTitleColor(.secondaryLabel, for: .normal)
+        var refreshCfg = UIButton.Configuration.plain()
+        refreshCfg.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        )
+        refreshCfg.title = "刷新"
+        refreshCfg.imagePlacement = .top
+        refreshCfg.imagePadding = 3
+        refreshCfg.contentInsets = .zero
+        refreshCfg.baseForegroundColor = .secondaryLabel
+        refreshCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 10.5, weight: .medium)
+            return out
+        }
+        refreshBtn.configuration = refreshCfg
         refreshBtn.widthAnchor.constraint(equalToConstant: 42).isActive = true
         refreshBtn.addTarget(self, action: #selector(manualRefresh), for: .touchUpInside)
 
@@ -1134,7 +1207,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         collapseBottomBtn.isHidden = true
         collapseBottomBtn.addTarget(self, action: #selector(collapseBottomBarTapped), for: .touchUpInside)
 
-        let barStack = UIStackView(arrangedSubviews: [leftSectorStack, watchBtn, refreshBtn, collapseBottomBtn])
+        let barStack = UIStackView(arrangedSubviews: [leftSectorStack, watchBtn, alertBtn, refreshBtn, collapseBottomBtn])
         barStack.axis = .horizontal
         barStack.alignment = .center
         barStack.spacing = 10
@@ -1160,15 +1233,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         view.addSubview(expandBottomBarBtn)
 
         NSLayoutConstraint.activate([
-            topSep.topAnchor.constraint(equalTo: bottomBar.topAnchor),
-            topSep.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
-            topSep.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
-            topSep.heightAnchor.constraint(equalToConstant: 0.5),
-
-            barStack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 8),
-            barStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 14),
-            barStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
-            barStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            barStack.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            barStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 16),
+            barStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -16),
 
             expandBottomBarBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             expandBottomBarBtn.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
@@ -1199,6 +1266,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         isBottomBarCollapsed = collapsed
         scrollBottomToBarConstraint.isActive = !collapsed
         scrollBottomToViewConstraint.isActive = collapsed
+        scrollView.contentInset.bottom = collapsed ? 0 : 72
+        scrollView.verticalScrollIndicatorInsets.bottom = collapsed ? 0 : 72
         bottomBar.isHidden = collapsed
         expandBottomBarBtn.isHidden = !collapsed
         if animated {
@@ -1247,6 +1316,28 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         dynamicTabView.onOpenURL = { [weak self] _, urlStr in
             self?.openWebPage(urlStr)
+        }
+
+        etfHoldingsTabView.onSelectHolding = { [weak self] targetQuote in
+            self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: targetQuote), animated: true)
+        }
+
+        etfProfileTabView.onOpenPerformanceMore = { [weak self] initialTab, snap in
+            self?.navigationController?.pushViewController(
+                StockETFPerformanceFullViewController(initialTab: initialTab, snapshot: snap),
+                animated: true
+            )
+        }
+
+        etfProfileTabView.onSelectManager = { [weak self] mgr in
+            self?.navigationController?.pushViewController(
+                FundManagerDetailViewController(manager: mgr),
+                animated: true
+            )
+        }
+
+        etfProfileTabView.onShowRankInfo = { [weak self] investType in
+            self?.presentRankInfoModal(investType: investType)
         }
 
         profileTabView.onOpenMainBizInfo = { [weak self] in
@@ -1320,11 +1411,18 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         quickMarketPopup.onSelectItem = { [weak self] item in
             guard let self else { return }
             self.updateBottomSectorButton(name: item.name, pct: item.changePct)
-            if let idx = self.quickMarketItems.firstIndex(where: { $0.key == item.key }), item.points.isEmpty {
+            if let idx = self.quickMarketItems.firstIndex(where: { $0.key == item.key }) {
                 StockDetailService.shared.fetchQuickMarketItem(secID: item.secID, fallbackName: item.name) { [weak self] price, chg, pct, pre, pts in
-                    guard let self else { return }
+                    guard let self, idx < self.quickMarketItems.count else { return }
+                    self.quickMarketItems[idx].price = price
+                    self.quickMarketItems[idx].change = chg
+                    self.quickMarketItems[idx].changePct = pct
+                    self.quickMarketItems[idx].prevClose = pre
+                    self.quickMarketItems[idx].points = pts
                     self.quickMarketPopup.updateItem(at: idx, price: price, change: chg, pct: pct, prevClose: pre, points: pts)
-                    self.updateBottomSectorButton(name: item.name, pct: pct)
+                    if self.bottomSectorNameLbl.text == item.name {
+                        self.updateBottomSectorButton(name: item.name, pct: pct)
+                    }
                 }
             }
         }
@@ -1338,9 +1436,11 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         if y > 76 {
             let color = MarketTheme.changeColor(for: quote.changePercent)
             navSubLbl.text = "\(quote.formattedPrice)  \(MarketTheme.formatSigned(quote.change))  \(MarketTheme.formatPercent(quote.changePercent))"
+            navSubLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
             navSubLbl.textColor = color
         } else {
             navSubLbl.text = quote.statusText
+            navSubLbl.font = .systemFont(ofSize: 11, weight: .regular)
             navSubLbl.textColor = .secondaryLabel
         }
     }
@@ -1351,11 +1451,102 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         stickyTopConstraint.constant = targetTop
     }
 
+    private static var softTabContainerBg: UIColor {
+        UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? MarketTheme.pageBackground
+                : UIColor(red: 0.973, green: 0.976, blue: 0.984, alpha: 1) // #F8F9FB 浅灰底色
+        }
+    }
+
     private func showTabPane(_ tab: StockDetailMainTab) {
         capitalTabView.isHidden = tab != .capital
         dynamicTabView.isHidden = tab != .dynamic
+        etfHoldingsTabView.isHidden = tab != .holdings
         oneChartTabView.isHidden = tab != .oneChart
-        profileTabView.isHidden = tab != .profile
+        let isETFProfile = quote.isExchangeETF && tab == .profile
+        etfProfileTabView.isHidden = !isETFProfile
+        profileTabView.isHidden = !(!quote.isExchangeETF && tab == .profile)
+
+        // ETF 简况与持仓均通栏无缝衔接在 Tab 下方，无顶部灰缝（对齐图2）
+        let isETFSeamless = quote.isExchangeETF && (tab == .profile || tab == .holdings)
+        tabHostTopConstraint.constant = isETFSeamless ? 0 : 10
+        tabHostLeadingConstraint.constant = isETFSeamless ? 0 : 12
+        tabHostTrailingConstraint.constant = isETFSeamless ? 0 : -12
+        tabContainer.backgroundColor = isETFSeamless ? MarketTheme.cardBackground : Self.softTabContainerBg
+    }
+
+    private func presentRankInfoModal(investType: String) {
+        let host = navigationController?.view ?? view!
+        let overlay = UIView()
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        overlay.alpha = 0
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(overlay)
+
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 16
+        card.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(card)
+
+        let text = "平台采用最新的同类业绩排名，按照证监会一级分类或者在原一级分类基础上按照资产维度向下细分，在同一维度内进行对比。本基金所在分类为：\(investType)。"
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 5
+        let msgLbl = UILabel()
+        msgLbl.numberOfLines = 0
+        msgLbl.attributedText = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: 13),
+            .foregroundColor: UIColor.label,
+            .paragraphStyle: para,
+        ])
+        msgLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let okBtn = UIButton(type: .system)
+        okBtn.setTitle("我知道了", for: .normal)
+        okBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .semibold)
+        okBtn.setTitleColor(.white, for: .normal)
+        okBtn.backgroundColor = MarketTheme.primaryColor
+        okBtn.layer.cornerRadius = 20
+        okBtn.translatesAutoresizingMaskIntoConstraints = false
+        okBtn.addAction(UIAction { _ in
+            UIView.animate(withDuration: 0.18, animations: { overlay.alpha = 0 }) { _ in
+                overlay.removeFromSuperview()
+            }
+        }, for: .touchUpInside)
+
+        card.addSubview(msgLbl)
+        card.addSubview(okBtn)
+
+        overlay.addGestureRecognizer(ClosureTapGesture {
+            UIView.animate(withDuration: 0.18, animations: { overlay.alpha = 0 }) { _ in
+                overlay.removeFromSuperview()
+            }
+        })
+        card.addGestureRecognizer(ClosureTapGesture {})
+
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+
+            card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            card.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 38),
+            card.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -38),
+
+            msgLbl.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
+            msgLbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            msgLbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+
+            okBtn.topAnchor.constraint(equalTo: msgLbl.bottomAnchor, constant: 20),
+            okBtn.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 28),
+            okBtn.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -28),
+            okBtn.heightAnchor.constraint(equalToConstant: 40),
+            okBtn.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
+        ])
+
+        UIView.animate(withDuration: 0.2) { overlay.alpha = 1 }
     }
 
     // MARK: - 菜单与图表交互
@@ -2205,6 +2396,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         func makeField(_ prefix: String, _ val: String, attrs: [NSAttributedString.Key: Any], align: NSTextAlignment = .left) -> UILabel {
             let l = UILabel()
             l.textAlignment = align
+            l.adjustsFontSizeToFitWidth = true
+            l.minimumScaleFactor = 0.78
             let a = NSMutableAttributedString()
             if !prefix.isEmpty { a.append(NSAttributedString(string: prefix, attributes: grayAttrs)) }
             a.append(NSAttributedString(string: val, attributes: attrs))
@@ -2219,16 +2412,22 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             let base = mainChart.prevClose > 0 ? mainChart.prevClose : (quote.prevClose > 0 ? quote.prevClose : c.open)
             let diff = c.close - base
             let pct = base > 0 ? (diff / base) * 100.0 : 0
-            let row = UIStackView(arrangedSubviews: [
-                makeField("", c.date, attrs: grayAttrs, align: .left),
-                makeField("价 ", String(format: priceFmt, c.close), attrs: changeAttrs(for: diff)),
-                makeField("幅 ", MarketTheme.formatPercent(pct), attrs: changeAttrs(for: diff)),
-                makeField("额 ", MarketTheme.formatSigned(diff, decimals: quote.priceDecimals), attrs: changeAttrs(for: diff)),
-                makeField("量 ", volStr, attrs: blackAttrs, align: .right),
-            ])
+            let timeLbl = makeField("", c.date, attrs: grayAttrs, align: .left)
+            timeLbl.setContentHuggingPriority(.required, for: .horizontal)
+            timeLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let priceLbl = makeField("价 ", String(format: priceFmt, c.close), attrs: changeAttrs(for: diff))
+            priceLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let pctLbl = makeField("幅 ", MarketTheme.formatPercent(pct), attrs: changeAttrs(for: diff))
+            let diffLbl = makeField("额 ", MarketTheme.formatSigned(diff, decimals: quote.priceDecimals), attrs: changeAttrs(for: diff))
+            let volLbl = makeField("量 ", volStr, attrs: blackAttrs, align: .right)
+            volLbl.setContentHuggingPriority(.required, for: .horizontal)
+
+            let row = UIStackView(arrangedSubviews: [timeLbl, priceLbl, pctLbl, diffLbl, UIView(), volLbl])
             row.axis = .horizontal
-            row.distribution = .fillEqually
-            row.spacing = 2
+            row.distribution = .fill
+            row.spacing = 6
             row.alignment = .center
             crosshairStack.addArrangedSubview(row)
         } else {
@@ -2399,17 +2598,25 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func setupQuickMarketDefaults() {
-        let indCode = pankou?.industryCode ?? "90.BK0448"
-        let indName = pankou?.industryName ?? "所属行业"
-        quickMarketItems = [
-            QuickMarketPopupItem(key: "sector", tabTitle: "行业板块", name: indName, secID: indCode, price: 0, change: 0, changePct: pankou?.industryChangePct ?? 0, prevClose: 0, points: []),
+        let indCode = pankou?.industryCode ?? ""
+        let indName = pankou?.industryName ?? ""
+        let hasValidSector = !quote.isExchangeETF && !indCode.isEmpty && !indName.isEmpty && indName != "所属行业"
+        var items: [QuickMarketPopupItem] = []
+        if hasValidSector {
+            items.append(QuickMarketPopupItem(key: "sector", tabTitle: "行业板块", name: indName, secID: indCode, price: 0, change: 0, changePct: pankou?.industryChangePct ?? 0, prevClose: 0, points: []))
+        }
+        items.append(contentsOf: [
             QuickMarketPopupItem(key: "sh", tabTitle: "上证指数", name: "上证指数", secID: "1.000001", price: 0, change: 0, changePct: 0, prevClose: 0, points: []),
             QuickMarketPopupItem(key: "sz", tabTitle: "深证成指", name: "深证成指", secID: "0.399001", price: 0, change: 0, changePct: 0, prevClose: 0, points: []),
             QuickMarketPopupItem(key: "cyb", tabTitle: "创业板指", name: "创业板指", secID: "0.399006", price: 0, change: 0, changePct: 0, prevClose: 0, points: []),
             QuickMarketPopupItem(key: "kc50", tabTitle: "科创50", name: "科创50", secID: "1.000688", price: 0, change: 0, changePct: 0, prevClose: 0, points: []),
             QuickMarketPopupItem(key: "bz50", tabTitle: "北证50", name: "北证50", secID: "0.899050", price: 0, change: 0, changePct: 0, prevClose: 0, points: []),
-        ]
+        ])
+        quickMarketItems = items
         quickMarketPopup.configure(items: quickMarketItems)
+        if !hasValidSector, (bottomSectorNameLbl.text ?? "").isEmpty || bottomSectorNameLbl.text == "所属行业" {
+            bottomSectorNameLbl.text = "上证指数"
+        }
     }
 
     private func toggleQuickMarketPopup() {
@@ -2499,33 +2706,57 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             }
             self.syncGlobalIndexPrevCloseIfNeeded(detail)
             self.renderQuoteHeader()
-            self.updateBottomSectorButton(name: detail.industryName, pct: detail.industryChangePct)
-            self.setupQuickMarketDefaults()
-            StockDetailService.shared.fetchRelatedBoards(for: self.quote, industryName: detail.industryName) { [weak self] boards in
-                self?.renderRelatedBoards(boards)
-            }
-            if detail.isLive {
-                StockDetailService.shared.fetchCapitalFlow(for: self.quote, pankou: detail) { [weak self] cap in
+            if self.quote.isExchangeETF || detail.industryName.isEmpty || detail.industryName == "所属行业" || (detail.industryCode ?? "").isEmpty {
+                self.setupQuickMarketDefaults()
+                StockDetailService.shared.fetchQuickMarketItem(secID: "1.000001", fallbackName: "上证指数") { [weak self] price, chg, pct, pre, pts in
                     guard let self else { return }
-                    self.capitalSnapshot = cap
-                    self.capitalTabView.configure(snapshot: cap)
-                    self.rebuildOneChart()
+                    self.updateBottomSectorButton(name: "上证指数", pct: pct)
+                    if let idx = self.quickMarketItems.firstIndex(where: { $0.secID == "1.000001" }) {
+                        self.quickMarketPopup.updateItem(at: idx, price: price, change: chg, pct: pct, prevClose: pre, points: pts)
+                    }
+                }
+            } else {
+                self.updateBottomSectorButton(name: detail.industryName, pct: detail.industryChangePct)
+                self.setupQuickMarketDefaults()
+            }
+            if !self.quote.isExchangeETF {
+                StockDetailService.shared.fetchRelatedBoards(for: self.quote, industryName: detail.industryName) { [weak self] boards in
+                    self?.renderRelatedBoards(boards)
+                }
+                if detail.isLive {
+                    StockDetailService.shared.fetchCapitalFlow(for: self.quote, pankou: detail) { [weak self] cap in
+                        guard let self else { return }
+                        self.capitalSnapshot = cap
+                        self.capitalTabView.configure(snapshot: cap)
+                        self.rebuildOneChart()
+                    }
                 }
             }
         }
 
-        StockDetailService.shared.fetchCapitalFlow(for: quote, pankou: pankou) { [weak self] cap in
-            guard let self else { return }
-            self.capitalSnapshot = cap
-            self.capitalTabView.configure(snapshot: cap)
-            self.rebuildOneChart()
-        }
+        if quote.isExchangeETF {
+            etfHoldingsTabView.setLoading()
+            StockDetailService.shared.fetchETFHoldings(for: quote) { [weak self] snap in
+                self?.etfHoldingsTabView.configure(snapshot: snap)
+            }
+            etfProfileTabView.setLoading()
+            StockDetailService.shared.fetchETFProfile(for: quote) { [weak self] snap in
+                self?.etfProfileTabView.configure(snapshot: snap)
+            }
+        } else {
+            StockDetailService.shared.fetchCapitalFlow(for: quote, pankou: pankou) { [weak self] cap in
+                guard let self else { return }
+                self.capitalSnapshot = cap
+                self.capitalTabView.configure(snapshot: cap)
+                self.rebuildOneChart()
+            }
 
-        StockDetailService.shared.fetchProfileSnapshot(for: quote, pankou: pankou) { [weak self] prof in
-            guard let self else { return }
-            self.profileSnapshot = prof
-            self.profileTabView.configure(snapshot: prof)
-            self.rebuildOneChart()
+            StockDetailService.shared.fetchProfileSnapshot(for: quote, pankou: pankou) { [weak self] prof in
+                guard let self else { return }
+                self.profileSnapshot = prof
+                self.profileTabView.configure(snapshot: prof)
+                self.rebuildOneChart()
+            }
         }
 
         StockDetailService.shared.fetchDynamicData(for: quote) { [weak self] news, anns, reports, stats in

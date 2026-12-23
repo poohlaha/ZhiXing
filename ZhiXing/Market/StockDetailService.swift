@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UIKit
 
 /// 股票深度详情实时数据服务（对接东方财富公开行情 / 资金流 / 公告 / 研报 / F10 接口）
 final class StockDetailService {
@@ -23,10 +24,10 @@ final class StockDetailService {
         session = URLSession(configuration: config)
     }
 
-    private func makeRequest(url: URL) -> URLRequest {
+    private func makeRequest(url: URL, referer: String = "https://quote.eastmoney.com/") -> URLRequest {
         var req = URLRequest(url: url)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+        req.setValue(referer, forHTTPHeaderField: "Referer")
         return req
     }
 
@@ -3348,41 +3349,102 @@ final class StockDetailService {
         }.resume()
     }
 
-    /// 底部「通信设备 ⌃」弹层单条实时行情 + 分时曲线
+    /// 底部「上证指数 / 行业板块 ⌃」弹层单条实时行情 + 分时曲线（A股大盘指数优先直连腾讯 ifzq.gtimg.cn，板块及其他走东财）
     func fetchQuickMarketItem(secID: String, fallbackName _: String, completion: @escaping (Double, Double, Double, Double, [MarketCandle]) -> Void) {
-        guard let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&secid=\(secID)") else {
+        let eastmoneyFetch: () -> Void = { [weak self] in
+            guard let self,
+                  let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&secid=\(secID)")
+            else { return }
+            self.session.zxDataTask(with: self.makeRequest(url: url)) { [weak self] data, _, _ in
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataObj = root["data"] as? [String: Any],
+                      let trends = dataObj["trends"] as? [String],
+                      !trends.isEmpty
+                else { return }
+
+                let preClose = self.num(dataObj["preClose"]) ?? 0
+                let parsed: [MarketCandle] = trends.compactMap { line in
+                    let p = line.components(separatedBy: ",")
+                    guard p.count >= 6, let c = Double(p[2]), c > 0 else { return nil }
+                    return MarketCandle(
+                        date: p[0].components(separatedBy: " ").last ?? p[0],
+                        open: Double(p[1]) ?? c,
+                        close: c,
+                        high: Double(p[3]) ?? c,
+                        low: Double(p[4]) ?? c,
+                        volume: Double(p[5]) ?? 0
+                    )
+                }
+                guard let last = parsed.last else { return }
+                let base = preClose > 0 ? preClose : (parsed.first?.open ?? last.close)
+                let change = last.close - base
+                let pct = base > 0 ? (change / base) * 100.0 : 0
+                DispatchQueue.main.async {
+                    completion(last.close, change, pct, base, parsed)
+                }
+            }.resume()
+        }
+
+        let tcMap: [String: String] = [
+            "1.000001": "sh000001",
+            "0.399001": "sz399001",
+            "0.399006": "sz399006",
+            "1.000688": "sh000688",
+            "0.899050": "bj899050",
+        ]
+        if let tcSym = tcMap[secID],
+           let tcURL = URL(string: "https://ifzq.gtimg.cn/appstock/app/minute/query?code=\(tcSym)")
+        {
+            session.zxDataTask(with: tcURL) { [weak self] tData, _, _ in
+                guard let self,
+                      let tData,
+                      let root = try? JSONSerialization.jsonObject(with: tData) as? [String: Any],
+                      let d = root["data"] as? [String: Any],
+                      let symObj = d[tcSym] as? [String: Any],
+                      let dataObj = symObj["data"] as? [String: Any],
+                      let lines = dataObj["data"] as? [String],
+                      !lines.isEmpty
+                else {
+                    eastmoneyFetch()
+                    return
+                }
+                var preClose: Double = 0
+                if let qt = symObj["qt"] as? [String: Any],
+                   let arr = qt[tcSym] as? [Any],
+                   arr.count > 4
+                {
+                    preClose = self.num(arr[4]) ?? 0
+                }
+                var prevCumVol: Double = 0
+                var prevPrice: Double = preClose
+                let parsed: [MarketCandle] = lines.compactMap { line in
+                    let p = line.components(separatedBy: " ")
+                    guard p.count >= 2, let c = Double(p[1]), c > 0 else { return nil }
+                    let hhmm = p[0].count == 4 ? "\(p[0].prefix(2)):\(p[0].suffix(2))" : p[0]
+                    let cumVol = p.count >= 3 ? (Double(p[2]) ?? prevCumVol) : prevCumVol
+                    let deltaVol = max(0, cumVol - prevCumVol)
+                    prevCumVol = cumVol
+                    let openP = prevPrice > 0 ? prevPrice : c
+                    prevPrice = c
+                    return MarketCandle(date: hhmm, open: openP, close: c, high: max(openP, c), low: min(openP, c), volume: deltaVol)
+                }
+                guard let last = parsed.last else {
+                    eastmoneyFetch()
+                    return
+                }
+                let base = preClose > 0 ? preClose : (parsed.first?.open ?? last.close)
+                let change = last.close - base
+                let pct = base > 0 ? (change / base) * 100.0 : 0
+                DispatchQueue.main.async {
+                    completion(last.close, change, pct, base, parsed)
+                }
+            }.resume()
             return
         }
-        session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
-            guard let self,
-                  let data,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let dataObj = root["data"] as? [String: Any],
-                  let trends = dataObj["trends"] as? [String],
-                  !trends.isEmpty
-            else { return }
 
-            let preClose = self.num(dataObj["preClose"]) ?? 0
-            let parsed: [MarketCandle] = trends.compactMap { line in
-                let p = line.components(separatedBy: ",")
-                guard p.count >= 6, let c = Double(p[2]), c > 0 else { return nil }
-                return MarketCandle(
-                    date: p[0].components(separatedBy: " ").last ?? p[0],
-                    open: Double(p[1]) ?? c,
-                    close: c,
-                    high: Double(p[3]) ?? c,
-                    low: Double(p[4]) ?? c,
-                    volume: Double(p[5]) ?? 0
-                )
-            }
-            guard let last = parsed.last else { return }
-            let base = preClose > 0 ? preClose : (parsed.first?.open ?? last.close)
-            let change = last.close - base
-            let pct = base > 0 ? (change / base) * 100.0 : 0
-            DispatchQueue.main.async {
-                completion(last.close, change, pct, base, parsed)
-            }
-        }.resume()
+        eastmoneyFetch()
     }
 
     // MARK: - 4. 资金 Tab（分时主力 + 20日趋势）
@@ -3460,8 +3522,81 @@ final class StockDetailService {
         var reports: [StockDynamicArticle] = []
         var newsItems: [StockDynamicArticle] = []
 
-        // 公告接口（东财 np-anotice-stock）
-        if let url = URL(string: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=12&page_index=1&ann_type=A&stock_list=\(code)&f_node=0&s_node=0") {
+        // 公告接口（ETF 走天天基金 F10 多分类公告接口，个股走东财 np-anotice-stock）
+        if quote.isExchangeETF {
+            let annLock = NSLock()
+            var seenIDs = Set<String>()
+            var rawETFAnns: [(sortDate: String, article: StockDynamicArticle)] = []
+            let queries: [(type: Int, pageSize: Int)] = [
+                (0, 30), // 全部（含风险提示/其他）
+                (1, 15), // 发行运作 / 基金合同 / 招募说明书
+                (3, 12), // 定期报告
+                (4, 10), // 人事/重大公告
+                (5, 10), // 申购赎回/其他
+            ]
+
+            func classifyETFAnnouncement(title: String, newCat: String) -> String {
+                if title.contains("发售") || title.contains("发行") || title.contains("上市交易") || title.contains("募集") || title.contains("基金合同生效") || title.contains("份额折算") {
+                    return "产品发行"
+                }
+                if title.contains("风险提示") || title.contains("溢价") || title.contains("停复牌") || title.contains("停牌") || title.contains("复牌") {
+                    return "风险提示"
+                }
+                if title.contains("基金合同") || title.contains("招募说明书") || title.contains("产品资料概要") || title.contains("托管协议") {
+                    return "基金合同"
+                }
+                if newCat == "3" || title.contains("季度报告") || title.contains("中期报告") || title.contains("年度报告") || title.contains("季报") || title.contains("年报") {
+                    return "定期报告"
+                }
+                if newCat == "4" || newCat == "2" || title.contains("基金经理") || title.contains("任免") || title.contains("分红") || title.contains("持有人大会") || title.contains("费率") || title.contains("更名") || title.contains("变更") || title.contains("重大") {
+                    return "重大公告"
+                }
+                if newCat == "1" {
+                    return "基金合同"
+                }
+                return "其他"
+            }
+
+            for q in queries {
+                guard let url = URL(string: "https://api.fund.eastmoney.com/f10/JJGG?fundcode=\(code)&pageIndex=1&pageSize=\(q.pageSize)&type=\(q.type)") else { continue }
+                group.enter()
+                session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let list = root["Data"] as? [[String: Any]]
+                    else { return }
+                    annLock.lock()
+                    for row in list {
+                        guard let title = row["TITLE"] as? String, !title.isEmpty else { continue }
+                        let annId = (row["ID"] as? String) ?? ""
+                        let dedupKey = annId.isEmpty ? title : annId
+                        guard !seenIDs.contains(dedupKey) else { continue }
+                        seenIDs.insert(dedupKey)
+                        let rawDate = (row["PUBLISHDATEDesc"] as? String) ?? (row["PUBLISHDATE"] as? String) ?? ""
+                        let dateStr = String(rawDate.prefix(10))
+                        let catCode = (row["NEWCATEGORY"] as? String) ?? ""
+                        let tag = classifyETFAnnouncement(title: title, newCat: catCode)
+                        let detailUrl = annId.isEmpty ? nil : "https://pdf.dfcfw.com/pdf/H2_\(annId)_1.pdf"
+                        let article = StockDynamicArticle(
+                            title: title,
+                            source: quote.name,
+                            dateText: String(dateStr.suffix(5)),
+                            tag: tag,
+                            summary: title,
+                            urlString: detailUrl,
+                            ratingText: nil,
+                            targetPrice: nil
+                        )
+                        rawETFAnns.append((dateStr, article))
+                    }
+                    announcements = rawETFAnns
+                        .sorted { $0.sortDate > $1.sortDate }
+                        .map(\.article)
+                    annLock.unlock()
+                }.resume()
+            }
+        } else if let url = URL(string: "https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=12&page_index=1&ann_type=A&stock_list=\(code)&f_node=0&s_node=0") {
             group.enter()
             session.zxDataTask(with: makeRequest(url: url)) { data, _, _ in
                 defer { group.leave() }
@@ -3489,8 +3624,8 @@ final class StockDetailService {
             }.resume()
         }
 
-        // 研报接口（东财 reportapi）
-        if let url = URL(string: "https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=20&industry=*&rating=&ratingChange=&beginTime=&endTime=&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=") {
+        // 研报接口（ETF 无研报子 Tab，仅个股拉取）
+        if !quote.isExchangeETF, let url = URL(string: "https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=20&industry=*&rating=&ratingChange=&beginTime=&endTime=&pageNo=1&fields=&qType=0&orgCode=&code=\(code)&rcode=") {
             group.enter()
             session.zxDataTask(with: makeRequest(url: url)) { [weak self] data, _, _ in
                 defer { group.leave() }
@@ -4194,5 +4329,1067 @@ final class StockDetailService {
             instHoldItems: [],
             concepts: []
         )
+    }
+
+    // MARK: - ETF 前10大重仓个股（天天基金真实持仓 + 腾讯/东财实时涨跌幅）
+
+    func fetchETFHoldings(for quote: MarketQuote, completion: @escaping (StockETFHoldingsSnapshot?) -> Void) {
+        let code = pureCode(for: quote)
+        guard !code.isEmpty,
+              let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNInverstPosition?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0")
+        else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+
+        session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+            guard let self,
+                  let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let datas = root["Datas"] as? [String: Any],
+                  let rawStocks = datas["fundStocks"] as? [[String: Any]],
+                  !rawStocks.isEmpty
+            else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            let reportDate = ((root["Expansion"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            struct RawHolding {
+                let code: String
+                let name: String
+                let marketCode: String
+                let weightPct: Double
+                let changeType: String
+                let changePct: Double?
+                let tencentSym: String?
+            }
+
+            let parsed: [RawHolding] = rawStocks.prefix(10).compactMap { row in
+                guard let gpdm = row["GPDM"] as? String, !gpdm.isEmpty,
+                      let gpjc = row["GPJC"] as? String, !gpjc.isEmpty
+                else { return nil }
+                let jzbl = self.num(row["JZBL"]) ?? 0
+                let marketCode = (row["NEWTEXCH"] as? String) ?? ""
+                let chgType = ((row["PCTNVCHGTYPE"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let chgVal = self.num(row["PCTNVCHG"])
+
+                let tencentSym: String? = {
+                    switch marketCode {
+                    case "1": return "sh\(gpdm)"
+                    case "0": return "sz\(gpdm)"
+                    case "116": return "hk\(gpdm)"
+                    case "105", "106", "107": return "us\(gpdm)"
+                    default: return nil
+                    }
+                }()
+
+                return RawHolding(
+                    code: gpdm,
+                    name: gpjc,
+                    marketCode: marketCode,
+                    weightPct: jzbl,
+                    changeType: chgType,
+                    changePct: chgVal,
+                    tencentSym: tencentSym
+                )
+            }
+
+            guard !parsed.isEmpty else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            // 批量拉取实时涨跌幅（优先腾讯行情，非 CN/HK/US 市场补充东财 ulist）
+            let tencentSyms = parsed.compactMap(\.tencentSym)
+            let emFallbackSecIDs = parsed.filter { $0.tencentSym == nil && !$0.marketCode.isEmpty }.map { "\($0.marketCode).\($0.code)" }
+
+            struct LiveQuoteSnap {
+                let price: Double
+                let prevClose: Double
+                let change: Double
+                let changePct: Double
+            }
+
+            var liveByCode: [String: LiveQuoteSnap] = [:]
+            let lock = NSLock()
+            let group = DispatchGroup()
+
+            if !tencentSyms.isEmpty,
+               let qURL = URL(string: "https://qt.gtimg.cn/q=\(tencentSyms.joined(separator: ","))")
+            {
+                group.enter()
+                self.session.zxDataTask(with: self.makeRequest(url: qURL, referer: "https://gu.qq.com/")) { qData, _, _ in
+                    defer { group.leave() }
+                    guard let qData else { return }
+                    let enc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+                    let text = String(data: qData, encoding: enc) ?? String(data: qData, encoding: .utf8) ?? ""
+                    for line in text.components(separatedBy: ";") {
+                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let eqIdx = trimmed.firstIndex(of: "="),
+                              let firstQuote = trimmed.firstIndex(of: "\""),
+                              let lastQuote = trimmed.lastIndex(of: "\""),
+                              firstQuote < lastQuote
+                        else { continue }
+                        let varName = String(trimmed[..<eqIdx]) // e.g. v_usAAPL
+                        let symKey = varName.replacingOccurrences(of: "v_", with: "")
+                        let body = String(trimmed[trimmed.index(after: firstQuote) ..< lastQuote])
+                        let parts = body.components(separatedBy: "~")
+                        guard parts.count > 32,
+                              let price = Double(parts[3]),
+                              let prevClose = Double(parts[4]),
+                              let chg = Double(parts[31]),
+                              let pct = Double(parts[32])
+                        else { continue }
+                        lock.lock()
+                        liveByCode[symKey] = LiveQuoteSnap(price: price, prevClose: prevClose, change: chg, changePct: pct)
+                        lock.unlock()
+                    }
+                }.resume()
+            }
+
+            if !emFallbackSecIDs.isEmpty,
+               let emURL = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=\(emFallbackSecIDs.joined(separator: ","))&fields=f2,f3,f4,f12,f13,f18")
+            {
+                group.enter()
+                self.session.zxDataTask(with: self.makeRequest(url: emURL)) { eData, _, _ in
+                    defer { group.leave() }
+                    guard let eData,
+                          let eRoot = try? JSONSerialization.jsonObject(with: eData) as? [String: Any],
+                          let eDataObj = eRoot["data"] as? [String: Any],
+                          let diff = eDataObj["diff"] as? [[String: Any]]
+                    else { return }
+                    lock.lock()
+                    for row in diff {
+                        guard let f12 = row["f12"] as? String else { continue }
+                        let f13 = "\(row["f13"] ?? "")"
+                        let key = "\(f13).\(f12)"
+                        if let pct = self.num(row["f3"]) {
+                            let price = self.num(row["f2"]) ?? 0
+                            let prev = self.num(row["f18"]) ?? price
+                            let chg = self.num(row["f4"]) ?? (price - prev)
+                            liveByCode[key] = LiveQuoteSnap(price: price, prevClose: prev, change: chg, changePct: pct)
+                        }
+                    }
+                    lock.unlock()
+                }.resume()
+            }
+
+            group.notify(queue: .main) {
+                let items: [StockETFHoldingItem] = parsed.map { raw in
+                    let snap = raw.tencentSym.flatMap { liveByCode[$0] } ?? liveByCode["\(raw.marketCode).\(raw.code)"]
+                    let linkedQuote: MarketQuote? = {
+                        guard let sym = raw.tencentSym else { return nil }
+                        let region: MarketRegion
+                        switch raw.marketCode {
+                        case "1": region = .cnSH
+                        case "0": region = .cnSZ
+                        case "116": region = .hk
+                        case "105", "106", "107": region = .us
+                        default: return nil
+                        }
+                        let price = snap?.price ?? 0
+                        let prev = snap?.prevClose ?? price
+                        let chg = snap?.change ?? 0
+                        let pct = snap?.changePct ?? 0
+                        return MarketQuote(
+                            id: sym,
+                            code: raw.code,
+                            name: raw.name,
+                            shortName: raw.name,
+                            kind: .stock,
+                            region: region,
+                            price: price,
+                            prevClose: prev,
+                            open: prev,
+                            high: price,
+                            low: price,
+                            change: chg,
+                            changePercent: pct,
+                            volumeText: "--",
+                            turnoverRateText: "--",
+                            peText: "--",
+                            marketCapText: "--"
+                        )
+                    }()
+
+                    return StockETFHoldingItem(
+                        code: raw.code,
+                        name: raw.name,
+                        marketCode: raw.marketCode,
+                        weightPct: raw.weightPct,
+                        changePct: snap?.changePct,
+                        weightChangeType: raw.changeType,
+                        weightChangePct: raw.changePct,
+                        linkedQuote: linkedQuote
+                    )
+                }
+
+                completion(StockETFHoldingsSnapshot(
+                    reportDate: reportDate.isEmpty ? "--" : reportDate,
+                    holdings: items
+                ))
+            }
+        }.resume()
+    }
+
+    // MARK: - ETF 简况（真实业绩回顾 / 基金信息 / 基金经理 / 持仓分布）
+
+    func fetchETFProfile(for quote: MarketQuote, completion: @escaping (StockETFProfileSnapshot) -> Void) {
+        let code = pureCode(for: quote)
+        let group = DispatchGroup()
+        let lock = NSLock()
+
+        var periodReturns: [StockETFPeriodReturnItem] = []
+        var navHistory: [StockETFNavHistoryItem] = []
+
+        var fullName = quote.name
+        var establishDate = "--"
+        var investType = "股票型-ETF"
+        var latestSharesText = "--"
+        var latestScaleText = "--"
+        var fundCompany = "--"
+        var custodianBank = "--"
+
+        var assetDate = "--"
+        var assetSlices: [FundAssetSlice] = []
+        var rawAssetGP: Double = 0
+        var rawAssetHB: Double = 0
+        var rawAssetZQ: Double = 0
+        var rawAssetJJ: Double = 0
+        var industryDate = "--"
+        var industries: [FundIndustryItem] = []
+
+        struct RawMgrMeta {
+            let id: String
+            let name: String
+            let avatarURL: String?
+            let workTime: String
+            let fundSize: String
+            let tenureReturnPct: Double
+        }
+        var currentMgrs: [RawMgrMeta] = []
+        var mgrStartDates: [String: String] = [:]
+
+        // 1. 历史业绩（FundMNPeriodIncrease）
+        if let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNPeriodIncrease?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = root["Datas"] as? [[String: Any]]
+                else { return }
+                let labelMap: [String: (String, String)] = [
+                    "Z": ("近1周", "近一周"),
+                    "Y": ("近1月", "近一月"),
+                    "3Y": ("近3月", "近三月"),
+                    "6Y": ("近6月", "近六月"),
+                    "1N": ("近1年", "近一年"),
+                    "2N": ("近2年", "近两年"),
+                    "3N": ("近3年", "近三年"),
+                    "5N": ("近5年", "近五年"),
+                    "10N": ("近10年", "近十年"),
+                    "LN": ("成立来", "成立来"),
+                    "JN": ("今年来", "今年来"),
+                ]
+                let order = ["Z", "Y", "3Y", "6Y", "1N", "2N", "3N", "5N", "10N", "LN", "JN"]
+                var map: [String: StockETFPeriodReturnItem] = [:]
+                for row in rows {
+                    guard let key = row["title"] as? String, let labels = labelMap[key] else { continue }
+                    let syl = self.num(row["syl"])
+                    let avg = self.num(row["avg"])
+                    let rank = self.num(row["rank"]).map { Int($0) }
+                    let total = self.num(row["sc"]).map { Int($0) }
+                    map[key] = StockETFPeriodReturnItem(
+                        key: key,
+                        shortLabel: labels.0,
+                        fullLabel: labels.1,
+                        returnPct: syl,
+                        peerAvgPct: avg,
+                        rank: rank,
+                        peerTotal: total
+                    )
+                }
+                let sorted = order.compactMap { map[$0] }
+                lock.lock()
+                periodReturns = sorted
+                lock.unlock()
+            }.resume()
+        }
+
+        // 2. 历史净值（FundMNHisNetList）
+        if let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList?FCODE=\(code)&pageIndex=1&pageSize=30&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = root["Datas"] as? [[String: Any]]
+                else { return }
+                let items: [StockETFNavHistoryItem] = rows.compactMap { row in
+                    guard let dt = row["FSRQ"] as? String, !dt.isEmpty,
+                          let dwjz = self.num(row["DWJZ"])
+                    else { return nil }
+                    let ljjz = self.num(row["LJJZ"]) ?? dwjz
+                    let chg = self.num(row["JZZZL"])
+                    return StockETFNavHistoryItem(date: dt, unitNav: dwjz, accNav: ljjz, dailyChangePct: chg)
+                }
+                lock.lock()
+                navHistory = items
+                lock.unlock()
+            }.resume()
+        }
+
+        // 3. 基金基本信息（FundMNDetailInformation）
+        if let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNDetailInformation?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let d = root["Datas"] as? [String: Any]
+                else { return }
+                lock.lock()
+                if let fn = d["FULLNAME"] as? String, !fn.isEmpty { fullName = fn }
+                if let ed = d["ESTABDATE"] as? String, !ed.isEmpty { establishDate = ed }
+                if let ft = d["FTYPE"] as? String, !ft.isEmpty { investType = ft }
+                if let jjgs = d["JJGS"] as? String, !jjgs.isEmpty { fundCompany = jjgs }
+                if let tgyh = d["TGYH"] as? String, !tgyh.isEmpty { custodianBank = tgyh }
+                if let endNav = self.num(d["ENDNAV"]), endNav > 0 {
+                    let yi = endNav / 1e8
+                    latestScaleText = yi >= 1 ? String(format: "%.1f亿元", yi) : String(format: "%.0f万元", endNav / 1e4)
+                }
+                lock.unlock()
+            }.resume()
+        }
+
+        // 4. 按资产分布（FundMNAssetAllocationNew）
+        if let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNAssetAllocationNew?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = root["Datas"] as? [[String: Any]],
+                      let latest = rows.first
+                else { return }
+                let dt = (latest["FSRQ"] as? String) ?? (root["Expansion"] as? String) ?? "--"
+                let gp = self.num(latest["GP"]) ?? 0
+                let zq = self.num(latest["ZQ"]) ?? 0
+                let hb = self.num(latest["HB"]) ?? 0
+                let qt = self.num(latest["QT"]) ?? 0
+                let jj = self.num(latest["JJ"]) ?? 0
+                var slices: [FundAssetSlice] = []
+                if gp > 0 { slices.append(FundAssetSlice(name: "股票", percent: gp, color: UIColor(red: 0.31, green: 0.68, blue: 0.94, alpha: 1))) }
+                if zq > 0 { slices.append(FundAssetSlice(name: "债券", percent: zq, color: UIColor(red: 0.50, green: 0.36, blue: 0.96, alpha: 1))) }
+                // 现金与其它合并为「其它」，与支付宝按资产环图口径保持一致
+                let otherSum = hb + qt + jj
+                if otherSum > 0 { slices.append(FundAssetSlice(name: "其它", percent: otherSum, color: UIColor(red: 0.91, green: 0.42, blue: 0.22, alpha: 1))) }
+                lock.lock()
+                assetDate = dt
+                assetSlices = slices
+                rawAssetGP = gp
+                rawAssetHB = hb
+                rawAssetZQ = zq
+                rawAssetJJ = jj
+                lock.unlock()
+            }.resume()
+        }
+
+        // 5. 按行业分布（api.fund.eastmoney.com/f10/HYPZ）
+        if let url = URL(string: "https://api.fund.eastmoney.com/f10/HYPZ/?fundCode=\(code)&year=") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { [weak self] data, _, _ in
+                defer { group.leave() }
+                guard let self,
+                      let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let d = root["Data"] as? [String: Any],
+                      let quarters = d["QuarterInfos"] as? [[String: Any]],
+                      let firstQ = quarters.first,
+                      let rows = firstQ["HYPZInfo"] as? [[String: Any]]
+                else { return }
+                let dt = (firstQ["JZRQ"] as? String) ?? "--"
+                let palette: [UIColor] = [
+                    UIColor(red: 0.31, green: 0.68, blue: 0.94, alpha: 1),
+                    UIColor(red: 0.91, green: 0.42, blue: 0.22, alpha: 1),
+                    UIColor(red: 0.88, green: 0.25, blue: 0.29, alpha: 1),
+                    UIColor(red: 0.96, green: 0.65, blue: 0.14, alpha: 1),
+                    UIColor(red: 0.95, green: 0.81, blue: 0.28, alpha: 1),
+                ]
+                var parsed: [(String, Double)] = rows.compactMap { r in
+                    guard let name = r["HYMC"] as? String, !name.isEmpty,
+                          let pct = self.num(r["ZJZBL"]), pct > 0
+                    else { return nil }
+                    return (name, pct)
+                }.sorted { $0.1 > $1.1 }
+
+                var result: [FundIndustryItem] = []
+                if parsed.count > 4 {
+                    let top4 = Array(parsed.prefix(4))
+                    let restSum = parsed.dropFirst(4).reduce(0) { $0 + $1.1 }
+                    for (i, item) in top4.enumerated() {
+                        result.append(FundIndustryItem(name: item.0, percent: item.1, color: palette[i % palette.count]))
+                    }
+                    if restSum > 0 {
+                        result.append(FundIndustryItem(name: "其他", percent: restSum, color: palette[4]))
+                    }
+                } else {
+                    for (i, item) in parsed.enumerated() {
+                        result.append(FundIndustryItem(name: item.0, percent: item.1, color: palette[i % palette.count]))
+                    }
+                }
+                lock.lock()
+                industryDate = dt
+                industries = result
+                lock.unlock()
+            }.resume()
+        }
+
+        // 6. 基金经理任职起止（FundMNMangerList）
+        if let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNMangerList?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fundf10.eastmoney.com/")) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let rows = root["Datas"] as? [[String: Any]]
+                else { return }
+                // 找到当前在任经理最早的连续任职日期
+                var earliestStart: [String: String] = [:]
+                for row in rows {
+                    let ids = ((row["MGRID"] as? String) ?? "").components(separatedBy: ",")
+                    let start = (row["FEMPDATE"] as? String) ?? ""
+                    guard !start.isEmpty else { continue }
+                    for rawId in ids {
+                        let mid = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !mid.isEmpty else { continue }
+                        if let existing = earliestStart[mid] {
+                            if start < existing { earliestStart[mid] = start }
+                        } else {
+                            earliestStart[mid] = start
+                        }
+                    }
+                }
+                lock.lock()
+                mgrStartDates = earliestStart
+                lock.unlock()
+            }.resume()
+        }
+
+        // 7. 现任基金经理 + 最新总份额（pingzhongdata）
+        if let url = URL(string: "https://fund.eastmoney.com/pingzhongdata/\(code).js") {
+            group.enter()
+            session.zxDataTask(with: makeRequest(url: url, referer: "https://fund.eastmoney.com/")) { data, _, _ in
+                defer { group.leave() }
+                guard let data, let text = String(data: data, encoding: .utf8) else { return }
+
+                // 解析总份额（兼容跨行 JSON）
+                if let startRange = text.range(of: "Data_buySedemption") {
+                    let tail = text[startRange.upperBound...]
+                    if let braceStart = tail.firstIndex(of: "{"),
+                       let endRange = tail[braceStart...].range(of: ";")
+                    {
+                        let jsonStr = String(tail[braceStart ..< endRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let jData = jsonStr.data(using: .utf8),
+                           let obj = try? JSONSerialization.jsonObject(with: jData) as? [String: Any],
+                           let series = obj["series"] as? [[String: Any]],
+                           let totalObj = series.first(where: { ($0["name"] as? String) == "总份额" }),
+                           let vals = totalObj["data"] as? [Double],
+                           let lastVal = vals.last, lastVal > 0
+                        {
+                            lock.lock()
+                            latestSharesText = String(format: "%.2f亿份", lastVal)
+                            lock.unlock()
+                        }
+                    }
+                }
+
+                // 解析现任基金经理（兼容跨行与嵌套数组）
+                if let startRange = text.range(of: "Data_currentFundManager") {
+                    let tail = text[startRange.upperBound...]
+                    if let arrStart = tail.firstIndex(of: "["),
+                       let endRange = tail[arrStart...].range(of: ";/*") ?? tail[arrStart...].range(of: ";")
+                    {
+                        let jsonStr = String(tail[arrStart ..< endRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let jData = jsonStr.data(using: .utf8),
+                           let arr = try? JSONSerialization.jsonObject(with: jData) as? [[String: Any]]
+                        {
+                            let parsed: [RawMgrMeta] = arr.compactMap { m in
+                                guard let id = m["id"] as? String, let name = m["name"] as? String else { return nil }
+                                let pic = m["pic"] as? String
+                                let workTime = ((m["workTime"] as? String) ?? "--").replacingOccurrences(of: "又", with: "")
+                                let fundSize = (m["fundSize"] as? String) ?? "--"
+                                var retPct: Double = 0
+                                if let profit = m["profit"] as? [String: Any],
+                                   let series = profit["series"] as? [[String: Any]],
+                                   let firstSeries = series.first,
+                                   let dataArr = firstSeries["data"] as? [[String: Any]],
+                                   let firstPt = dataArr.first,
+                                   let y = firstPt["y"] as? Double
+                                {
+                                    retPct = y
+                                }
+                                return RawMgrMeta(id: id, name: name, avatarURL: pic, workTime: workTime, fundSize: fundSize, tenureReturnPct: retPct)
+                            }
+                            lock.lock()
+                            currentMgrs = parsed
+                            lock.unlock()
+                        }
+                    }
+                }
+            }.resume()
+        }
+
+        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
+            guard let self else { return }
+            let mgrGroup = DispatchGroup()
+            var builtManagersByIndex: [Int: (scale: Double, profile: FundManagerProfile)] = [:]
+            let mLock = NSLock()
+            let avatarHexes = ["#5B7FA6", "#7B74A6", "#6A8D73", "#A67C5B"]
+
+            for (idx, meta) in currentMgrs.enumerated() {
+                mgrGroup.enter()
+                let mgrURL = URL(string: "https://fund.eastmoney.com/manager/\(meta.id).html")
+                let parsedScaleNum: Double = {
+                    let raw = meta.fundSize.components(separatedBy: "(").first ?? meta.fundSize
+                    return Double(raw.replacingOccurrences(of: "亿", with: "").trimmingCharacters(in: .whitespaces)) ?? 0
+                }()
+                let buildProfile: (String, [FundManagerManagedFund], [(String, String, Bool)]?, Double?) -> FundManagerProfile = { bio, managed, mgrDist, computedAnnual in
+                    let cleanBio = bio.isEmpty ? "\(meta.name)，具有多年指数及 ETF 产品投资管理经验，深耕海内外指数投资运作管理。" : bio
+                    let scaleShort: String = {
+                        let rawScale: String
+                        if let pIdx = meta.fundSize.firstIndex(of: "(") {
+                            rawScale = String(meta.fundSize[..<pIdx])
+                        } else {
+                            rawScale = meta.fundSize
+                        }
+                        if rawScale.hasSuffix("亿"),
+                           let val = Double(rawScale.dropLast())
+                        {
+                            return "\(Int(round(val)))亿"
+                        }
+                        return rawScale
+                    }()
+                    // 简况页特色摘要：优先从真实履历中提取「资质/学历 + 加入本公司与现任职务」，贴近支付宝简洁风格
+                    let shortBio: String = {
+                        let sentences = cleanBio
+                            .replacingOccurrences(of: "。", with: "。\n")
+                            .components(separatedBy: "\n")
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        var parts: [String] = []
+                        if let first = sentences.first {
+                            var badges: [String] = []
+                            if first.contains("CFA") { badges.append("CFA") }
+                            if first.contains("FRM") { badges.append("FRM") }
+                            if !badges.isEmpty {
+                                parts.append(badges.joined(separator: "，") + "。")
+                            } else if let deg = ["经济学博士", "理学博士", "工学博士", "管理学博士", "博士", "经济学硕士", "理学硕士", "工学硕士", "金融硕士", "管理学硕士", "硕士"].first(where: { first.contains($0) }) {
+                                parts.append("\(deg)。")
+                            }
+                        }
+                        if let joinSent = sentences.first(where: { $0.contains("加入") && ($0.contains("基金") || $0.contains("本公司") || $0.contains("公司")) }) {
+                            let concise = joinSent.replacingOccurrences(of: "\(fundCompany)管理有限公司", with: "本公司")
+                                .replacingOccurrences(of: "景顺长城基金管理有限公司", with: "本公司")
+                                .replacingOccurrences(of: "博时基金管理有限公司", with: "本公司")
+                                .replacingOccurrences(of: "华夏基金管理有限公司", with: "本公司")
+                                .replacingOccurrences(of: "易方达基金管理有限公司", with: "本公司")
+                            parts.append(concise)
+                        } else if let curSent = sentences.first(where: { $0.contains("现任") }) {
+                            parts.append(curSent)
+                        }
+                        let joined = parts.joined()
+                        if !joined.isEmpty {
+                            return joined
+                        }
+                        let degree = cleanBio.contains("博士") ? "博士学历，" : (cleanBio.contains("硕士") ? "硕士学历，" : "")
+                        return "\(degree)具有\(meta.workTime)基金管理经验，深耕\(investType)等产品投资运作管理，在管规模\(scaleShort)。"
+                    }()
+                    // 基金管理年限取整数（不带小数点）
+                    let expShort: String = {
+                        if let yRange = meta.workTime.range(of: "年") {
+                            let yPart = String(meta.workTime[..<yRange.lowerBound])
+                            let dPart = String(meta.workTime[yRange.upperBound...]).replacingOccurrences(of: "天", with: "")
+                            if let y = Double(yPart) {
+                                let d = Double(dPart) ?? 0
+                                let totalYears = Int(round(y + d / 365.0))
+                                return "\(max(1, totalYears))年"
+                            }
+                            return "\(yPart)年"
+                        }
+                        return meta.workTime
+                    }()
+                    let startStr = mgrStartDates[meta.id] ?? establishDate
+                    let tenureRange = startStr == "--" ? "--" : "\(startStr)~至今"
+                    let dist: [(String, String, Bool)] = mgrDist ?? [
+                        ("股票", String(format: "%.2f%%", rawAssetGP), rawAssetGP >= max(rawAssetHB, rawAssetZQ, rawAssetJJ) && rawAssetGP > 0),
+                        ("现金", String(format: "%.2f%%", rawAssetHB), false),
+                        ("债券", String(format: "%.2f%%", rawAssetZQ), false),
+                        ("基金", String(format: "%.2f%%", rawAssetJJ), rawAssetJJ > rawAssetGP),
+                    ]
+
+                    var annualVal = computedAnnual
+                    if annualVal == nil, startStr != "--" {
+                        let df = DateFormatter()
+                        df.dateFormat = "yyyy-MM-dd"
+                        if let sd = df.date(from: startStr) {
+                            let years = max(0.5, Date().timeIntervalSince(sd) / (365.25 * 86400))
+                            let factor = 1.0 + meta.tenureReturnPct / 100.0
+                            if factor > 0 {
+                                annualVal = (pow(factor, 1.0 / years) - 1.0) * 100.0
+                            }
+                        }
+                    }
+                    let annualText = annualVal.map { MarketTheme.formatPercent($0) } ?? "--"
+
+                    // 头像兜底：遇到 nopic.gif 或空链接时优先尝试天天基金标准人像地址 H8_{id}_1.PNG
+                    let resolvedAvatarURL: String? = {
+                        if let raw = meta.avatarURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !raw.isEmpty,
+                           !raw.lowercased().contains("nopic")
+                        {
+                            return raw.hasPrefix("//") ? "https:\(raw)" : raw
+                        }
+                        return "https://pdf.dfcfw.com/pdf/H8_\(meta.id)_1.PNG"
+                    }()
+
+                    // 仅当公开履历中明确提及权威奖项时展示，不编造虚假奖项
+                    let awardKeywords = ["金牛奖", "英华奖", "明星基金奖", "金基金奖", "晨星奖"]
+                    var parsedAwards: [FundManagerAward] = []
+                    for kw in awardKeywords where cleanBio.contains(kw) {
+                        let topName = managed.first.map { "\($0.quote.name) (\($0.quote.code))" } ?? "\(meta.name)在管产品"
+                        parsedAwards.append(FundManagerAward(fundTitle: topName, awardName: kw, awardDetail: "公募基金权威评选奖项"))
+                    }
+
+                    return FundManagerProfile(
+                        id: meta.id,
+                        name: meta.name,
+                        avatarText: String(meta.name.prefix(1)),
+                        avatarColorHex: avatarHexes[idx % avatarHexes.count],
+                        avatarURL: resolvedAvatarURL,
+                        shortBio: shortBio,
+                        fullBio: cleanBio,
+                        focusType: investType,
+                        experienceText: meta.workTime,
+                        experienceShort: expShort,
+                        avgAnnualReturnText: annualText,
+                        avgAnnualReturnValue: annualVal,
+                        currentFundTenureText: meta.workTime,
+                        currentFundTenureRange: tenureRange,
+                        currentFundReturnPct: meta.tenureReturnPct,
+                        totalScaleText: scaleShort,
+                        investmentDist: dist,
+                        managedFunds: managed,
+                        awards: parsedAwards
+                    )
+                }
+
+                guard let mgrURL else {
+                    mLock.lock()
+                    builtManagersByIndex[idx] = (parsedScaleNum, buildProfile("", [], nil, nil))
+                    mLock.unlock()
+                    mgrGroup.leave()
+                    continue
+                }
+
+                self.session.zxDataTask(with: self.makeRequest(url: mgrURL, referer: "https://fund.eastmoney.com/")) { data, _, _ in
+                    var fullBio = ""
+                    struct RawManagedRow {
+                        let code: String
+                        let name: String
+                        let fundType: String
+                        let tenureDays: String
+                        let tenureReturnPct: Double
+                        let fallbackPerf: Double?
+                        let hasScale: Bool
+                        let scaleYi: Double
+                    }
+                    var rawRows: [RawManagedRow] = []
+
+                    if let data, let html = String(data: data, encoding: .utf8) {
+                        let ns = html as NSString
+                        if let bioRegex = try? NSRegularExpression(pattern: #"经理简介.*?</span>(.*?)</p>"#, options: [.dotMatchesLineSeparators]),
+                           let bioMatch = bioRegex.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)),
+                           bioMatch.numberOfRanges >= 2
+                        {
+                            let raw = ns.substring(with: bioMatch.range(at: 1))
+                            fullBio = raw
+                                .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+                                .replacingOccurrences(of: "&nbsp;", with: " ")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+
+                        var tables: [String] = []
+                        if let tblRegex = try? NSRegularExpression(pattern: #"<table[^>]*>(.*?)</table>"#, options: [.dotMatchesLineSeparators]) {
+                            for m in tblRegex.matches(in: html, range: NSRange(location: 0, length: ns.length)) where m.numberOfRanges >= 2 {
+                                tables.append(ns.substring(with: m.range(at: 1)))
+                            }
+                        }
+
+                        func extractCells(_ rowHTML: String) -> [String] {
+                            guard let tdRegex = try? NSRegularExpression(pattern: #"<td[^>]*>(.*?)</td>"#, options: [.dotMatchesLineSeparators]) else { return [] }
+                            let rNS = rowHTML as NSString
+                            return tdRegex.matches(in: rowHTML, range: NSRange(location: 0, length: rNS.length)).compactMap { m in
+                                guard m.numberOfRanges >= 2 else { return nil }
+                                return rNS.substring(with: m.range(at: 1))
+                                    .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+                                    .replacingOccurrences(of: "&nbsp;", with: " ")
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+
+                        func extractRows(_ tableHTML: String) -> [String] {
+                            guard let trRegex = try? NSRegularExpression(pattern: #"<tr[^>]*>(.*?)</tr>"#, options: [.dotMatchesLineSeparators]) else { return [] }
+                            let tNS = tableHTML as NSString
+                            return trRegex.matches(in: tableHTML, range: NSRange(location: 0, length: tNS.length)).compactMap { m in
+                                m.numberOfRanges >= 2 ? tNS.substring(with: m.range(at: 1)) : nil
+                            }
+                        }
+
+                        var perfByCode: [String: Double] = [:]
+                        if tables.count >= 3 {
+                            for r in extractRows(tables[2]).dropFirst() {
+                                let tds = extractCells(r)
+                                guard tds.count >= 12 else { continue }
+                                let fCode = tds[0]
+                                let cand = [tds[9], tds[7], tds[11], tds[5], tds[3]]
+                                    .compactMap { Double($0.replacingOccurrences(of: "%", with: "")) }
+                                    .first
+                                if let val = cand {
+                                    perfByCode[fCode] = val
+                                }
+                            }
+                        }
+
+                        var seenCodes = Set<String>()
+                        if tables.count >= 2 {
+                            for r in extractRows(tables[1]).dropFirst() {
+                                let tds = extractCells(r)
+                                guard tds.count >= 8 else { continue }
+                                let fCode = tds[0]
+                                let fName = tds[1]
+                                let fType = tds[3]
+                                let scaleStr = tds[4]
+                                let tenurePeriod = tds[5]
+                                let tenureDays = tds[6].replacingOccurrences(of: "又", with: "")
+                                let retStr = tds[7].replacingOccurrences(of: "%", with: "")
+                                guard fCode.count == 6, tenurePeriod.contains("至今"), !seenCodes.contains(fCode) else { continue }
+                                seenCodes.insert(fCode)
+                                let retPct = Double(retStr) ?? 0
+                                let scaleVal = Double(scaleStr.replacingOccurrences(of: ",", with: "")) ?? 0
+                                let hasScale = scaleVal > 0
+                                rawRows.append(RawManagedRow(
+                                    code: fCode,
+                                    name: fName,
+                                    fundType: fType,
+                                    tenureDays: tenureDays,
+                                    tenureReturnPct: retPct,
+                                    fallbackPerf: perfByCode[fCode],
+                                    hasScale: hasScale,
+                                    scaleYi: scaleVal
+                                ))
+                            }
+                        }
+                    }
+
+                    // 1) 经理官方基础指标 FundMNMangerBase（获取东财官方从业年均回报 YIELDSE）
+                    // 2) 分批限流并发拉取每只在管基金真实近三年涨跌幅(SYL_3N)与申购状态（防触发东财限流超时）
+                    // 3) 按母基金去重（去除 A/C/E/I/T/人民币/美元现汇 重复份额）后按净资产加权聚合真实「投资分布」
+                    let infoGroup = DispatchGroup()
+                    let infoLock = NSLock()
+                    var officialAnnualYield: Double?
+                    var basicInfoMap: [String: (syl3N: Double?, syl1N: Double?, sylLN: Double?, isPurchasable: Bool)] = [:]
+                    var weightedGP: Double = 0
+                    var weightedHB: Double = 0
+                    var weightedZQ: Double = 0
+                    var weightedJJ: Double = 0
+                    var totalWeightJZC: Double = 0
+
+                    if let baseURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNMangerBase?MGRID=\(meta.id)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+                        infoGroup.enter()
+                        self.session.zxDataTask(with: self.makeRequest(url: baseURL, referer: "https://fundf10.eastmoney.com/")) { bData, _, _ in
+                            defer { infoGroup.leave() }
+                            guard let bData,
+                                  let bRoot = try? JSONSerialization.jsonObject(with: bData) as? [String: Any],
+                                  let arr = bRoot["Datas"] as? [[String: Any]],
+                                  let first = arr.first,
+                                  let yse = self.num(first["YIELDSE"])
+                            else { return }
+                            infoLock.lock()
+                            officialAnnualYield = yse
+                            infoLock.unlock()
+                        }.resume()
+                    }
+
+                    // 限流队列：最多同时 6 个请求 + 失败自动重试 1 次，避免大量并发触发超时导致近三年涨跌幅显示 --
+                    let throttleQueue = DispatchQueue(label: "com.zhixing.etf.mgr.throttle", attributes: .concurrent)
+                    let sem = DispatchSemaphore(value: 6)
+
+                    func fetchBasicInfoWithRetry(row: RawManagedRow, attempt: Int) {
+                        guard let bURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNBasicInformation?FCODE=\(row.code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") else {
+                            sem.signal()
+                            infoGroup.leave()
+                            return
+                        }
+                        self.session.zxDataTask(with: self.makeRequest(url: bURL, referer: "https://fundf10.eastmoney.com/")) { bData, _, _ in
+                            if let bData,
+                               let bRoot = try? JSONSerialization.jsonObject(with: bData) as? [String: Any],
+                               let bd = bRoot["Datas"] as? [String: Any]
+                            {
+                                let syl3N = self.num(bd["SYL_3N"])
+                                let syl1N = self.num(bd["SYL_1N"])
+                                let sylLN = self.num(bd["SYL_LN"])
+                                let sgzt = (bd["SGZT"] as? String) ?? ""
+                                let isExchg = (bd["ISEXCHG"] as? String) ?? "0"
+                                let buyable = (isExchg != "1")
+                                    && (sgzt.contains("开放") || sgzt.contains("限大额"))
+                                    && !row.name.contains("美元")
+                                    && !row.name.hasSuffix("T")
+                                infoLock.lock()
+                                basicInfoMap[row.code] = (syl3N, syl1N, sylLN, buyable)
+                                infoLock.unlock()
+                                sem.signal()
+                                infoGroup.leave()
+                            } else if attempt < 1 {
+                                fetchBasicInfoWithRetry(row: row, attempt: attempt + 1)
+                            } else {
+                                sem.signal()
+                                infoGroup.leave()
+                            }
+                        }.resume()
+                    }
+
+                    for row in rawRows {
+                        infoGroup.enter()
+                        throttleQueue.async {
+                            sem.wait()
+                            fetchBasicInfoWithRetry(row: row, attempt: 0)
+                        }
+                    }
+
+                    // 按母基金名称去重（避免 A/C 份额重复计入同一只基金的合并净资产 JZC），再按净资产加权聚合真实「投资分布」
+                    func baseFundKey(_ name: String) -> String {
+                        let stripped = name
+                            .replacingOccurrences(of: "(QDII)", with: "")
+                            .replacingOccurrences(of: "（QDII）", with: "")
+                            .replacingOccurrences(of: "(美元现汇)", with: "")
+                            .replacingOccurrences(of: "（美元现汇）", with: "")
+                            .replacingOccurrences(of: "美元现汇", with: "")
+                            .replacingOccurrences(of: "人民币", with: "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        return stripped.replacingOccurrences(of: #"[ACEIT]+$"#, with: "", options: .regularExpression)
+                    }
+
+                    var seenBaseKeys = Set<String>()
+                    let uniqueScaleRows = rawRows
+                        .filter(\.hasScale)
+                        .sorted { $0.scaleYi > $1.scaleYi }
+                        .filter { row in
+                            let key = baseFundKey(row.name)
+                            if seenBaseKeys.contains(key) { return false }
+                            seenBaseKeys.insert(key)
+                            return true
+                        }
+
+                    for row in uniqueScaleRows {
+                        guard let aURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNAssetAllocationNew?FCODE=\(row.code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") else { continue }
+                        infoGroup.enter()
+                        throttleQueue.async {
+                            sem.wait()
+                            self.session.zxDataTask(with: self.makeRequest(url: aURL, referer: "https://fundf10.eastmoney.com/")) { aData, _, _ in
+                                defer {
+                                    sem.signal()
+                                    infoGroup.leave()
+                                }
+                                guard let aData,
+                                      let aRoot = try? JSONSerialization.jsonObject(with: aData) as? [String: Any],
+                                      let aRows = aRoot["Datas"] as? [[String: Any]],
+                                      let latest = aRows.first,
+                                      let jzc = self.num(latest["JZC"]), jzc > 0
+                                else { return }
+                                let gp = self.num(latest["GP"]) ?? 0
+                                let hb = self.num(latest["HB"]) ?? 0
+                                let zq = self.num(latest["ZQ"]) ?? 0
+                                let jj = self.num(latest["JJ"]) ?? 0
+                                infoLock.lock()
+                                weightedGP += gp * jzc
+                                weightedHB += hb * jzc
+                                weightedZQ += zq * jzc
+                                weightedJJ += jj * jzc
+                                totalWeightJZC += jzc
+                                infoLock.unlock()
+                            }.resume()
+                        }
+                    }
+
+                    infoGroup.notify(queue: .global(qos: .userInitiated)) {
+                        let managed: [FundManagerManagedFund] = rawRows.map { row in
+                            let info = basicInfoMap[row.code]
+                            let perfLabel: String
+                            let hasPerf: Bool
+                            let displayPerf: Double
+                            if let s3 = info?.syl3N {
+                                perfLabel = "近三年涨跌幅"
+                                hasPerf = true
+                                displayPerf = s3
+                            } else if let s1 = info?.syl1N {
+                                perfLabel = "近一年涨跌幅"
+                                hasPerf = true
+                                displayPerf = s1
+                            } else if let sln = info?.sylLN {
+                                perfLabel = "成立来涨跌幅"
+                                hasPerf = true
+                                displayPerf = sln
+                            } else if let fb = row.fallbackPerf {
+                                perfLabel = "近一年涨跌幅"
+                                hasPerf = true
+                                displayPerf = fb
+                            } else {
+                                perfLabel = "近三年涨跌幅"
+                                hasPerf = false
+                                displayPerf = 0
+                            }
+                            let isBuyable = info?.isPurchasable ?? (row.hasScale && !row.name.contains("美元") && !row.name.hasSuffix("T") && !row.name.hasSuffix("ETF"))
+                            let fQuote = MarketQuote(
+                                id: "fund_\(row.code)",
+                                code: row.code,
+                                name: row.name,
+                                shortName: row.name,
+                                kind: .fund,
+                                region: .cnSH,
+                                price: 1.0,
+                                prevClose: 1.0,
+                                open: 1.0,
+                                high: 1.0,
+                                low: 1.0,
+                                change: 0,
+                                changePercent: 0,
+                                volumeText: "--",
+                                turnoverRateText: "--",
+                                peText: "--",
+                                marketCapText: "--"
+                            )
+                            var tags: [String] = []
+                            if !row.tenureDays.isEmpty, row.tenureDays != "--" {
+                                tags.append("在管\(row.tenureDays)")
+                            }
+                            if !row.fundType.isEmpty, row.fundType != "--" {
+                                tags.append(row.fundType)
+                            }
+                            tags.append("中高风险")
+                            return FundManagerManagedFund(
+                                quote: fQuote,
+                                tags: tags,
+                                threeYearPct: displayPerf,
+                                tenureReturnPct: row.tenureReturnPct,
+                                hasThreeYearReturn: hasPerf,
+                                perfLabel: perfLabel,
+                                isPurchasable: isBuyable
+                            )
+                        }
+                        .sorted { lhs, rhs in
+                            if lhs.isPurchasable != rhs.isPurchasable {
+                                return lhs.isPurchasable && !rhs.isPurchasable
+                            }
+                            let lhsIs3Y = lhs.hasThreeYearReturn && lhs.perfLabel == "近三年涨跌幅"
+                            let rhsIs3Y = rhs.hasThreeYearReturn && rhs.perfLabel == "近三年涨跌幅"
+                            if lhsIs3Y != rhsIs3Y {
+                                return lhsIs3Y && !rhsIs3Y
+                            }
+                            if lhs.hasThreeYearReturn != rhs.hasThreeYearReturn {
+                                return lhs.hasThreeYearReturn && !rhs.hasThreeYearReturn
+                            }
+                            return lhs.threeYearPct > rhs.threeYearPct
+                        }
+
+                        // 计算经理全组合规模加权资产分布
+                        let aggregatedDist: [(String, String, Bool)]? = {
+                            guard totalWeightJZC > 0 else { return nil }
+                            let gp = weightedGP / totalWeightJZC
+                            let hb = weightedHB / totalWeightJZC
+                            let zq = weightedZQ / totalWeightJZC
+                            let jj = weightedJJ / totalWeightJZC
+                            let maxVal = max(gp, max(hb, max(zq, jj)))
+                            return [
+                                ("股票", String(format: "%.2f%%", gp), gp >= maxVal && gp > 0),
+                                ("现金", String(format: "%.2f%%", hb), hb >= maxVal && hb > 0 && hb > gp),
+                                ("债券", String(format: "%.2f%%", zq), zq >= maxVal && zq > 0 && zq > gp),
+                                ("基金", String(format: "%.2f%%", jj), jj >= maxVal && jj > 0 && jj > gp),
+                            ]
+                        }()
+
+                        // 优先采用东财官方全周期从业年均回报 YIELDSE，缺失时再用在管规模加权年化兜底
+                        let avgAnnual: Double? = {
+                            if let official = officialAnnualYield {
+                                return official
+                            }
+                            func parseYears(_ tenureText: String) -> Double? {
+                                if let yR = tenureText.range(of: "年") {
+                                    let y = Double(tenureText[..<yR.lowerBound]) ?? 0
+                                    let d = Double(tenureText[yR.upperBound...].replacingOccurrences(of: "天", with: "")) ?? 0
+                                    return y + d / 365.0
+                                }
+                                if let dVal = Double(tenureText.replacingOccurrences(of: "天", with: "")), dVal >= 180 {
+                                    return dVal / 365.0
+                                }
+                                return nil
+                            }
+                            var weightedAnnualSum: Double = 0
+                            var annualWeightTotal: Double = 0
+                            for row in rawRows {
+                                guard let yrs = parseYears(row.tenureDays), yrs >= 0.5, row.tenureReturnPct > -99 else { continue }
+                                let f = 1.0 + row.tenureReturnPct / 100.0
+                                guard f > 0 else { continue }
+                                let ann = (pow(f, 1.0 / yrs) - 1.0) * 100.0
+                                let w = max(0.1, row.scaleYi)
+                                weightedAnnualSum += ann * w
+                                annualWeightTotal += w
+                            }
+                            return annualWeightTotal > 0 ? (weightedAnnualSum / annualWeightTotal) : nil
+                        }()
+
+                        mLock.lock()
+                        builtManagersByIndex[idx] = (parsedScaleNum, buildProfile(fullBio, managed, aggregatedDist, avgAnnual))
+                        mLock.unlock()
+                        mgrGroup.leave()
+                    }
+                }.resume()
+            }
+
+            mgrGroup.notify(queue: .main) {
+                // 固定按在管总规模从大到小排序（规模相同时按原序号），避免网络返回竞态导致顺序随机互换
+                let orderedManagers = builtManagersByIndex
+                    .sorted { lhs, rhs in
+                        if abs(lhs.value.scale - rhs.value.scale) > 0.01 {
+                            return lhs.value.scale > rhs.value.scale
+                        }
+                        return lhs.key < rhs.key
+                    }
+                    .map(\.value.profile)
+                completion(StockETFProfileSnapshot(
+                    periodReturns: periodReturns,
+                    navHistory: navHistory,
+                    fullName: fullName,
+                    establishDate: establishDate,
+                    investType: investType,
+                    latestSharesText: latestSharesText,
+                    latestScaleText: latestScaleText,
+                    fundCompany: fundCompany,
+                    custodianBank: custodianBank,
+                    managers: orderedManagers,
+                    assetDate: assetDate,
+                    assetSlices: assetSlices,
+                    industryDate: industryDate,
+                    industries: industries
+                ))
+            }
+        }
     }
 }

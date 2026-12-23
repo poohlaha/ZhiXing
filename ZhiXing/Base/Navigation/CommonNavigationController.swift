@@ -14,6 +14,8 @@ class CommonNavigationController:
     UINavigationControllerDelegate,
     UIGestureRecognizerDelegate
 {
+    static let didUpdateStackNotification = Notification.Name("ZhiXing.CommonNavigation.didUpdateStack")
+
     // MARK: - 生命周期
 
     override func viewDidLoad() {
@@ -93,6 +95,7 @@ class CommonNavigationController:
     ) {
         interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
         AppFontManager.shared.apply(to: viewController.view)
+        NotificationCenter.default.post(name: Self.didUpdateStackNotification, object: self)
     }
 
     // MARK: - UIGestureRecognizerDelegate

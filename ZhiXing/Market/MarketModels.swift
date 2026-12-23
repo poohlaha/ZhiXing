@@ -918,9 +918,10 @@ struct FundPerfPoint {
 
 struct FundPerfRow {
     let period: String
-    let changePct: Double
+    let changePct: Double?
     let indexText: String
     let rankText: String
+    var peerAvgText: String = "--"
 }
 
 struct FundNavRow {
@@ -959,11 +960,20 @@ struct FundHoldingStock {
     let quote: MarketQuote
     let weightPct: Double
     let quarterDeltaText: String
+    var industryTag: String = ""
 }
 
 struct FundHoldingBond {
     let name: String
     let tags: [String]
+    let weightPct: Double
+    let quarterDeltaText: String
+}
+
+struct FundHoldingFund {
+    let code: String
+    let name: String
+    let isETF: Bool
     let weightPct: Double
     let quarterDeltaText: String
 }
@@ -974,6 +984,7 @@ struct FundQuarterHoldings {
     let industries: [FundIndustryItem]
     let stocks: [FundHoldingStock]
     let bonds: [FundHoldingBond]
+    var funds: [FundHoldingFund] = []
 }
 
 struct FundScalePoint {
@@ -992,6 +1003,7 @@ struct FundNoticeItem {
     let date: String
     let category: Category
     let title: String
+    var noticeId: String = ""
 }
 
 struct FundManagerManagedFund {
@@ -999,6 +1011,15 @@ struct FundManagerManagedFund {
     let tags: [String]
     let threeYearPct: Double
     let tenureReturnPct: Double
+    var hasThreeYearReturn: Bool = true
+    var perfLabel: String = "近三年涨跌幅"
+    var isPurchasable: Bool = true
+}
+
+struct FundManagerAward {
+    let fundTitle: String
+    let awardName: String
+    let awardDetail: String
 }
 
 struct FundManagerProfile {
@@ -1020,6 +1041,7 @@ struct FundManagerProfile {
     let totalScaleText: String
     let investmentDist: [(String, String, Bool)]
     let managedFunds: [FundManagerManagedFund]
+    var awards: [FundManagerAward] = []
 }
 
 struct FundManagerTenure {
@@ -1060,6 +1082,11 @@ struct FundDetailBundle {
     let managerCompany: String
     let custodianBank: String
     let investmentPhilosophy: String
+    var investmentStrategy: String = ""
+    var benchmarkText: String = ""
+    var mgmtFeeText: String = "--"
+    var custodyFeeText: String = "--"
+    var salesFeeText: String = "--"
     let scaleYi: Double
     let scaleDeltaYi: Double
     let scaleHistory: [FundScalePoint]
@@ -1069,13 +1096,33 @@ struct FundDetailBundle {
     let individualSharesYi: Double
     let holderUpdateDate: String
     let notices: [FundNoticeItem]
-    let currentManagers: [FundManagerProfile]
+    var currentManagers: [FundManagerProfile]
     let tenureHistory: [FundManagerTenure]
     let buyConfirmDate: String
     let buyProfitDate: String
     let buyFeeDiscountText: String
     let buyFeeRows: [FundRuleFeeRow]
     let sellFeeRows: [FundRuleFeeRow]
+    /// 成立来涨跌幅 / 今年来涨跌幅 / 成立是否满1年 / 跟踪指数与关联板块
+    var sinceInceptionPct: Double = 0
+    var yearToDatePct: Double = 0
+    var isNewFundWithinOneYear: Bool = false
+    var hasThreeYearReturn: Bool = true
+    var trackingIndexName: String? = nil
+    var trackingIndexSymbol: String? = nil
+    var relatedSectorName: String? = nil
+    var relatedSectorQuote: MarketQuote? = nil
+    /// 真实全周期历史净值与基准/跟踪指数/同类平均日频序列（用于精准按周期切片）
+    var fullNavHistory: [(date: String, nav: Double)] = []
+    var trackingIndexHistory: [String: Double] = [:]
+    var peerAvgHistory: [String: Double] = [:]
+    var benchmarkHistory: [String: Double] = [:]
+    var currentManagerFundTenureText: String? = nil
+    var currentManagerFundStartDate: String? = nil
+    /// 近4季度规模变化（最新季度 vs 4个季度前，单位：亿）
+    var fourQuarterScaleDeltaYi: Double? = nil
+    /// 基金产品资料概要 PDF 地址（东方财富公告 H2 PDF）
+    var productSummaryPdfURL: String? = nil
 }
 
 /// 美股 23 小时分时时段（对齐图4：自动切换 / 盘前 / 盘中 / 盘后 / 夜盘 / 全部分时）

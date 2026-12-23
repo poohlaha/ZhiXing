@@ -293,8 +293,19 @@ final class StockCapitalTabView: UIStackView {
 final class StockDynamicTabView: UIStackView {
     var onOpenURL: ((String, String) -> Void)?
 
+    var isETFMode = false {
+        didSet {
+            if isETFMode != oldValue {
+                render()
+            }
+        }
+    }
+
     private var subIndex = 2 // 0新闻 1公告 2研报
     private var reportSubIndex = 0 // 0精选观点 1综合观点 2目标价格 3评级统计
+    private var selectedAnnCategory = "全部"
+    private let etfAnnCategoriesRow1 = ["全部", "产品发行", "风险提示", "基金合同"]
+    private let etfAnnCategoriesRow2 = ["定期报告", "重大公告", "其他"]
     private var currentPrice: Double = 100
     private var newsList: [StockDynamicArticle] = []
     private var annList: [StockDynamicArticle] = []
@@ -359,11 +370,23 @@ final class StockDynamicTabView: UIStackView {
             addArrangedSubview(card)
         }
 
-        let articles: [StockDynamicArticle] = subIndex == 0 ? newsList : (subIndex == 1 ? annList : reportList)
+        // ETF 公告分类筛选按钮（两行胶囊：全部/产品发行/风险提示/基金合同 + 定期报告/重大公告/其他）
+        if isETFMode, subIndex == 1 {
+            addArrangedSubview(buildETFAnnouncementFilterView())
+        }
+
+        let baseArticles: [StockDynamicArticle] = subIndex == 0 ? newsList : (subIndex == 1 ? annList : reportList)
+        let articles: [StockDynamicArticle] = {
+            if isETFMode, subIndex == 1, selectedAnnCategory != "全部" {
+                return baseArticles.filter { $0.tag == selectedAnnCategory }
+            }
+            return baseArticles
+        }()
+
         if articles.isEmpty {
             let (emptyCard, es) = StockDetailUI.makeCard()
             let l = UILabel()
-            l.text = "暂无最新动态数据"
+            l.text = (isETFMode && subIndex == 1 && selectedAnnCategory != "全部") ? "暂无「\(selectedAnnCategory)」相关公告" : "暂无最新动态数据"
             l.font = .systemFont(ofSize: 13)
             l.textColor = .secondaryLabel
             l.textAlignment = .center
@@ -408,6 +431,40 @@ final class StockDynamicTabView: UIStackView {
             }
             addArrangedSubview(c)
         }
+    }
+
+    private func buildETFAnnouncementFilterView() -> UIView {
+        let wrap = UIStackView()
+        wrap.axis = .vertical
+        wrap.spacing = 8
+
+        for rowTitles in [etfAnnCategoriesRow1, etfAnnCategoriesRow2] {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = 8
+            row.alignment = .center
+            for title in rowTitles {
+                let isSelected = title == selectedAnnCategory
+                let btn = UIButton(type: .custom)
+                btn.setTitle(title, for: .normal)
+                btn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: isSelected ? .semibold : .regular)
+                btn.setTitleColor(isSelected ? .label : .secondaryLabel, for: .normal)
+                btn.backgroundColor = MarketTheme.cardBackground
+                btn.layer.cornerRadius = 15
+                btn.layer.borderWidth = isSelected ? 1.2 : 0.8
+                btn.layer.borderColor = (isSelected ? UIColor.label : UIColor.separator).cgColor
+                btn.applyContentInsets(UIEdgeInsets(top: 6, left: 13, bottom: 6, right: 13))
+                btn.addAction(UIAction { [weak self] _ in
+                    guard let self else { return }
+                    self.selectedAnnCategory = title
+                    self.render()
+                }, for: .touchUpInside)
+                row.addArrangedSubview(btn)
+            }
+            row.addArrangedSubview(UIView())
+            wrap.addArrangedSubview(row)
+        }
+        return wrap
     }
 
     @objc private func handleReportSubTap(_ sender: UIButton) {
@@ -1441,6 +1498,354 @@ final class StockProfileTabView: UIStackView {
         s.addArrangedSubview(v)
         s.addArrangedSubview(y)
         return s
+    }
+}
+
+// MARK: - ETF 持仓 Tab 视图（前10大重仓个股）
+
+final class StockETFHoldingsTabView: UIStackView {
+    var onSelectHolding: ((MarketQuote) -> Void)?
+
+    private var snapshot: StockETFHoldingsSnapshot?
+    private var isLoading = true
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        axis = .vertical
+        spacing = 10
+        render()
+    }
+
+    @available(*, unavailable)
+    required init(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setLoading() {
+        isLoading = true
+        render()
+    }
+
+    func configure(snapshot: StockETFHoldingsSnapshot?) {
+        isLoading = false
+        self.snapshot = snapshot
+        render()
+    }
+
+    func refreshWatchBadges() {
+        guard !isLoading, snapshot != nil else { return }
+        render()
+    }
+
+    private func isHoldingWatched(_ item: StockETFHoldingItem) -> Bool {
+        if let linked = item.linkedQuote, MarketStore.shared.isWatched(linked.id) {
+            return true
+        }
+        let targetCode = item.code.uppercased()
+        return MarketStore.shared.watchlist.contains { $0.code.uppercased() == targetCode }
+    }
+
+    private func render() {
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        let (card, stack) = StockDetailUI.makeCard(padding: 14)
+
+        if isLoading {
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            let label = UILabel()
+            label.text = "正在加载重仓个股数据..."
+            label.font = .systemFont(ofSize: 13)
+            label.textColor = .secondaryLabel
+            let row = UIStackView(arrangedSubviews: [spinner, label])
+            row.axis = .horizontal
+            row.spacing = 8
+            row.alignment = .center
+            let wrap = UIView()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 24),
+                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -24),
+            ])
+            stack.addArrangedSubview(wrap)
+            addArrangedSubview(card)
+            return
+        }
+
+        guard let snapshot, !snapshot.holdings.isEmpty else {
+            let emptyLbl = UILabel()
+            emptyLbl.text = "暂未披露前10大重仓个股数据"
+            emptyLbl.font = .systemFont(ofSize: 13)
+            emptyLbl.textColor = .secondaryLabel
+            emptyLbl.textAlignment = .center
+            emptyLbl.heightAnchor.constraint(equalToConstant: 72).isActive = true
+            stack.addArrangedSubview(emptyLbl)
+            addArrangedSubview(card)
+            return
+        }
+
+        // 1. 顶部栏：(%) 重仓个股  +  更新至YYYY-MM-DD收盘后
+        let badgeIcon = UILabel()
+        badgeIcon.text = "%"
+        badgeIcon.font = .systemFont(ofSize: 9.5, weight: .semibold)
+        badgeIcon.textColor = .secondaryLabel
+        badgeIcon.textAlignment = .center
+        badgeIcon.layer.cornerRadius = 8
+        badgeIcon.layer.borderWidth = 1
+        badgeIcon.layer.borderColor = UIColor.secondaryLabel.withAlphaComponent(0.55).cgColor
+        badgeIcon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            badgeIcon.widthAnchor.constraint(equalToConstant: 16),
+            badgeIcon.heightAnchor.constraint(equalToConstant: 16),
+        ])
+
+        let kickerTitle = UILabel()
+        kickerTitle.text = "重仓个股"
+        kickerTitle.font = .systemFont(ofSize: 13, weight: .regular)
+        kickerTitle.textColor = .secondaryLabel
+
+        let dateLbl = UILabel()
+        dateLbl.text = snapshot.reportDate == "--" ? "" : "更新至\(snapshot.reportDate)收盘后"
+        dateLbl.font = .systemFont(ofSize: 12, weight: .regular)
+        dateLbl.textColor = .secondaryLabel
+        dateLbl.textAlignment = .right
+
+        let topRow = UIStackView(arrangedSubviews: [badgeIcon, kickerTitle, UIView(), dateLbl])
+        topRow.axis = .horizontal
+        topRow.alignment = .center
+        topRow.spacing = 6
+        stack.addArrangedSubview(topRow)
+
+        // 2. 大标题：前10大重仓股占比XX.XX%，集中度较高
+        let headline = UILabel()
+        let count = min(10, snapshot.holdings.count)
+        headline.text = String(format: "前%d大重仓股占比%.2f%%，%@", count, snapshot.top10WeightSum, snapshot.concentrationLabel)
+        headline.font = .systemFont(ofSize: 17.5, weight: .bold)
+        headline.textColor = .label
+        headline.numberOfLines = 0
+        stack.addArrangedSubview(headline)
+        stack.setCustomSpacing(16, after: headline)
+
+        // 3. 四列表头：股票简称 | 持仓占比 | 涨跌幅 | 占比变化
+        let headerRow = makeTableRow(
+            col1: makeColLabel("股票简称", font: .systemFont(ofSize: 12.5), color: .secondaryLabel, align: .left),
+            col2: makeColLabel("持仓占比", font: .systemFont(ofSize: 12.5), color: .secondaryLabel, align: .right),
+            col3: makeColLabel("涨跌幅", font: .systemFont(ofSize: 12.5), color: .secondaryLabel, align: .right),
+            col4: makeColLabel("占比变化", font: .systemFont(ofSize: 12.5), color: .secondaryLabel, align: .right)
+        )
+        stack.addArrangedSubview(headerRow)
+        stack.setCustomSpacing(10, after: headerRow)
+
+        // 4. 前10大重仓股明细行
+        for (idx, item) in snapshot.holdings.prefix(10).enumerated() {
+            let nameLbl = makeColLabel(item.name, font: .systemFont(ofSize: 15, weight: .medium), color: .label, align: .left)
+            nameLbl.numberOfLines = 2
+            nameLbl.lineBreakMode = .byTruncatingTail
+
+            let col1View: UIView
+            if isHoldingWatched(item) {
+                let badgeWrap = UIView()
+                badgeWrap.backgroundColor = .clear
+                badgeWrap.layer.cornerRadius = 3
+                badgeWrap.layer.borderWidth = 0.75
+                badgeWrap.layer.borderColor = MarketTheme.primaryColor.withAlphaComponent(0.65).cgColor
+                badgeWrap.translatesAutoresizingMaskIntoConstraints = false
+
+                let badge = UILabel()
+                badge.text = "已自选"
+                badge.font = .systemFont(ofSize: 10, weight: .regular)
+                badge.textColor = MarketTheme.primaryColor
+                badge.translatesAutoresizingMaskIntoConstraints = false
+                badgeWrap.addSubview(badge)
+                NSLayoutConstraint.activate([
+                    badge.topAnchor.constraint(equalTo: badgeWrap.topAnchor, constant: 2.5),
+                    badge.bottomAnchor.constraint(equalTo: badgeWrap.bottomAnchor, constant: -2.5),
+                    badge.leadingAnchor.constraint(equalTo: badgeWrap.leadingAnchor, constant: 6),
+                    badge.trailingAnchor.constraint(equalTo: badgeWrap.trailingAnchor, constant: -6),
+                ])
+
+                let badgeRow = UIStackView(arrangedSubviews: [badgeWrap, UIView()])
+                badgeRow.axis = .horizontal
+                badgeRow.alignment = .leading
+
+                let nameStack = UIStackView(arrangedSubviews: [nameLbl, badgeRow])
+                nameStack.axis = .vertical
+                nameStack.spacing = 5
+                nameStack.alignment = .fill
+                col1View = nameStack
+            } else {
+                col1View = nameLbl
+            }
+
+            let weightLbl = makeColLabel(
+                String(format: "%.2f%%", item.weightPct),
+                font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                color: .label,
+                align: .right
+            )
+
+            let chgText: String
+            let chgColor: UIColor
+            if let chg = item.changePct {
+                chgText = MarketTheme.formatPercent(chg)
+                chgColor = MarketTheme.changeColor(for: chg)
+            } else {
+                chgText = "--"
+                chgColor = .secondaryLabel
+            }
+            let chgLbl = makeColLabel(
+                chgText,
+                font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                color: chgColor,
+                align: .right
+            )
+
+            let deltaLbl = makeWeightChangeLabel(type: item.weightChangeType, delta: item.weightChangePct)
+
+            let rowView = makeTableRow(col1: col1View, col2: weightLbl, col3: chgLbl, col4: deltaLbl)
+            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: isHoldingWatched(item) ? 54 : 44).isActive = true
+
+            if let targetQuote = item.linkedQuote {
+                rowView.isUserInteractionEnabled = true
+                rowView.addGestureRecognizer(ClosureTapGesture { [weak self] in
+                    self?.onSelectHolding?(targetQuote)
+                })
+            }
+
+            stack.addArrangedSubview(rowView)
+            if idx < min(10, snapshot.holdings.count) - 1 {
+                stack.setCustomSpacing(6, after: rowView)
+            }
+        }
+
+        addArrangedSubview(card)
+    }
+
+    private func makeColLabel(_ text: String, font: UIFont, color: UIColor, align: NSTextAlignment) -> UILabel {
+        let l = UILabel()
+        l.text = text
+        l.font = font
+        l.textColor = color
+        l.textAlignment = align
+        l.adjustsFontSizeToFitWidth = true
+        l.minimumScaleFactor = 0.82
+        return l
+    }
+
+    private func makeWeightChangeLabel(type: String, delta: Double?) -> UILabel {
+        let l = UILabel()
+        l.textAlignment = .right
+        l.adjustsFontSizeToFitWidth = true
+        l.minimumScaleFactor = 0.82
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+
+        let trimmedType = type.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedType.contains("新") || (delta == nil && (trimmedType.isEmpty || trimmedType == "--")) {
+            l.text = "新增"
+            l.font = font
+            l.textColor = .label
+            return l
+        }
+
+        if let d = delta, abs(d) >= 0.005 {
+            let attr = NSMutableAttributedString()
+            let isUp = d > 0
+            let arrowImg = makeGradientArrowImage(isUp: isUp, color: isUp ? MarketTheme.upColor : MarketTheme.downColor)
+            let att = NSTextAttachment()
+            att.image = arrowImg
+            att.bounds = CGRect(x: 0, y: -1.5, width: 8.5, height: 10.5)
+            attr.append(NSAttributedString(attachment: att))
+            attr.append(NSAttributedString(string: " ", attributes: [.font: UIFont.systemFont(ofSize: 4)]))
+            let text = isUp ? String(format: "+%.2f%%", d) : String(format: "%.2f%%", d)
+            attr.append(NSAttributedString(string: text, attributes: [
+                .font: font,
+                .foregroundColor: UIColor.label,
+            ]))
+            l.attributedText = attr
+            return l
+        }
+
+        l.text = "持平"
+        l.font = font
+        l.textColor = .secondaryLabel
+        return l
+    }
+
+    /// 绘制红涨/绿跌渐变实心箭头（箭头尖端实色、箭尾柔和渐变透明）
+    private func makeGradientArrowImage(isUp: Bool, color: UIColor) -> UIImage {
+        let size = CGSize(width: 10, height: 12)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let path = CGMutablePath()
+            if isUp {
+                // 向上实心箭头：三角形头部 + 粗箭杆
+                path.move(to: CGPoint(x: 5, y: 1.0))
+                path.addLine(to: CGPoint(x: 9.2, y: 5.8))
+                path.addLine(to: CGPoint(x: 6.7, y: 5.8))
+                path.addLine(to: CGPoint(x: 6.7, y: 11.2))
+                path.addLine(to: CGPoint(x: 3.3, y: 11.2))
+                path.addLine(to: CGPoint(x: 3.3, y: 5.8))
+                path.addLine(to: CGPoint(x: 0.8, y: 5.8))
+                path.closeSubpath()
+            } else {
+                // 向下实心箭头：粗箭杆 + 底部三角形头部
+                path.move(to: CGPoint(x: 3.3, y: 0.8))
+                path.addLine(to: CGPoint(x: 6.7, y: 0.8))
+                path.addLine(to: CGPoint(x: 6.7, y: 6.2))
+                path.addLine(to: CGPoint(x: 9.2, y: 6.2))
+                path.addLine(to: CGPoint(x: 5, y: 11.0))
+                path.addLine(to: CGPoint(x: 0.8, y: 6.2))
+                path.addLine(to: CGPoint(x: 3.3, y: 6.2))
+                path.closeSubpath()
+            }
+            cg.addPath(path)
+            cg.clip()
+
+            let topColor = isUp ? color.cgColor : color.withAlphaComponent(0.14).cgColor
+            let bottomColor = isUp ? color.withAlphaComponent(0.14).cgColor : color.cgColor
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [topColor, bottomColor] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                cg.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 5, y: 0.8),
+                    end: CGPoint(x: 5, y: 11.2),
+                    options: []
+                )
+            }
+        }
+    }
+
+    private func makeTableRow(col1: UIView, col2: UIView, col3: UIView, col4: UIView) -> UIView {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        for v in [col1, col2, col3, col4] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            col1.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            col1.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor, constant: 4),
+            col1.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -4),
+            col1.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            col1.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.36),
+
+            col2.leadingAnchor.constraint(equalTo: col1.trailingAnchor, constant: 4),
+            col2.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            col2.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.20),
+
+            col3.leadingAnchor.constraint(equalTo: col2.trailingAnchor, constant: 4),
+            col3.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            col3.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.20),
+
+            col4.leadingAnchor.constraint(equalTo: col3.trailingAnchor, constant: 4),
+            col4.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            col4.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+        ])
+        return row
     }
 }
 

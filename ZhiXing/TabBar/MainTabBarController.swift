@@ -31,7 +31,7 @@ private final class FloatingWindowContainerView: UIView {
 }
 
 /// 底部 Tab 控制器
-final class MainTabBarController: UITabBarController {
+final class MainTabBarController: UITabBarController, UITabBarControllerDelegate {
     /// 全局网页小窗容器
     private let floatingWindowContainer = FloatingWindowContainerView()
 
@@ -82,6 +82,9 @@ final class MainTabBarController: UITabBarController {
     /// 阅读窗口面板蒙层
     private let floatingPanelDimmingView = UIView()
 
+    /// 四大主 Tab 全局悬浮盯盘球与弹出看板
+    private var floatingMonitorController: FloatingMonitorOverlayController?
+
     override var prefersStatusBarHidden: Bool {
         isFloatingPanelVisible
     }
@@ -99,9 +102,12 @@ final class MainTabBarController: UITabBarController {
 
         setupTabBar()
         setupViewControllers()
+        delegate = self
         setupFloatingWindowContainer()
         setupFloatingWebWindowPanel()
         setupFloatingWindowNavigationButton()
+        floatingMonitorController = FloatingMonitorOverlayController(tabBarController: self)
+        updateFloatingMonitorVisibility()
 
         // 恢复本地保存的阅读窗口
         restoreSavedReadingWindows()
@@ -113,6 +119,12 @@ final class MainTabBarController: UITabBarController {
             self,
             selector: #selector(handleFontSizeChanged),
             name: AppFontManager.didChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleNavigationStackChanged),
+            name: CommonNavigationController.didUpdateStackNotification,
             object: nil
         )
     }
@@ -177,10 +189,31 @@ final class MainTabBarController: UITabBarController {
 
         // 切换 Tab 或从隐藏 TabBar 的页面返回时，确保浮窗和阅读窗口面板始终在 TabBar 上方
         bringOverlayViewsToFront()
+        updateFloatingMonitorVisibility()
+    }
+
+    func tabBarController(_: UITabBarController, didSelect _: UIViewController) {
+        updateFloatingMonitorVisibility()
+    }
+
+    @objc private func handleNavigationStackChanged() {
+        updateFloatingMonitorVisibility()
+    }
+
+    private func updateFloatingMonitorVisibility() {
+        let isFirstFour = selectedIndex < 4
+        let isRoot: Bool = {
+            if let nav = selectedViewController as? UINavigationController {
+                return nav.viewControllers.count <= 1
+            }
+            return true
+        }()
+        floatingMonitorController?.updateVisibility(isRootOfFirstFourTabs: isFirstFour && isRoot && !isFloatingPanelVisible)
     }
 
     /// 保持全局浮窗与阅读窗口面板层级正确
     private func bringOverlayViewsToFront() {
+        floatingMonitorController?.layoutInHost()
         if !floatingWindowContainer.isHidden {
             view.bringSubviewToFront(floatingWindowContainer)
         }

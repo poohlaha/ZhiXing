@@ -86,6 +86,7 @@ final class SettingsViewController: UIViewController {
             ("新消息通知", "bell"),
             ("皮肤中心", "paintpalette"),
             ("主题色", "swatchpalette"),
+            ("悬浮盯盘", "waveform.path.ecg"),
             ("通用设置", "gearshape"),
         ]
 
@@ -210,6 +211,13 @@ final class SettingsViewController: UIViewController {
             let themeVC = ThemeColorSettingsViewController()
             navigationController?.pushViewController(
                 themeVC,
+                animated: true
+            )
+
+        case "悬浮盯盘":
+            let monitorVC = FloatingMonitorManageViewController()
+            navigationController?.pushViewController(
+                monitorVC,
                 animated: true
             )
 
