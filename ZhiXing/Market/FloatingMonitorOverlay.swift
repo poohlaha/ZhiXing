@@ -227,6 +227,10 @@ final class FloatingMonitorOverlayController: NSObject {
             self?.dismissPopover(animated: true)
             self?.openManagePage()
         }
+        card.onTapWatchlist = { [weak self] in
+            self?.dismissPopover(animated: true)
+            self?.openStockWatchlistPage()
+        }
         hostView.insertSubview(card, belowSubview: floatingButton)
         popoverCard = card
 
@@ -301,6 +305,13 @@ final class FloatingMonitorOverlayController: NSObject {
     private func openManagePage() {
         guard let nav = hostTabController?.selectedViewController as? UINavigationController else { return }
         let vc = FloatingMonitorManageViewController()
+        vc.hidesBottomBarWhenPushed = true
+        nav.pushViewController(vc, animated: true)
+    }
+
+    private func openStockWatchlistPage() {
+        guard let nav = hostTabController?.selectedViewController as? UINavigationController else { return }
+        let vc = MarketStockWatchlistViewController()
         vc.hidesBottomBarWhenPushed = true
         nav.pushViewController(vc, animated: true)
     }
@@ -530,9 +541,11 @@ private final class FloatingMonitorButton: UIControl {
 private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, UITableViewDelegate {
     var onSelectQuote: ((MarketQuote) -> Void)?
     var onTapManage: (() -> Void)?
+    var onTapWatchlist: (() -> Void)?
 
     private let headerBar = UIView()
     private let titleLbl = UILabel()
+    private let watchlistBtn = UIButton(type: .system)
     private let manageBtn = UIButton(type: .system)
     private let headerSep = UIView()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -577,6 +590,13 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
         headerBar.addSubview(titleLbl)
 
+        watchlistBtn.setTitle("自选", for: .normal)
+        watchlistBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        watchlistBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
+        watchlistBtn.translatesAutoresizingMaskIntoConstraints = false
+        watchlistBtn.addTarget(self, action: #selector(watchlistTapped), for: .touchUpInside)
+        headerBar.addSubview(watchlistBtn)
+
         manageBtn.setTitle("管理 ›", for: .normal)
         manageBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
         manageBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
@@ -618,6 +638,9 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
             titleLbl.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 12),
             titleLbl.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
+            watchlistBtn.trailingAnchor.constraint(equalTo: manageBtn.leadingAnchor, constant: -10),
+            watchlistBtn.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+
             manageBtn.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -10),
             manageBtn.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
@@ -653,7 +676,12 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
     func refreshTheme() {
         backgroundColor = MarketTheme.cardBackground
         layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
+        watchlistBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
         manageBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
+    }
+
+    @objc private func watchlistTapped() {
+        onTapWatchlist?()
     }
 
     func reloadAndResize() {

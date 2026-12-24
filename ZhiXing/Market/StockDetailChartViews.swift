@@ -609,7 +609,8 @@ final class StockDetailSubChartView: UIView {
         switch indicator {
         case .volume:
             let rawMaxV = drawCandles.map(\.volume).max() ?? 0
-            if rawMaxV <= 0 {
+            let nonZeroVolCount = drawCandles.reduce(0) { $0 + ($1.volume > 0 ? 1 : 0) }
+            if rawMaxV <= 0 || (isIntradayMin && drawCandles.count >= 15 && nonZeroVolCount <= 1) {
                 let hint = "当前时段暂未提供分时成交量" as NSString
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: UIFont.systemFont(ofSize: 11),

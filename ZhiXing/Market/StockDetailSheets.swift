@@ -383,11 +383,28 @@ final class StockPankouDropdownView: UIView {
 
 final class StockInfoModalViewController: UIViewController {
     private let modalTitle: String
+    private let modalSubtitle: String?
+    private let modalBadgeText: String?
     private let modalBody: String
+    private let modalBadgeSections: [(badge: String, desc: String)]
 
-    init(title: String, message: String) {
+    init(title: String, subtitle: String? = nil, badgeText: String? = nil, message: String) {
         modalTitle = title
+        modalSubtitle = subtitle
+        modalBadgeText = badgeText
         modalBody = message
+        modalBadgeSections = []
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+    }
+
+    init(title: String, badgeSections: [(badge: String, desc: String)]) {
+        modalTitle = title
+        modalSubtitle = nil
+        modalBadgeText = nil
+        modalBody = ""
+        modalBadgeSections = badgeSections
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .crossDissolve
@@ -407,39 +424,98 @@ final class StockInfoModalViewController: UIViewController {
         card.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(card)
 
-        let titleLbl = UILabel()
-        titleLbl.text = modalTitle
-        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
-        titleLbl.textAlignment = .center
+        var arranged: [UIView] = []
+        if !modalTitle.isEmpty {
+            let titleLbl = UILabel()
+            titleLbl.text = modalTitle
+            titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+            titleLbl.textAlignment = .center
+            if let sub = modalSubtitle, !sub.isEmpty {
+                let subLbl = UILabel()
+                subLbl.text = sub
+                subLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
+                subLbl.textColor = .secondaryLabel
+                subLbl.textAlignment = .center
+                let headStack = UIStackView(arrangedSubviews: [titleLbl, subLbl])
+                headStack.axis = .vertical
+                headStack.spacing = 4
+                arranged.append(headStack)
+            } else {
+                arranged.append(titleLbl)
+            }
+        }
 
-        let bodyLbl = UILabel()
-        bodyLbl.text = modalBody
-        bodyLbl.font = .systemFont(ofSize: 14)
-        bodyLbl.textColor = .secondaryLabel
-        bodyLbl.numberOfLines = 0
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 5
-        bodyLbl.attributedText = NSAttributedString(string: modalBody, attributes: [
-            .font: UIFont.systemFont(ofSize: 14),
-            .foregroundColor: UIColor.secondaryLabel,
-            .paragraphStyle: para,
-        ])
+        func makeBadgeRow(_ text: String) -> UIView {
+            let badgeWrap = UIView()
+            let badgeLbl = UILabel()
+            badgeLbl.text = " \(text) "
+            badgeLbl.font = .systemFont(ofSize: 12.5, weight: .medium)
+            badgeLbl.textColor = MarketTheme.primaryColor
+            badgeLbl.backgroundColor = MarketTheme.primarySoftBackground
+            badgeLbl.layer.cornerRadius = 4
+            badgeLbl.clipsToBounds = true
+            badgeLbl.translatesAutoresizingMaskIntoConstraints = false
+            badgeWrap.addSubview(badgeLbl)
+            NSLayoutConstraint.activate([
+                badgeLbl.topAnchor.constraint(equalTo: badgeWrap.topAnchor),
+                badgeLbl.bottomAnchor.constraint(equalTo: badgeWrap.bottomAnchor),
+                badgeLbl.leadingAnchor.constraint(equalTo: badgeWrap.leadingAnchor),
+                badgeLbl.heightAnchor.constraint(equalToConstant: 24),
+            ])
+            return badgeWrap
+        }
+
+        func makeBodyLabel(_ text: String) -> UILabel {
+            let lbl = UILabel()
+            lbl.numberOfLines = 0
+            let para = NSMutableParagraphStyle()
+            para.lineSpacing = 5
+            lbl.attributedText = NSAttributedString(string: text, attributes: [
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .regular),
+                .foregroundColor: UIColor.secondaryLabel,
+                .paragraphStyle: para,
+            ])
+            return lbl
+        }
+
+        var lastContentView: UIView?
+        if !modalBadgeSections.isEmpty {
+            for sec in modalBadgeSections {
+                let secStack = UIStackView(arrangedSubviews: [makeBadgeRow(sec.badge), makeBodyLabel(sec.desc)])
+                secStack.axis = .vertical
+                secStack.spacing = 8
+                arranged.append(secStack)
+                lastContentView = secStack
+            }
+        } else {
+            if let badge = modalBadgeText, !badge.isEmpty {
+                arranged.append(makeBadgeRow(badge))
+            }
+            let bodyLbl = makeBodyLabel(modalBody)
+            arranged.append(bodyLbl)
+            lastContentView = bodyLbl
+        }
+
+        let stack = UIStackView(arrangedSubviews: arranged)
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+
+        // 通宽 1px 浅细线（与历史净值一致）+ 透明背景「我知道了」按钮
+        let sep = UIView()
+        sep.backgroundColor = UIColor.separator.withAlphaComponent(0.18)
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(sep)
 
         let okBtn = UIButton(type: .system)
         okBtn.setTitle("我知道了", for: .normal)
-        okBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        okBtn.setTitleColor(.white, for: .normal)
-        okBtn.backgroundColor = MarketTheme.primaryColor
-        okBtn.layer.cornerRadius = 23
-        okBtn.heightAnchor.constraint(equalToConstant: 46).isActive = true
+        okBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        okBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
+        okBtn.backgroundColor = .clear
+        okBtn.translatesAutoresizingMaskIntoConstraints = false
         okBtn.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
-
-        let stack = UIStackView(arrangedSubviews: [titleLbl, bodyLbl, okBtn])
-        stack.axis = .vertical
-        stack.spacing = 16
-        stack.setCustomSpacing(22, after: bodyLbl)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        card.addSubview(okBtn)
 
         NSLayoutConstraint.activate([
             card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -449,7 +525,17 @@ final class StockInfoModalViewController: UIViewController {
             stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
+
+            sep.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 20),
+            sep.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            sep.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+
+            okBtn.topAnchor.constraint(equalTo: sep.bottomAnchor),
+            okBtn.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            okBtn.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            okBtn.heightAnchor.constraint(equalToConstant: 48),
+            okBtn.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
     }
 }

@@ -769,13 +769,25 @@ final class MarketFundWatchlistViewController: UIViewController {
     }
 }
 
-// MARK: - 2. 基金搜索页（仅搜索历史 + 下方可左右滑动的 4 张真实榜单卡片）
+// MARK: - 2. 基金搜索页（图1~5：搜索历史+5张横滑榜单；图6：点击历史/搜索结果页；图7：实时输入联想）
 
 final class MarketFundSearchViewController: UIViewController {
-    private let searchBar = UISearchBar()
+    private enum DisplayMode {
+        case discovery
+        case suggestions
+        case committedResult
+    }
+
+    private let topBar = UIView()
+    private let searchField = UITextField()
+    private let clearBtn = UIButton(type: .system)
+    private let searchSep = UIView()
+    private let searchActionBtn = UIButton(type: .system)
+
     private let discoveryScroll = UIScrollView()
     private let discoveryStack = UIStackView()
 
+    private let quickHotRow = UIStackView()
     private let historySection = UIView()
     private let historyChipsContainer = UIView()
     private var historyExpanded = false
@@ -783,21 +795,52 @@ final class MarketFundSearchViewController: UIViewController {
 
     private let boardsScroll = UIScrollView()
     private let boardsStack = UIStackView()
-    private var liveBoards: [[(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]] = [[], [], []]
+    private var liveBoards: [[(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]] = [[], [], [], []]
+    private var briefCache: [String: MarketService.FundSearchBrief] = [:]
 
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    /// 图7：实时输入联想列表
+    private let suggestTableView = UITableView(frame: .zero, style: .plain)
+    // 图6：点击搜索历史 / 按搜索后的「基金产品 + 相关基金产品」结果页（无 AI 搜索卡片）
+    private let resultScroll = UIScrollView()
+    private let resultStack = UIStackView()
+
     private var results: [MarketQuote] = []
     private var currentKeyword = ""
+    private var mode: DisplayMode = .discovery
+    private var didAutoFocus = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "搜索基金"
         view.backgroundColor = MarketTheme.pageBackground
 
         setupLayout()
         rebuildHistory()
         rebuildBoards()
         loadLiveBoards()
+        loadRecentBrowseBriefs()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: animated)
+        rebuildBoards()
+        if mode == .suggestions { suggestTableView.reloadData() }
+        if mode == .committedResult { renderCommittedResults() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !didAutoFocus, mode == .discovery {
+            didAutoFocus = true
+            searchField.becomeFirstResponder()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if let top = navigationController?.topViewController, !(top is MarketFundDetailViewController) {
+            navigationController?.setNavigationBarHidden(false, animated: animated)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -806,12 +849,98 @@ final class MarketFundSearchViewController: UIViewController {
     }
 
     private func setupLayout() {
-        searchBar.placeholder = "搜索基金名称、代码或拼音"
-        searchBar.searchBarStyle = .minimal
-        searchBar.delegate = self
-        searchBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(searchBar)
+        // 顶部自定义搜索栏（对齐图1/图6/图7：左返回 + 主题色边框胶囊输入 + 清除/搜索按钮）
+        topBar.backgroundColor = .clear
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topBar)
 
+        let backBtn = UIButton(type: .system)
+        backBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
+        backBtn.tintColor = .label
+        backBtn.translatesAutoresizingMaskIntoConstraints = false
+        backBtn.addAction(UIAction { [weak self] _ in
+            self?.navigationController?.popViewController(animated: true)
+        }, for: .touchUpInside)
+
+        let pill = UIView()
+        pill.backgroundColor = MarketTheme.cardBackground
+        pill.layer.cornerRadius = 19
+        pill.layer.borderWidth = 1.4
+        pill.layer.borderColor = MarketTheme.primaryColor.cgColor
+        pill.translatesAutoresizingMaskIntoConstraints = false
+
+        let lens = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)))
+        lens.tintColor = .secondaryLabel
+        lens.translatesAutoresizingMaskIntoConstraints = false
+
+        searchField.placeholder = "搜索"
+        searchField.font = .systemFont(ofSize: 15)
+        searchField.textColor = .label
+        searchField.returnKeyType = .search
+        searchField.delegate = self
+        searchField.addTarget(self, action: #selector(textFieldDidChange), for: .editingChanged)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        clearBtn.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)), for: .normal)
+        clearBtn.tintColor = .tertiaryLabel
+        clearBtn.isHidden = true
+        clearBtn.translatesAutoresizingMaskIntoConstraints = false
+        clearBtn.addTarget(self, action: #selector(clearSearchText), for: .touchUpInside)
+
+        searchSep.backgroundColor = UIColor.separator.withAlphaComponent(0.35)
+        searchSep.translatesAutoresizingMaskIntoConstraints = false
+
+        searchActionBtn.setTitle("搜索", for: .normal)
+        searchActionBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .medium)
+        searchActionBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
+        searchActionBtn.translatesAutoresizingMaskIntoConstraints = false
+        searchActionBtn.addTarget(self, action: #selector(searchButtonTapped), for: .touchUpInside)
+
+        let rightCtrlStack = UIStackView(arrangedSubviews: [clearBtn, searchSep, searchActionBtn])
+        rightCtrlStack.axis = .horizontal
+        rightCtrlStack.alignment = .center
+        rightCtrlStack.spacing = 8
+        rightCtrlStack.translatesAutoresizingMaskIntoConstraints = false
+
+        pill.addSubview(lens)
+        pill.addSubview(searchField)
+        pill.addSubview(rightCtrlStack)
+        topBar.addSubview(backBtn)
+        topBar.addSubview(pill)
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 48),
+
+            backBtn.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 6),
+            backBtn.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            backBtn.widthAnchor.constraint(equalToConstant: 36),
+            backBtn.heightAnchor.constraint(equalToConstant: 36),
+
+            pill.leadingAnchor.constraint(equalTo: backBtn.trailingAnchor, constant: 2),
+            pill.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
+            pill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            pill.heightAnchor.constraint(equalToConstant: 38),
+
+            lens.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 12),
+            lens.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            lens.widthAnchor.constraint(equalToConstant: 17),
+
+            searchField.leadingAnchor.constraint(equalTo: lens.trailingAnchor, constant: 7),
+            searchField.trailingAnchor.constraint(equalTo: rightCtrlStack.leadingAnchor, constant: -6),
+            searchField.topAnchor.constraint(equalTo: pill.topAnchor),
+            searchField.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
+
+            searchSep.widthAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+            searchSep.heightAnchor.constraint(equalToConstant: 16),
+
+            rightCtrlStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -12),
+            rightCtrlStack.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+        ])
+
+        // 发现容器（热词标签 + 搜索历史 + 5 张横向榜单卡片，无「搜索发现」标题）
         discoveryScroll.alwaysBounceVertical = true
         discoveryScroll.keyboardDismissMode = .onDrag
         discoveryScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -822,33 +951,62 @@ final class MarketFundSearchViewController: UIViewController {
         discoveryStack.translatesAutoresizingMaskIntoConstraints = false
         discoveryScroll.addSubview(discoveryStack)
 
+        // 顶部快捷热词（对齐图1：纳斯达克100 / 标普500）
+        quickHotRow.axis = .horizontal
+        quickHotRow.spacing = 10
+        quickHotRow.alignment = .center
+        for kw in ["纳斯达克100", "标普500"] {
+            let b = UIButton(type: .system)
+            b.setTitle(kw, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .regular)
+            b.setTitleColor(.label, for: .normal)
+            b.backgroundColor = MarketTheme.cardBackground
+            b.layer.cornerRadius = 8
+            b.applyContentInsets(UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12))
+            b.addAction(UIAction { [weak self] _ in
+                self?.triggerCommittedSearch(kw)
+            }, for: .touchUpInside)
+            quickHotRow.addArrangedSubview(b)
+        }
+        quickHotRow.addArrangedSubview(UIView())
+        let quickWrap = UIView()
+        quickHotRow.translatesAutoresizingMaskIntoConstraints = false
+        quickWrap.addSubview(quickHotRow)
+        NSLayoutConstraint.activate([
+            quickHotRow.topAnchor.constraint(equalTo: quickWrap.topAnchor),
+            quickHotRow.bottomAnchor.constraint(equalTo: quickWrap.bottomAnchor),
+            quickHotRow.leadingAnchor.constraint(equalTo: quickWrap.leadingAnchor, constant: 14),
+            quickHotRow.trailingAnchor.constraint(equalTo: quickWrap.trailingAnchor, constant: -14),
+        ])
+        discoveryStack.addArrangedSubview(quickWrap)
+
         // 搜索历史
-        let hTitle = UILabel(); hTitle.text = "搜索历史"; hTitle.font = .systemFont(ofSize: 15.5, weight: .bold)
+        let hTitle = UILabel(); hTitle.text = "搜索历史"; hTitle.font = .systemFont(ofSize: 15.5, weight: .semibold)
         let trash = UIButton(type: .system)
-        trash.setImage(UIImage(systemName: "trash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .regular)), for: .normal)
-        trash.tintColor = .secondaryLabel
+        trash.setImage(UIImage(systemName: "trash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .regular)), for: .normal)
+        trash.tintColor = .tertiaryLabel
         trash.addTarget(self, action: #selector(clearHistory), for: .touchUpInside)
         let hRow = UIStackView(arrangedSubviews: [hTitle, UIView(), trash])
         hRow.axis = .horizontal; hRow.alignment = .center; hRow.translatesAutoresizingMaskIntoConstraints = false
         historyChipsContainer.translatesAutoresizingMaskIntoConstraints = false
-        let hH = historyChipsContainer.heightAnchor.constraint(equalToConstant: 30)
+        let hH = historyChipsContainer.heightAnchor.constraint(equalToConstant: 32)
         historyHeightConstraint = hH
         historySection.addSubview(hRow)
         historySection.addSubview(historyChipsContainer)
         NSLayoutConstraint.activate([
             hRow.topAnchor.constraint(equalTo: historySection.topAnchor),
-            hRow.leadingAnchor.constraint(equalTo: historySection.leadingAnchor, constant: 16),
-            hRow.trailingAnchor.constraint(equalTo: historySection.trailingAnchor, constant: -16),
+            hRow.leadingAnchor.constraint(equalTo: historySection.leadingAnchor, constant: 14),
+            hRow.trailingAnchor.constraint(equalTo: historySection.trailingAnchor, constant: -14),
 
             historyChipsContainer.topAnchor.constraint(equalTo: hRow.bottomAnchor, constant: 10),
-            historyChipsContainer.leadingAnchor.constraint(equalTo: historySection.leadingAnchor, constant: 16),
-            historyChipsContainer.trailingAnchor.constraint(equalTo: historySection.trailingAnchor, constant: -16),
+            historyChipsContainer.leadingAnchor.constraint(equalTo: historySection.leadingAnchor, constant: 14),
+            historyChipsContainer.trailingAnchor.constraint(equalTo: historySection.trailingAnchor, constant: -14),
             historyChipsContainer.bottomAnchor.constraint(equalTo: historySection.bottomAnchor),
             hH,
         ])
         discoveryStack.addArrangedSubview(historySection)
 
-        // 可左右滑动的 4 张大榜单卡片
+        // 可左右滑动的 5 张榜单卡片（最近浏览 / 热搜基金 / 综合收益好品 / 长期优短期牛好品 / 热门定投好品）
         boardsScroll.showsHorizontalScrollIndicator = false
         boardsScroll.alwaysBounceHorizontal = true
         boardsScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -859,41 +1017,136 @@ final class MarketFundSearchViewController: UIViewController {
         boardsScroll.addSubview(boardsStack)
         NSLayoutConstraint.activate([
             boardsStack.topAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.topAnchor),
-            boardsStack.leadingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.leadingAnchor, constant: 16),
-            boardsStack.trailingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.trailingAnchor, constant: -16),
+            boardsStack.leadingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.leadingAnchor, constant: 14),
+            boardsStack.trailingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.trailingAnchor, constant: -14),
             boardsStack.bottomAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.bottomAnchor),
             boardsStack.heightAnchor.constraint(equalTo: boardsScroll.frameLayoutGuide.heightAnchor),
         ])
         discoveryStack.addArrangedSubview(boardsScroll)
 
-        // 搜索结果表
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.keyboardDismissMode = .onDrag
-        tableView.isHidden = true
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tableView)
+        // 图7：实时输入联想表
+        suggestTableView.backgroundColor = MarketTheme.cardBackground
+        suggestTableView.separatorInset = UIEdgeInsets(top: 0, left: 40, bottom: 0, right: 14)
+        suggestTableView.separatorColor = UIColor.separator.withAlphaComponent(0.18)
+        suggestTableView.rowHeight = 68
+        suggestTableView.dataSource = self
+        suggestTableView.delegate = self
+        suggestTableView.keyboardDismissMode = .onDrag
+        suggestTableView.isHidden = true
+        suggestTableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(suggestTableView)
+
+        // 图6：点击搜索历史 / 提交搜索后的结果页（基金产品主卡 + 相关基金产品卡，无 AI 搜索）
+        resultScroll.alwaysBounceVertical = true
+        resultScroll.keyboardDismissMode = .onDrag
+        resultScroll.isHidden = true
+        resultScroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(resultScroll)
+
+        resultStack.axis = .vertical
+        resultStack.spacing = 12
+        resultStack.translatesAutoresizingMaskIntoConstraints = false
+        resultScroll.addSubview(resultStack)
 
         NSLayoutConstraint.activate([
-            searchBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
-            searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-
-            discoveryScroll.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
+            discoveryScroll.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 4),
             discoveryScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             discoveryScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             discoveryScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            discoveryStack.topAnchor.constraint(equalTo: discoveryScroll.contentLayoutGuide.topAnchor, constant: 8),
+            discoveryStack.topAnchor.constraint(equalTo: discoveryScroll.contentLayoutGuide.topAnchor, constant: 6),
             discoveryStack.leadingAnchor.constraint(equalTo: discoveryScroll.frameLayoutGuide.leadingAnchor),
             discoveryStack.trailingAnchor.constraint(equalTo: discoveryScroll.frameLayoutGuide.trailingAnchor),
             discoveryStack.bottomAnchor.constraint(equalTo: discoveryScroll.contentLayoutGuide.bottomAnchor, constant: -24),
 
-            tableView.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            suggestTableView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
+            suggestTableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            suggestTableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            suggestTableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            resultScroll.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
+            resultScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            resultScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            resultScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            resultStack.topAnchor.constraint(equalTo: resultScroll.contentLayoutGuide.topAnchor, constant: 4),
+            resultStack.leadingAnchor.constraint(equalTo: resultScroll.frameLayoutGuide.leadingAnchor, constant: 12),
+            resultStack.trailingAnchor.constraint(equalTo: resultScroll.frameLayoutGuide.trailingAnchor, constant: -12),
+            resultStack.bottomAnchor.constraint(equalTo: resultScroll.contentLayoutGuide.bottomAnchor, constant: -24),
         ])
+    }
+
+    private func setMode(_ newMode: DisplayMode) {
+        mode = newMode
+        discoveryScroll.isHidden = newMode != .discovery
+        suggestTableView.isHidden = newMode != .suggestions
+        resultScroll.isHidden = newMode != .committedResult
+        let hasText = !(searchField.text ?? "").isEmpty
+        clearBtn.isHidden = !hasText
+        let showSearchBtn = newMode != .committedResult
+        searchSep.isHidden = !showSearchBtn
+        searchActionBtn.isHidden = !showSearchBtn
+    }
+
+    @objc private func clearSearchText() {
+        searchField.text = ""
+        currentKeyword = ""
+        results = []
+        setMode(.discovery)
+        rebuildHistory()
+    }
+
+    @objc private func textFieldDidChange() {
+        let kw = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        currentKeyword = kw
+        if kw.isEmpty {
+            setMode(.discovery)
+            rebuildHistory()
+            return
+        }
+        setMode(.suggestions)
+        fetchResults(keyword: kw, committed: false)
+    }
+
+    @objc private func searchButtonTapped() {
+        let kw = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !kw.isEmpty else { return }
+        triggerCommittedSearch(kw)
+    }
+
+    private func triggerCommittedSearch(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        searchField.text = trimmed
+        searchField.resignFirstResponder()
+        currentKeyword = trimmed
+        MarketStore.shared.addFundSearchHistory(trimmed)
+        setMode(.committedResult)
+        fetchResults(keyword: trimmed, committed: true)
+    }
+
+    private func fetchResults(keyword: String, committed: Bool) {
+        MarketService.shared.searchFunds(keyword: keyword) { [weak self] items in
+            guard let self, self.currentKeyword == keyword else { return }
+            self.results = items
+            if committed {
+                self.renderCommittedResults()
+            } else {
+                self.suggestTableView.reloadData()
+            }
+            let codes = items.prefix(12).map(\.code).filter { self.briefCache[$0] == nil }
+            if !codes.isEmpty {
+                MarketService.shared.fetchFundSearchBriefs(codes: codes) { [weak self] map in
+                    guard let self, self.currentKeyword == keyword else { return }
+                    for (k, v) in map { self.briefCache[k] = v }
+                    if self.mode == .committedResult {
+                        self.renderCommittedResults()
+                    } else if self.mode == .suggestions {
+                        self.suggestTableView.reloadData()
+                    }
+                }
+            }
+        }
     }
 
     private func rebuildHistory() {
@@ -904,26 +1157,35 @@ final class MarketFundSearchViewController: UIViewController {
 
         let visible = historyExpanded ? items : Array(items.prefix(5))
         for w in visible {
-            let b = UIButton(type: .system)
-            b.setTitle(w, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 13)
-            b.titleLabel?.lineBreakMode = .byTruncatingTail
-            b.setTitleColor(.label, for: .normal)
-            b.backgroundColor = MarketTheme.cardBackground
-            b.layer.cornerRadius = 14
-            b.applyContentInsets(UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 11))
-            b.addAction(UIAction { [weak self] _ in
-                self?.searchBar.text = w
-                self?.performSearch(w)
+            let chip = UIControl()
+            chip.backgroundColor = MarketTheme.cardBackground
+            chip.layer.cornerRadius = 8
+            chip.clipsToBounds = true
+            let lbl = UILabel()
+            lbl.text = w
+            lbl.font = .systemFont(ofSize: 13)
+            lbl.textColor = .label
+            lbl.numberOfLines = 1
+            lbl.lineBreakMode = .byTruncatingTail
+            lbl.isUserInteractionEnabled = false
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            chip.addSubview(lbl)
+            NSLayoutConstraint.activate([
+                lbl.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 11),
+                lbl.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -11),
+                lbl.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+            ])
+            chip.addAction(UIAction { [weak self] _ in
+                self?.triggerCommittedSearch(w)
             }, for: .touchUpInside)
-            historyChipsContainer.addSubview(b)
+            historyChipsContainer.addSubview(chip)
         }
         if items.count > 5 {
             let toggle = UIButton(type: .system)
-            toggle.setImage(UIImage(systemName: historyExpanded ? "chevron.up" : "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)), for: .normal)
+            toggle.setImage(UIImage(systemName: historyExpanded ? "chevron.up" : "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)), for: .normal)
             toggle.tintColor = .secondaryLabel
             toggle.backgroundColor = MarketTheme.cardBackground
-            toggle.layer.cornerRadius = 14
+            toggle.layer.cornerRadius = 8
             toggle.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             toggle.addAction(UIAction { [weak self] _ in
                 self?.historyExpanded.toggle()
@@ -940,9 +1202,15 @@ final class MarketFundSearchViewController: UIViewController {
         let maxW = historyChipsContainer.bounds.width
         guard maxW > 0, !historyChipsContainer.subviews.isEmpty else { return }
         var x: CGFloat = 0, y: CGFloat = 0
-        let hGap: CGFloat = 8, vGap: CGFloat = 8, rowH: CGFloat = 30
+        let hGap: CGFloat = 8, vGap: CGFloat = 8, rowH: CGFloat = 32
         for sub in historyChipsContainer.subviews {
-            let w = min(sub.sizeThatFits(CGSize(width: maxW, height: rowH)).width, maxW)
+            let rawW: CGFloat = {
+                if let lbl = sub.subviews.compactMap({ $0 as? UILabel }).first {
+                    return ceil(lbl.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: rowH)).width) + 22
+                }
+                return sub.sizeThatFits(CGSize(width: maxW, height: rowH)).width
+            }()
+            let w = min(min(rawW, 136), maxW)
             if x > 0, x + w > maxW { x = 0; y += rowH + vGap }
             sub.frame = CGRect(x: x, y: y, width: w, height: rowH)
             x += w + hGap
@@ -957,7 +1225,7 @@ final class MarketFundSearchViewController: UIViewController {
     }
 
     private func loadLiveBoards() {
-        for kind in 0 ..< 3 {
+        for kind in 0 ..< 4 {
             MarketService.shared.fetchLiveFundRankingBoard(kind: kind) { [weak self] rows in
                 guard let self, !rows.isEmpty else { return }
                 self.liveBoards[kind] = rows
@@ -966,41 +1234,133 @@ final class MarketFundSearchViewController: UIViewController {
         }
     }
 
+    private func loadRecentBrowseBriefs() {
+        let records = MarketStore.shared.fundBrowseRecords
+        let codes = Array(Set(records.prefix(10).map(\.code)))
+        guard !codes.isEmpty else { return }
+        MarketService.shared.fetchFundSearchBriefs(codes: codes) { [weak self] map in
+            guard let self else { return }
+            for (k, v) in map { self.briefCache[k] = v }
+            self.rebuildBoards()
+        }
+    }
+
     private func rebuildBoards() {
         boardsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        // 第 1 张：最近浏览
-        let recentIds = MarketStore.shared.recentFundIds
-        let allKnown = Dictionary(uniqueKeysWithValues: (MarketStore.shared.watchlist + MarketService.shared.hotFundsCatalog).map { ($0.id, $0) })
-        let recentQuotes = recentIds.compactMap { allKnown[$0] }
-        let recentRows: [(MarketQuote, String, Double, String)] = (recentQuotes.isEmpty ? MarketService.shared.hotFundsCatalog : recentQuotes).prefix(8).map {
-            ($0, MarketTheme.formatPercent($0.changePercent), $0.changePercent, "\($0.code) | \($0.statusText)")
+        // 第 1 张：最近浏览（30天内浏览过，真实近一年涨跌幅，对齐图1）
+        let knownMap = Dictionary(
+            (MarketStore.shared.watchlist + MarketService.shared.hotFundsCatalog).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seenRecent = Set<String>()
+        var recentQuotes: [MarketQuote] = []
+        for rec in MarketStore.shared.fundBrowseRecords {
+            if seenRecent.contains(rec.id) { continue }
+            if MarketService.isExchangeTradedETF(code: rec.code, name: rec.name) { continue }
+            seenRecent.insert(rec.id)
+            if let q = knownMap[rec.id] {
+                recentQuotes.append(q)
+            } else {
+                recentQuotes.append(MarketQuote(
+                    id: rec.id, code: rec.code, name: rec.name, shortName: String(rec.name.prefix(6)),
+                    kind: .fund, region: .fund, price: 1.0, prevClose: 1.0, open: 1.0, high: 1.0, low: 1.0,
+                    change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--", customStatusText: "基金"
+                ))
+            }
+        }
+        let recentSource = recentQuotes.isEmpty ? MarketService.shared.hotFundsCatalog : recentQuotes
+        let recentRows: [(MarketQuote, String, Double, String)] = recentSource.prefix(10).map { q in
+            if let b = briefCache[q.code] {
+                let y1 = b.oneYearPct ?? b.dayPct
+                return (q, MarketTheme.formatPercent(y1), y1, "\(q.code) | \(b.riskLevel) | \(b.fundType)")
+            }
+            return (q, MarketTheme.formatPercent(q.changePercent), q.changePercent, "\(q.code) | \(q.statusText)")
         }
         boardsStack.addArrangedSubview(makeBoardCard(
-            title: "最近浏览", sub: "30天内浏览过", metricLbl: "日涨跌幅",
-            tint: UIColor.systemBlue.withAlphaComponent(0.10), rows: recentRows
+            title: "最近浏览",
+            showLensIcon: true,
+            sub: "30天内浏览过",
+            showChevron: false,
+            metricLbl: "近一年涨跌幅",
+            headerTint: UIColor { $0.userInterfaceStyle == .dark ? UIColor.systemBlue.withAlphaComponent(0.16) : UIColor(red: 0.918, green: 0.945, blue: 1.0, alpha: 1) },
+            rows: recentRows
         ))
 
-        let configs: [(String, String, String, UIColor)] = [
-            ("热搜基金", "被搜索最多", "近一年涨跌幅", UIColor.systemOrange.withAlphaComponent(0.12)),
-            ("定投热基好品", "稳健债基", "近一年涨跌幅", UIColor.systemPink.withAlphaComponent(0.10)),
-            ("连续跑赢大盘", "业绩稳健", "近三年涨跌幅", MarketTheme.primaryColor.withAlphaComponent(0.14)),
+        // 第 2~5 张：热搜基金 / 综合收益好品 / 长期优短期牛好品 / 热门定投好品（不展示「查看全部 >」）
+        let warmTint = UIColor { $0.userInterfaceStyle == .dark ? UIColor.systemOrange.withAlphaComponent(0.14) : UIColor(red: 1.0, green: 0.957, blue: 0.922, alpha: 1) }
+        let configs: [(title: String, sub: String, chevron: Bool, metric: String)] = [
+            ("热搜基金", "被搜索最多", false, "近一年涨跌幅"),
+            ("综合收益好品", "", false, "综合收益率"),
+            ("长期优短期牛好品", "", false, "近5年涨跌幅"),
+            ("热门定投好品", "", false, "近3年涨跌幅"),
         ]
         for (i, cfg) in configs.enumerated() {
             let rows = liveBoards[i].isEmpty
                 ? MarketService.shared.hotFundsCatalog.map { ($0, MarketTheme.formatPercent($0.changePercent), $0.changePercent, "\($0.code) | 热门基金") }
                 : liveBoards[i]
             boardsStack.addArrangedSubview(makeBoardCard(
-                title: cfg.0, sub: cfg.1, metricLbl: cfg.2, tint: cfg.3, rows: Array(rows.prefix(8))
+                title: cfg.title,
+                showLensIcon: false,
+                sub: cfg.sub,
+                showChevron: cfg.chevron,
+                metricLbl: cfg.metric,
+                headerTint: warmTint,
+                rows: Array(rows.prefix(10))
             ))
         }
     }
 
+    private func makeWatchSquareButton(quote: MarketQuote, onToggled: @escaping () -> Void) -> UIButton {
+        let watched = MarketStore.shared.isWatched(quote.id)
+        let btn = UIButton(type: .custom)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            btn.widthAnchor.constraint(equalToConstant: 24),
+            btn.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        let box = UIView()
+        box.isUserInteractionEnabled = false
+        box.layer.cornerRadius = 3.5
+        box.translatesAutoresizingMaskIntoConstraints = false
+        if watched {
+            box.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.24) : UIColor(red: 0.78, green: 0.79, blue: 0.81, alpha: 1) }
+            box.layer.borderWidth = 0
+        } else {
+            box.backgroundColor = .clear
+            box.layer.borderWidth = 1.2
+            box.layer.borderColor = MarketTheme.primaryColor.cgColor
+        }
+        let icon = UIImageView(image: UIImage(
+            systemName: watched ? "checkmark" : "plus",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: watched ? 9.5 : 10, weight: .bold)
+        ))
+        icon.tintColor = watched ? .white : MarketTheme.primaryColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(icon)
+        btn.addSubview(box)
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(equalToConstant: 16),
+            box.heightAnchor.constraint(equalToConstant: 16),
+            box.centerXAnchor.constraint(equalTo: btn.centerXAnchor),
+            box.centerYAnchor.constraint(equalTo: btn.centerYAnchor),
+            icon.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        btn.addAction(UIAction { _ in
+            MarketStore.shared.toggleWatch(quote)
+            onToggled()
+        }, for: .touchUpInside)
+        return btn
+    }
+
     private func makeBoardCard(
         title: String,
+        showLensIcon: Bool,
         sub: String,
+        showChevron: Bool,
         metricLbl: String,
-        tint: UIColor,
+        headerTint: UIColor,
         rows: [(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]
     ) -> UIView {
         let card = UIView()
@@ -1008,14 +1368,33 @@ final class MarketFundSearchViewController: UIViewController {
         card.layer.cornerRadius = 16
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.widthAnchor.constraint(equalToConstant: 290).isActive = true
+        card.widthAnchor.constraint(equalToConstant: 306).isActive = true
 
         let header = UIView()
-        header.backgroundColor = tint
+        header.backgroundColor = headerTint
         header.translatesAutoresizingMaskIntoConstraints = false
-        let tLbl = UILabel(); tLbl.text = title; tLbl.font = .systemFont(ofSize: 15, weight: .bold)
-        let sLbl = UILabel(); sLbl.text = sub; sLbl.font = .systemFont(ofSize: 11.5); sLbl.textColor = .secondaryLabel
-        let hRow = UIStackView(arrangedSubviews: [tLbl, UIView(), sLbl])
+
+        let leftHead = UIStackView()
+        leftHead.axis = .horizontal; leftHead.alignment = .center; leftHead.spacing = 6
+        if showLensIcon {
+            let ic = UIImageView(image: UIImage(systemName: "magnifyingglass.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)))
+            ic.tintColor = MarketTheme.primaryColor
+            leftHead.addArrangedSubview(ic)
+        }
+        let tLbl = UILabel(); tLbl.text = title; tLbl.font = .systemFont(ofSize: 16, weight: .semibold); tLbl.textColor = .label
+        leftHead.addArrangedSubview(tLbl)
+
+        let rightHead = UIStackView()
+        rightHead.axis = .horizontal; rightHead.alignment = .center; rightHead.spacing = 2
+        let sLbl = UILabel(); sLbl.text = sub; sLbl.font = .systemFont(ofSize: 12); sLbl.textColor = .secondaryLabel
+        rightHead.addArrangedSubview(sLbl)
+        if showChevron {
+            let ch = UIImageView(image: UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)))
+            ch.tintColor = .secondaryLabel
+            rightHead.addArrangedSubview(ch)
+        }
+
+        let hRow = UIStackView(arrangedSubviews: [leftHead, UIView(), rightHead])
         hRow.axis = .horizontal; hRow.alignment = .center; hRow.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(hRow)
 
@@ -1023,65 +1402,59 @@ final class MarketFundSearchViewController: UIViewController {
         listStack.axis = .vertical
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let crowns = ["👑", "🥈", "🥉"]
+        let crownColors: [UIColor] = [
+            UIColor(red: 0.96, green: 0.72, blue: 0.14, alpha: 1), // 金冠
+            UIColor(red: 0.68, green: 0.75, blue: 0.85, alpha: 1), // 银冠
+            UIColor(red: 0.86, green: 0.62, blue: 0.44, alpha: 1), // 铜冠
+        ]
+
         for (idx, item) in rows.enumerated() {
             let row = UIControl()
-            let crownPrefix = idx < 3 ? "\(crowns[idx]) " : ""
+
             let nLbl = UILabel()
-            nLbl.text = "\(crownPrefix)\(item.quote.name)"
-            nLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            nLbl.text = item.quote.name
+            nLbl.font = .systemFont(ofSize: 14.5, weight: .medium)
+            nLbl.textColor = .label
             nLbl.lineBreakMode = .byTruncatingTail
+            nLbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-            let watched = MarketStore.shared.isWatched(item.quote.id)
-            let watchBtn = UIButton(type: .system)
-            watchBtn.setTitle(watched ? "✓" : "+", for: .normal)
-            watchBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .bold)
-            watchBtn.setTitleColor(watched ? .white : .systemBlue, for: .normal)
-            watchBtn.backgroundColor = watched ? UIColor.systemGray3 : .clear
-            watchBtn.layer.borderColor = watched ? UIColor.clear.cgColor : UIColor.systemBlue.cgColor
-            watchBtn.layer.borderWidth = 1
-            watchBtn.layer.cornerRadius = 4
-            watchBtn.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                watchBtn.widthAnchor.constraint(equalToConstant: 18),
-                watchBtn.heightAnchor.constraint(equalToConstant: 18),
-            ])
-            watchBtn.addAction(UIAction { [weak self] _ in
-                MarketStore.shared.toggleWatch(item.quote)
+            let watchBtn = makeWatchSquareButton(quote: item.quote) { [weak self] in
                 self?.rebuildBoards()
-            }, for: .touchUpInside)
+            }
 
-            let nameRow = UIStackView(arrangedSubviews: [nLbl, watchBtn])
+            let nameRow = UIStackView(arrangedSubviews: [nLbl, watchBtn, UIView()])
             nameRow.axis = .horizontal
             nameRow.alignment = .center
-            nameRow.spacing = 5
+            nameRow.spacing = 4
 
             let dLbl = UILabel()
             dLbl.text = item.descText
-            dLbl.font = .systemFont(ofSize: 11)
+            dLbl.font = .systemFont(ofSize: 11.5)
             dLbl.textColor = .secondaryLabel
             dLbl.lineBreakMode = .byTruncatingTail
 
             let leftCol = UIStackView(arrangedSubviews: [nameRow, dLbl])
             leftCol.axis = .vertical
-            leftCol.spacing = 3
+            leftCol.spacing = 4
 
             let mVal = UILabel()
             mVal.text = item.metricText
-            mVal.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .bold)
+            mVal.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: .semibold)
             mVal.textColor = MarketTheme.changeColor(for: item.metricValue)
             mVal.textAlignment = .right
             mVal.setContentCompressionResistancePriority(.required, for: .horizontal)
+            mVal.setContentHuggingPriority(.required, for: .horizontal)
 
             let mCap = UILabel()
             mCap.text = metricLbl
-            mCap.font = .systemFont(ofSize: 10)
-            mCap.textColor = .secondaryLabel
+            mCap.font = .systemFont(ofSize: 10.5)
+            mCap.textColor = .tertiaryLabel
             mCap.textAlignment = .right
+            mCap.setContentCompressionResistancePriority(.required, for: .horizontal)
 
             let rightCol = UIStackView(arrangedSubviews: [mVal, mCap])
             rightCol.axis = .vertical
-            rightCol.spacing = 2
+            rightCol.spacing = 4
             rightCol.isUserInteractionEnabled = false
 
             let hStack = UIStackView(arrangedSubviews: [leftCol, rightCol])
@@ -1091,28 +1464,46 @@ final class MarketFundSearchViewController: UIViewController {
             hStack.translatesAutoresizingMaskIntoConstraints = false
             row.addSubview(hStack)
 
-            let sep = UIView()
-            sep.backgroundColor = .separator.withAlphaComponent(0.3)
-            sep.translatesAutoresizingMaskIntoConstraints = false
-            row.addSubview(sep)
+            // 前 3 名左上角叠加金/银/铜皇冠（对齐图1~图5）
+            if idx < 3 {
+                let crown = UIImageView(image: UIImage(systemName: "crown.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)))
+                crown.tintColor = crownColors[idx]
+                crown.transform = CGAffineTransform(rotationAngle: -0.22)
+                crown.isUserInteractionEnabled = false
+                crown.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(crown)
+                NSLayoutConstraint.activate([
+                    crown.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 6),
+                    crown.topAnchor.constraint(equalTo: row.topAnchor, constant: 4),
+                ])
+            }
+
+            if idx > 0 {
+                let sep = UIView()
+                sep.backgroundColor = UIColor.separator.withAlphaComponent(0.16)
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(sep)
+                NSLayoutConstraint.activate([
+                    sep.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+                    sep.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                    sep.topAnchor.constraint(equalTo: row.topAnchor),
+                    sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+                ])
+            }
 
             NSLayoutConstraint.activate([
-                hStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 9),
-                hStack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
-                hStack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
-                hStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -9),
-
-                sep.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
-                sep.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
-                sep.topAnchor.constraint(equalTo: row.topAnchor),
-                sep.heightAnchor.constraint(equalToConstant: 0.5),
+                hStack.topAnchor.constraint(equalTo: row.topAnchor, constant: idx < 3 ? 13 : 10),
+                hStack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+                hStack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                hStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -10),
             ])
 
-            row.addAction(UIAction { [weak self] _ in
+            row.isUserInteractionEnabled = true
+            row.addGestureRecognizer(ClosureTapGesture { [weak self] in
                 MarketStore.shared.addFundSearchHistory(item.quote.name)
                 MarketStore.shared.recordFundBrowse(item.quote)
                 self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: item.quote), animated: true)
-            }, for: .touchUpInside)
+            })
             listStack.addArrangedSubview(row)
         }
 
@@ -1126,7 +1517,7 @@ final class MarketFundSearchViewController: UIViewController {
             hRow.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
             hRow.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
             hRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -14),
-            hRow.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
+            hRow.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -11),
 
             listStack.topAnchor.constraint(equalTo: header.bottomAnchor),
             listStack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
@@ -1136,66 +1527,393 @@ final class MarketFundSearchViewController: UIViewController {
         return card
     }
 
-    private func performSearch(_ keyword: String) {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        currentKeyword = trimmed
-        if trimmed.isEmpty {
-            tableView.isHidden = true
-            discoveryScroll.isHidden = false
-            rebuildHistory()
+    // MARK: - 图6：提交搜索 / 点击搜索历史的结果页（基金产品主卡 + 相关基金产品卡，无 AI 搜索）
+
+    private func renderCommittedResults() {
+        resultStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let primary = results.first else {
+            let empty = UILabel()
+            empty.text = "未找到相关基金产品"
+            empty.font = .systemFont(ofSize: 14)
+            empty.textColor = .secondaryLabel
+            empty.textAlignment = .center
+            let wrap = UIView()
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(empty)
+            NSLayoutConstraint.activate([
+                empty.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 60),
+                empty.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -60),
+                empty.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+            ])
+            resultStack.addArrangedSubview(wrap)
             return
         }
-        discoveryScroll.isHidden = true
-        tableView.isHidden = false
-        MarketService.shared.searchFunds(keyword: trimmed) { [weak self] items in
-            guard let self, self.currentKeyword == trimmed else { return }
-            self.results = items
-            self.tableView.reloadData()
+
+        // 顶部搜索框同步带上基金代码（对齐图5：名称 + 代码）
+        if let cur = searchField.text, !cur.contains(primary.code) {
+            searchField.text = "\(primary.name) \(primary.code)"
         }
+
+        // 卡片 1：基金产品主卡
+        resultStack.addArrangedSubview(makePrimaryProductCard(for: primary))
+
+        // 卡片 2：相关基金产品
+        let related = Array(results.dropFirst().prefix(15))
+        if !related.isEmpty {
+            resultStack.addArrangedSubview(makeRelatedProductsCard(items: related))
+        }
+    }
+
+    private func makePrimaryProductCard(for quote: MarketQuote) -> UIView {
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 14
+        card.clipsToBounds = true
+        card.isUserInteractionEnabled = true
+        card.addGestureRecognizer(ClosureTapGesture { [weak self] in
+            MarketStore.shared.recordFundBrowse(quote)
+            self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: quote), animated: true)
+        })
+
+        let headTint = FundPrimaryCardGradientView()
+        headTint.isUserInteractionEnabled = false
+        headTint.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(headTint)
+
+        let cardHead = UILabel()
+        cardHead.text = "基金产品"
+        cardHead.font = .systemFont(ofSize: 14.5, weight: .medium)
+        cardHead.textColor = .label
+
+        let nameLbl = UILabel()
+        nameLbl.text = quote.name
+        nameLbl.font = .systemFont(ofSize: 17.5, weight: .semibold)
+        nameLbl.textColor = MarketTheme.primaryColor
+        nameLbl.lineBreakMode = .byTruncatingTail
+
+        let titleLeft = UIStackView(arrangedSubviews: [nameLbl])
+        titleLeft.axis = .horizontal; titleLeft.alignment = .center; titleLeft.spacing = 6
+        if MarketStore.shared.holding(for: quote.id) != nil {
+            let holdBadge = makeSmallBorderTag("持有", accent: false)
+            titleLeft.addArrangedSubview(holdBadge)
+        }
+
+        let watched = MarketStore.shared.isWatched(quote.id)
+        let watchPill = UIButton(type: .system)
+        watchPill.setTitle(watched ? "已自选" : "+ 加自选", for: .normal)
+        watchPill.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        watchPill.setTitleColor(watched ? .secondaryLabel : MarketTheme.primaryColor, for: .normal)
+        watchPill.backgroundColor = watched ? MarketTheme.softFill : MarketTheme.primarySoftBackground
+        watchPill.layer.cornerRadius = 13
+        watchPill.applyContentInsets(UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12))
+        watchPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        watchPill.addAction(UIAction { [weak self] _ in
+            MarketStore.shared.toggleWatch(quote)
+            self?.renderCommittedResults()
+        }, for: .touchUpInside)
+
+        let titleRow = UIStackView(arrangedSubviews: [titleLeft, UIView(), watchPill])
+        titleRow.axis = .horizontal; titleRow.alignment = .center; titleRow.spacing = 8
+
+        let brief = briefCache[quote.code]
+        let riskStr = brief?.riskLevel ?? "中低风险"
+        let typeStr = brief?.fundType ?? quote.statusText
+        let subAttr = NSMutableAttributedString(string: quote.code, attributes: [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .regular),
+            .foregroundColor: MarketTheme.primaryColor,
+        ])
+        subAttr.append(NSAttributedString(string: " | \(riskStr) | \(typeStr)", attributes: [
+            .font: UIFont.systemFont(ofSize: 12.5, weight: .regular),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]))
+        let subLbl = UILabel(); subLbl.attributedText = subAttr
+
+        let y1 = brief?.oneYearPct ?? quote.changePercent
+        let day = brief?.dayPct ?? quote.changePercent
+        let navVal = brief?.nav ?? quote.price
+        let navDt = brief?.navDate.isEmpty == false ? "净值\(brief!.navDate)" : "最新净值"
+
+        let c1V = UILabel(); c1V.text = MarketTheme.formatPercent(y1); c1V.font = .monospacedDigitSystemFont(ofSize: 23, weight: .bold); c1V.textColor = MarketTheme.changeColor(for: y1)
+        let c1K = UILabel(); c1K.text = "近一年涨跌幅"; c1K.font = .systemFont(ofSize: 11.5); c1K.textColor = .secondaryLabel
+        let col1 = UIStackView(arrangedSubviews: [c1V, c1K]); col1.axis = .vertical; col1.spacing = 4
+
+        let c2V = UILabel(); c2V.text = MarketTheme.formatPercent(day); c2V.font = .monospacedDigitSystemFont(ofSize: 16.5, weight: .semibold); c2V.textColor = MarketTheme.changeColor(for: day)
+        let c2K = UILabel(); c2K.text = "日涨跌幅"; c2K.font = .systemFont(ofSize: 11.5); c2K.textColor = .secondaryLabel
+        let col2 = UIStackView(arrangedSubviews: [c2V, c2K]); col2.axis = .vertical; col2.spacing = 4
+
+        let c3V = UILabel(); c3V.text = String(format: "%.4f", navVal); c3V.font = .monospacedDigitSystemFont(ofSize: 16.5, weight: .semibold); c3V.textColor = .label
+        let c3K = UILabel(); c3K.text = navDt; c3K.font = .systemFont(ofSize: 11.5); c3K.textColor = .secondaryLabel
+        let col3 = UIStackView(arrangedSubviews: [c3V, c3K]); col3.axis = .vertical; col3.spacing = 4
+
+        let metricsRow = UIStackView(arrangedSubviews: [col1, col2, col3])
+        metricsRow.axis = .horizontal; metricsRow.alignment = .bottom; metricsRow.distribution = .equalSpacing
+
+        let tagsRow = UIStackView()
+        tagsRow.axis = .horizontal; tagsRow.spacing = 6; tagsRow.alignment = .center
+        tagsRow.addArrangedSubview(makeSmallBorderTag("本月多人搜索", accent: true))
+        if y1 > 0 { tagsRow.addArrangedSubview(makeSmallBorderTag("近1年正收益", accent: false)) }
+        if brief?.isZeroFee == true { tagsRow.addArrangedSubview(makeSmallBorderTag("买入0费率", accent: false)) }
+        tagsRow.addArrangedSubview(makeSmallBorderTag(riskStr, accent: false))
+        tagsRow.addArrangedSubview(UIView())
+
+        let body = UIStackView(arrangedSubviews: [cardHead, titleRow, subLbl, metricsRow, tagsRow])
+        body.axis = .vertical
+        body.spacing = 10
+        body.setCustomSpacing(16, after: cardHead)
+        body.setCustomSpacing(4, after: titleRow)
+        body.setCustomSpacing(14, after: subLbl)
+        body.isUserInteractionEnabled = false
+        body.translatesAutoresizingMaskIntoConstraints = false
+        // 允许按钮响应点击
+        body.isUserInteractionEnabled = true
+        card.addSubview(body)
+
+        NSLayoutConstraint.activate([
+            headTint.topAnchor.constraint(equalTo: card.topAnchor),
+            headTint.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            headTint.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            headTint.heightAnchor.constraint(equalToConstant: 82),
+
+            body.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            body.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            body.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+        ])
+        return card
+    }
+
+    private func makeRelatedProductsCard(items: [MarketQuote]) -> UIView {
+        let card = UIView()
+        card.backgroundColor = MarketTheme.cardBackground
+        card.layer.cornerRadius = 14
+        card.clipsToBounds = true
+
+        let hTitle = UILabel(); hTitle.text = "相关基金产品"; hTitle.font = .systemFont(ofSize: 15, weight: .medium); hTitle.textColor = .label
+        let hRow = UIStackView(arrangedSubviews: [hTitle, UIView()])
+        hRow.axis = .horizontal; hRow.alignment = .center
+
+        let list = UIStackView(arrangedSubviews: [hRow])
+        list.axis = .vertical; list.spacing = 0; list.setCustomSpacing(8, after: hRow)
+        list.translatesAutoresizingMaskIntoConstraints = false
+
+        for (idx, q) in items.enumerated() {
+            let row = UIControl()
+            let brief = briefCache[q.code]
+            let y1 = brief?.oneYearPct ?? q.changePercent
+            let riskStr = brief?.riskLevel ?? "中低风险"
+            let typeStr = brief?.fundType ?? q.statusText
+
+            // 关键词高亮
+            let nAttr = NSMutableAttributedString(string: q.name, attributes: [
+                .font: UIFont.systemFont(ofSize: 15.5, weight: .medium),
+                .foregroundColor: UIColor.label,
+            ])
+            if !currentKeyword.isEmpty {
+                let ns = q.name as NSString
+                let r = ns.range(of: currentKeyword, options: .caseInsensitive)
+                if r.location != NSNotFound {
+                    nAttr.addAttribute(.foregroundColor, value: MarketTheme.primaryColor, range: r)
+                }
+            }
+            let nLbl = UILabel(); nLbl.attributedText = nAttr; nLbl.lineBreakMode = .byTruncatingTail
+
+            let subLbl = UILabel()
+            subLbl.text = "\(q.code) | \(riskStr) | \(typeStr)"
+            subLbl.font = .systemFont(ofSize: 12)
+            subLbl.textColor = .secondaryLabel
+
+            let tagsRow = UIStackView()
+            tagsRow.axis = .horizontal; tagsRow.spacing = 5
+            if brief?.isZeroFee == true { tagsRow.addArrangedSubview(makeSmallBorderTag("买入0费率", accent: false)) }
+            if y1 > 0 { tagsRow.addArrangedSubview(makeSmallBorderTag("近1年正收益", accent: false)) }
+            tagsRow.addArrangedSubview(makeSmallBorderTag(riskStr, accent: false))
+            tagsRow.addArrangedSubview(UIView())
+
+            let leftCol = UIStackView(arrangedSubviews: [nLbl, subLbl, tagsRow])
+            leftCol.axis = .vertical; leftCol.spacing = 5; leftCol.isUserInteractionEnabled = false
+
+            let vLbl = UILabel()
+            vLbl.text = MarketTheme.formatPercent(y1)
+            vLbl.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+            vLbl.textColor = MarketTheme.changeColor(for: y1)
+            vLbl.textAlignment = .right
+            let kLbl = UILabel()
+            kLbl.text = "近1年"
+            kLbl.font = .systemFont(ofSize: 11)
+            kLbl.textColor = .secondaryLabel
+            kLbl.textAlignment = .right
+            let midCol = UIStackView(arrangedSubviews: [vLbl, kLbl])
+            midCol.axis = .vertical; midCol.spacing = 3; midCol.isUserInteractionEnabled = false
+            midCol.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let watchBtn = makeWatchSquareButton(quote: q) { [weak self] in
+                self?.renderCommittedResults()
+            }
+
+            let hStack = UIStackView(arrangedSubviews: [leftCol, midCol, watchBtn])
+            hStack.axis = .horizontal; hStack.alignment = .center; hStack.spacing = 10
+            hStack.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(hStack)
+
+            if idx > 0 {
+                let sep = UIView()
+                sep.backgroundColor = UIColor.separator.withAlphaComponent(0.16)
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(sep)
+                NSLayoutConstraint.activate([
+                    sep.topAnchor.constraint(equalTo: row.topAnchor),
+                    sep.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                    sep.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+                    sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+                ])
+            }
+
+            NSLayoutConstraint.activate([
+                hStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 12),
+                hStack.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                hStack.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+                hStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -12),
+            ])
+
+            row.isUserInteractionEnabled = true
+            row.addGestureRecognizer(ClosureTapGesture { [weak self] in
+                MarketStore.shared.addFundSearchHistory(q.name)
+                MarketStore.shared.recordFundBrowse(q)
+                self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: q), animated: true)
+            })
+            list.addArrangedSubview(row)
+        }
+
+        card.addSubview(list)
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            list.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            list.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            list.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
+        ])
+        return card
+    }
+
+    private func makeSmallBorderTag(_ text: String, accent: Bool) -> UIView {
+        let l = UILabel()
+        l.text = text
+        l.font = .systemFont(ofSize: 10.5, weight: .regular)
+        l.textColor = accent ? UIColor(red: 0.88, green: 0.42, blue: 0.16, alpha: 1) : .secondaryLabel
+        let wrap = UIView()
+        wrap.layer.cornerRadius = 3
+        wrap.layer.borderWidth = 1.0 / UIScreen.main.scale
+        wrap.layer.borderColor = (accent ? UIColor(red: 0.90, green: 0.56, blue: 0.36, alpha: 0.55) : UIColor.separator.withAlphaComponent(0.35)).cgColor
+        l.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 2.5),
+            l.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -2.5),
+            l.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 5),
+            l.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -5),
+        ])
+        return wrap
     }
 }
 
-extension MarketFundSearchViewController: UISearchBarDelegate {
-    func searchBar(_: UISearchBar, textDidChange searchText: String) {
-        performSearch(searchText)
-    }
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        searchBar.resignFirstResponder()
-        let text = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+extension MarketFundSearchViewController: UITextFieldDelegate {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        let text = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            MarketStore.shared.addFundSearchHistory(text)
-            performSearch(text)
+            triggerCommittedSearch(text)
         }
+        return true
     }
 }
 
 extension MarketFundSearchViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int { results.count }
 
-    func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.backgroundColor = MarketTheme.cardBackground
+        cell.selectionStyle = .default
         let item = results[indexPath.row]
-        cell.textLabel?.text = item.name
-        cell.textLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        cell.detailTextLabel?.text = "\(item.code) · \(item.statusText)"
-        cell.detailTextLabel?.textColor = .secondaryLabel
-
+        let brief = briefCache[item.code]
         let watched = MarketStore.shared.isWatched(item.id)
-        let btn = UIButton(type: .system)
-        btn.setTitle(watched ? "✓ 已自选" : "+ 加自选", for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        btn.setTitleColor(watched ? .secondaryLabel : .white, for: .normal)
-        btn.backgroundColor = watched ? MarketTheme.softFill : MarketTheme.primaryColor
-        btn.layer.cornerRadius = 14
-        btn.applyContentInsets(UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11))
-        btn.sizeToFit()
-        btn.addAction(UIAction { [weak self] _ in
-            MarketStore.shared.toggleWatch(item)
-            self?.tableView.reloadRows(at: [indexPath], with: .none)
-        }, for: .touchUpInside)
-        cell.accessoryView = btn
+
+        let lens = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)))
+        lens.tintColor = .tertiaryLabel
+        lens.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLbl = UILabel()
+        nameLbl.text = item.name
+        nameLbl.font = .systemFont(ofSize: 15, weight: .regular)
+        nameLbl.textColor = .label
+        nameLbl.lineBreakMode = .byTruncatingTail
+
+        let subRow = UIStackView()
+        subRow.axis = .horizontal; subRow.alignment = .center; subRow.spacing = 5
+        subRow.addArrangedSubview(makeMiniTag("基金", bg: UIColor(red: 0.90, green: 0.94, blue: 1.0, alpha: 1), fg: UIColor(red: 0.16, green: 0.44, blue: 0.94, alpha: 1)))
+        if watched {
+            subRow.addArrangedSubview(makeMiniTag("自选", bg: UIColor(red: 1.0, green: 0.94, blue: 0.89, alpha: 1), fg: UIColor(red: 0.88, green: 0.42, blue: 0.16, alpha: 1)))
+        }
+        let codeLbl = UILabel()
+        let typePart = brief.map { " | \($0.fundType)" } ?? ""
+        codeLbl.text = watched ? item.code : "\(item.code)\(typePart)"
+        codeLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        codeLbl.textColor = .secondaryLabel
+        codeLbl.lineBreakMode = .byTruncatingTail
+        subRow.addArrangedSubview(codeLbl)
+        subRow.addArrangedSubview(UIView())
+
+        let leftCol = UIStackView(arrangedSubviews: [nameLbl, subRow])
+        leftCol.axis = .vertical; leftCol.spacing = 5
+        leftCol.translatesAutoresizingMaskIntoConstraints = false
+
+        let y1 = brief?.oneYearPct
+        let retLbl = UILabel()
+        retLbl.text = y1.map { MarketTheme.formatPercent($0) } ?? "--"
+        retLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        retLbl.textColor = y1.map { MarketTheme.changeColor(for: $0) } ?? .secondaryLabel
+        retLbl.textAlignment = .right
+        let retSub = UILabel()
+        retSub.text = "近一年涨跌幅"
+        retSub.font = .systemFont(ofSize: 10.5)
+        retSub.textColor = .tertiaryLabel
+        retSub.textAlignment = .right
+        let retCol = UIStackView(arrangedSubviews: [retLbl, retSub])
+        retCol.axis = .vertical; retCol.spacing = 3
+        retCol.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let watchBtn = makeWatchSquareButton(quote: item) { [weak tableView] in
+            tableView?.reloadRows(at: [indexPath], with: .none)
+        }
+
+        let row = UIStackView(arrangedSubviews: [lens, leftCol, retCol, watchBtn])
+        row.axis = .horizontal; row.alignment = .center; row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            lens.widthAnchor.constraint(equalToConstant: 16),
+            row.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -14),
+            row.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
+        ])
         return cell
+    }
+
+    private func makeMiniTag(_ text: String, bg: UIColor, fg: UIColor) -> UIView {
+        let l = UILabel()
+        l.text = text
+        l.font = .systemFont(ofSize: 10.5, weight: .medium)
+        l.textColor = fg
+        let v = UIView()
+        v.backgroundColor = bg
+        v.layer.cornerRadius = 3
+        l.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.topAnchor.constraint(equalTo: v.topAnchor, constant: 1.5),
+            l.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -1.5),
+            l.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4.5),
+            l.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4.5),
+        ])
+        return v
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -1204,6 +1922,40 @@ extension MarketFundSearchViewController: UITableViewDataSource, UITableViewDele
         MarketStore.shared.addFundSearchHistory(item.name)
         MarketStore.shared.recordFundBrowse(item)
         navigationController?.pushViewController(MarketFundDetailViewController(quote: item), animated: true)
+    }
+}
+
+/// 基金搜索结果主卡顶部柔和主题色向下渐变背景（对齐图5）
+private final class FundPrimaryCardGradientView: UIView {
+    private let grad = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        grad.startPoint = CGPoint(x: 0.5, y: 0)
+        grad.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(grad)
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        grad.frame = bounds
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateColors()
+    }
+
+    private func updateColors() {
+        let topAlpha: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.11
+        grad.colors = [
+            MarketTheme.primaryColor.withAlphaComponent(topAlpha).cgColor,
+            MarketTheme.primaryColor.withAlphaComponent(0.0).cgColor,
+        ]
     }
 }
 

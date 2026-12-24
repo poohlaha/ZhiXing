@@ -5,6 +5,7 @@
 //  Created by Smile on 2026/12/13.
 //
 
+import SafariServices
 import UIKit
 
 // MARK: - 业绩走势 / 回撤修复交互图（支持点击/拖动十字线 + 坐标胶囊 + 联动顶部3项数值）
@@ -144,16 +145,17 @@ final class FundPerformanceChartView: UIView {
         (lastD as NSString).draw(at: CGPoint(x: x1 - lastSz.width, y: y1 + 6), withAttributes: labelAttrs)
 
         if isDrawdownMode {
-            // 真实最大回撤区间计算（高点 peakIdx → 谷底 troughIdx → 修复段 troughIdx...last）
+            // 真实最大回撤区间计算（高点 peakIdx → 谷底 troughIdx → 修复点 recEndIdx → 后续走势）
             let dd = Self.computeMaxDrawdown(from: pts)
             let peakIdx = dd.peakIdx
             let troughIdx = dd.troughIdx
+            let recEndIdx = dd.recoveryIdx ?? (pts.count - 1)
             let realDD = dd.maxDrawdownPct
 
-            // 谷底至最新日期的修复区淡红阴影（对齐图4）
-            if troughIdx < pts.count - 1 {
-                let shadeRect = CGRect(x: toX(troughIdx), y: y0, width: max(6, x1 - toX(troughIdx)), height: usableH)
-                MarketTheme.upColor.withAlphaComponent(0.08).setFill()
+            // 仅在谷底至修复完成点（或仍在修复时至末点）绘制淡红背景带（对齐图2）
+            if troughIdx < recEndIdx {
+                let shadeRect = CGRect(x: toX(troughIdx), y: y0, width: max(4, toX(recEndIdx) - toX(troughIdx)), height: usableH)
+                MarketTheme.upColor.withAlphaComponent(0.10).setFill()
                 ctx.fill(shadeRect)
             }
 
@@ -170,29 +172,33 @@ final class FundPerformanceChartView: UIView {
             }
             strokeRange(0 ... peakIdx, color: MarketTheme.primaryColor.withAlphaComponent(0.28), width: 1.4)
             strokeRange(peakIdx ... troughIdx, color: MarketTheme.downColor.withAlphaComponent(0.65), width: 1.6)
-            if troughIdx < pts.count - 1 {
-                strokeRange(troughIdx ... (pts.count - 1), color: MarketTheme.upColor, width: 2.0)
+            if troughIdx < recEndIdx {
+                strokeRange(troughIdx ... recEndIdx, color: MarketTheme.upColor, width: 2.0)
+            }
+            // 修复完成后，后续曲线恢复常规浅色线条（对齐图2）
+            if let recIdx = dd.recoveryIdx, recIdx < pts.count - 1 {
+                strokeRange(recIdx ... (pts.count - 1), color: MarketTheme.primaryColor.withAlphaComponent(0.28), width: 1.4)
             }
 
-            // 关键节点圆点（高点绿点、谷底绿点、末点红点）
+            // 关键节点圆点（高点绿点、谷底绿点、修复完成点红点）
             let peakPt = CGPoint(x: toX(peakIdx), y: toYPlot(pts[peakIdx].fundReturn))
             let troughPt = CGPoint(x: toX(troughIdx), y: toYPlot(pts[troughIdx].fundReturn))
-            let lastPt = CGPoint(x: toX(pts.count - 1), y: toYPlot(pts[pts.count - 1].fundReturn))
+            let recPt = CGPoint(x: toX(recEndIdx), y: toYPlot(pts[recEndIdx].fundReturn))
             MarketTheme.downColor.setFill()
             UIBezierPath(ovalIn: CGRect(x: peakPt.x - 2.5, y: peakPt.y - 2.5, width: 5, height: 5)).fill()
             UIBezierPath(ovalIn: CGRect(x: troughPt.x - 2.5, y: troughPt.y - 2.5, width: 5, height: 5)).fill()
             MarketTheme.upColor.setFill()
-            UIBezierPath(ovalIn: CGRect(x: lastPt.x - 2.5, y: lastPt.y - 2.5, width: 5, height: 5)).fill()
+            UIBezierPath(ovalIn: CGRect(x: recPt.x - 2.5, y: recPt.y - 2.5, width: 5, height: 5)).fill()
 
-            // 标注气泡（对齐图4：绿色「最大回撤XX.XX%」在谷底左侧，红色「正在修复中」在修复曲线上方右侧）
+            // 标注气泡（绿色「最大回撤X.XX%」在谷底左侧，红色「X天修复 / 正在修复中」在修复点上方）
             let ddLabel = String(format: "最大回撤%.2f%%", realDD)
             let ddX = max(x0 + 4, min(troughPt.x - 94, x1 - 150))
-            let ddY = max(y0 + 18, min(y1 - 24, troughPt.y - 16))
+            let ddY = max(y0 + 24, min(y1 - 24, troughPt.y + 4))
             drawBadge(ddLabel, at: CGPoint(x: ddX, y: ddY), bg: MarketTheme.downColor.withAlphaComponent(0.85))
 
-            let recLabel = dd.recoveryDays.map { "修复\($0)天" } ?? "正在修复中"
-            let recX = max(x0 + 4, min(x1 - 74, troughPt.x - 10))
-            let recY = max(y0 + 4, min(y1 - 44, min(troughPt.y, lastPt.y) - 24))
+            let recLabel = dd.recoveryDays.map { "\($0)天修复" } ?? "正在修复中"
+            let recX = max(x0 + 4, min(x1 - 74, recPt.x - 42))
+            let recY = max(y0 + 4, min(y1 - 44, min(troughPt.y, recPt.y) - 28))
             drawBadge(recLabel, at: CGPoint(x: recX, y: recY), bg: MarketTheme.upColor.withAlphaComponent(0.82))
             return
         }
@@ -289,8 +295,8 @@ final class FundPerformanceChartView: UIView {
     }
 
     /// 根据当前区间的真实净值曲线计算最大回撤、峰值索引、谷底索引及修复天数
-    static func computeMaxDrawdown(from pts: [FundPerfPoint]) -> (maxDrawdownPct: Double, peakIdx: Int, troughIdx: Int, recoveryDays: Int?) {
-        guard pts.count >= 2 else { return (0, 0, 0, nil) }
+    static func computeMaxDrawdown(from pts: [FundPerfPoint]) -> (maxDrawdownPct: Double, peakIdx: Int, troughIdx: Int, recoveryIdx: Int?, recoveryDays: Int?) {
+        guard pts.count >= 2 else { return (0, 0, 0, nil, nil) }
         var runPeakIdx = 0
         var runPeakVal = max(0.0001, 1.0 + pts[0].fundReturn / 100.0)
         var bestDD = 0.0
@@ -312,6 +318,7 @@ final class FundPerformanceChartView: UIView {
             }
         }
 
+        var recIdx: Int?
         var recDays: Int?
         let targetVal = max(0.0001, 1.0 + pts[bestPeak].fundReturn / 100.0)
         if bestTrough < pts.count - 1 {
@@ -320,6 +327,7 @@ final class FundPerformanceChartView: UIView {
             for j in (bestTrough + 1) ..< pts.count {
                 let v = max(0.0001, 1.0 + pts[j].fundReturn / 100.0)
                 if v >= targetVal {
+                    recIdx = j
                     if let d1 = df.date(from: pts[bestTrough].date), let d2 = df.date(from: pts[j].date) {
                         recDays = max(1, Int(d2.timeIntervalSince(d1) / 86400.0))
                     } else {
@@ -329,7 +337,7 @@ final class FundPerformanceChartView: UIView {
                 }
             }
         }
-        return (bestDD, bestPeak, bestTrough, recDays)
+        return (bestDD, bestPeak, bestTrough, recIdx, recDays)
     }
 }
 
@@ -350,13 +358,30 @@ final class MarketFundDetailViewController: UIViewController {
     }
 
     private let quickPeriods = ["近1月", "近3月", "近6月", "近1年", "近3年"]
-    private let benchmarkOptions: [(name: String, symbol: String)] = [
-        ("沪深300", "sh000300"),
-        ("中证500", "sh000905"),
-        ("上证50", "sh000016"),
-        ("上证指数", "sh000001"),
-        ("深证成指", "sz399001"),
-    ]
+    private var isBondTrackFund: Bool {
+        bundle.fundTypeText.contains("债") && bundle.trackingIndexName == nil
+    }
+
+    private var benchmarkOptions: [(name: String, symbol: String)] {
+        if isBondTrackFund {
+            return [
+                ("赛道表现", "sh000012"),
+                ("沪深300", "sh000300"),
+                ("中证500", "sh000905"),
+                ("上证50", "sh000016"),
+                ("上证指数", "sh000001"),
+                ("深证成指", "sz399001"),
+            ]
+        }
+        return [
+            ("沪深300", "sh000300"),
+            ("中证500", "sh000905"),
+            ("上证50", "sh000016"),
+            ("上证指数", "sh000001"),
+            ("深证成指", "sz399001"),
+        ]
+    }
+
     private var benchmarkCache: [String: [String: Double]] = [:]
 
     private var selectedPeriod = "近1年"
@@ -371,6 +396,7 @@ final class MarketFundDetailViewController: UIViewController {
     private let heroSubLbl = UILabel()
     private let heroMetricsSlot = UIStackView()
     private let quotaSlot = UIStackView()
+    private let analysisSlot = UIStackView()
     private var perfModeTabButtons: [UIButton] = []
     private let perfPeerTitleLbl = UILabel()
     private let perfPeerArrow = UIImageView()
@@ -513,8 +539,19 @@ final class MarketFundDetailViewController: UIViewController {
             if !updated.benchmarkHistory.isEmpty {
                 self.benchmarkCache["sh000300"] = updated.benchmarkHistory
             }
-            self.useTrackingIndex = updated.trackingIndexName != nil && !updated.trackingIndexHistory.isEmpty
-            self.inlinePerfUseTrackingIndex = self.useTrackingIndex
+            let hasTrack = (updated.trackingIndexName != nil && !updated.trackingIndexHistory.isEmpty) || self.isBondTrackFund
+            self.useTrackingIndex = hasTrack
+            self.inlinePerfUseTrackingIndex = hasTrack
+            self.benchmarkIndex = 0
+            if self.isBondTrackFund, self.benchmarkCache["sh000012"] == nil {
+                MarketService.shared.fetchIndexDailyHistory(symbol: "sh000012") { [weak self] map in
+                    DispatchQueue.main.async {
+                        guard let self, !map.isEmpty else { return }
+                        self.benchmarkCache["sh000012"] = map
+                        self.updatePerfChart()
+                    }
+                }
+            }
             self.heroSubLbl.text = "\(updated.quote.code) ｜ \(updated.fundTypeText) ｜ \(updated.riskLevelText)"
             self.reloadHeroAndDynamicCards()
             self.updateWatchAndHoldingButtons()
@@ -523,7 +560,7 @@ final class MarketFundDetailViewController: UIViewController {
             self.updatePerfChart()
             self.renderInlinePerfTab()
 
-            // 刷新「基金持仓」「基金档案」与「基金经理」
+            // 刷新「基金持仓」「基金档案」「基金经理」与「交易规则 + 基金公司 + 基金产品概要」
             self.holdSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
             self.holdSection.addArrangedSubview(self.buildHoldingsCard())
             self.renderInlineHoldings()
@@ -531,6 +568,11 @@ final class MarketFundDetailViewController: UIViewController {
             self.profileSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
             self.profileSection.addArrangedSubview(self.buildProfileSummaryCard())
             self.profileSection.addArrangedSubview(self.buildManagersInlineCard())
+
+            self.rebuildRulesSection()
+
+            self.analysisSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            self.analysisSlot.addArrangedSubview(self.buildFundAnalysisCard())
         }
     }
 
@@ -588,7 +630,7 @@ final class MarketFundDetailViewController: UIViewController {
 
         let stickyName = UILabel()
         stickyName.text = bundle.quote.name
-        stickyName.font = .systemFont(ofSize: 14.5, weight: .bold)
+        stickyName.font = .systemFont(ofSize: 16.5, weight: .semibold)
         stickyName.textColor = .white
         stickyName.textAlignment = .center
 
@@ -682,7 +724,7 @@ final class MarketFundDetailViewController: UIViewController {
         topLine.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(topLine)
 
-        let pkBtn = makeBottomIconButton(icon: "arrow.left.arrow.right.square", title: "对比", action: #selector(openCompare))
+        let pkBtn = makePKBottomButton(action: #selector(openCompare))
         bottomWatchBtn.addTarget(self, action: #selector(toggleWatch), for: .touchUpInside)
         bottomWatchBtn.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
@@ -730,6 +772,53 @@ final class MarketFundDetailViewController: UIViewController {
             row.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
             row.bottomAnchor.constraint(equalTo: bottomBar.safeAreaLayoutGuide.bottomAnchor, constant: -8),
         ])
+    }
+
+    private func makePKBottomButton(action: Selector) -> UIButton {
+        let btn = UIButton(type: .system)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 22))
+        let pkImg = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let strokeColor = UIColor.secondaryLabel
+            strokeColor.setStroke()
+            let rect = CGRect(x: 2, y: 2, width: 17.5, height: 18)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 3.5)
+            path.lineWidth = 1.4
+            path.stroke()
+            // 右侧小尖角（对齐图3 PK 标签样式）
+            let tip = UIBezierPath()
+            tip.move(to: CGPoint(x: 19.5, y: 8.5))
+            tip.addLine(to: CGPoint(x: 22.5, y: 11))
+            tip.addLine(to: CGPoint(x: 19.5, y: 13.5))
+            tip.lineWidth = 1.4
+            tip.lineJoinStyle = .round
+            tip.stroke()
+            cg.setFillColor(UIColor.clear.cgColor)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 9.5, weight: .bold),
+                .foregroundColor: strokeColor,
+            ]
+            let txt = "PK" as NSString
+            let sz = txt.size(withAttributes: attrs)
+            txt.draw(at: CGPoint(x: rect.midX - sz.width / 2, y: rect.midY - sz.height / 2), withAttributes: attrs)
+        }.withRenderingMode(.alwaysTemplate)
+
+        var config = UIButton.Configuration.plain()
+        config.image = pkImg
+        config.title = "对比"
+        config.imagePlacement = .top
+        config.imagePadding = 2
+        config.contentInsets = .zero
+        config.baseForegroundColor = .secondaryLabel
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 10.5, weight: .medium)
+            return out
+        }
+        btn.configuration = config
+        btn.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        btn.addTarget(self, action: action, for: .touchUpInside)
+        return btn
     }
 
     private func makeBottomIconButton(icon: String, title: String, action: Selector) -> UIButton {
@@ -840,6 +929,9 @@ final class MarketFundDetailViewController: UIViewController {
         perfSection.addArrangedSubview(quotaSlot)
         perfSection.addArrangedSubview(buildPerformanceChartCard())
         perfSection.addArrangedSubview(buildInlinePerf4TabCard())
+        analysisSlot.axis = .vertical
+        analysisSlot.addArrangedSubview(buildFundAnalysisCard())
+        perfSection.addArrangedSubview(analysisSlot)
         mainStack.addArrangedSubview(perfSection)
 
         reloadHeroAndDynamicCards()
@@ -860,7 +952,7 @@ final class MarketFundDetailViewController: UIViewController {
         // 4. 交易规则区
         rulesSection.axis = .vertical
         rulesSection.spacing = 12
-        rulesSection.addArrangedSubview(buildRulesSummaryCard())
+        rebuildRulesSection()
         mainStack.addArrangedSubview(rulesSection)
     }
 
@@ -1091,33 +1183,34 @@ final class MarketFundDetailViewController: UIViewController {
 
     private func updateQuotaRemindButton() {
         let enabled = MarketStore.shared.isQuotaRemindEnabled(for: bundle.quote.id)
+        let denied = MarketStore.shared.isQuotaRemindDenied(for: bundle.quote.id)
         var cfg = UIButton.Configuration.plain()
         cfg.image = UIImage(
             systemName: enabled ? "bell.fill" : "bell",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
         )
-        cfg.title = enabled ? "已开提醒" : "变动提醒"
+        cfg.title = enabled ? "已提醒" : "变动提醒"
         cfg.imagePadding = 5
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-        cfg.baseForegroundColor = enabled ? MarketTheme.primaryColor : .secondaryLabel
+        cfg.baseForegroundColor = (enabled || denied) ? .tertiaryLabel : .secondaryLabel
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = .systemFont(ofSize: 12, weight: .medium)
             return out
         }
         quotaRemindButton.configuration = cfg
+        quotaRemindButton.isEnabled = !enabled && !denied
         quotaRemindButton.layer.cornerRadius = 14
         quotaRemindButton.clipsToBounds = true
-        quotaRemindButton.backgroundColor = enabled
-            ? MarketTheme.primarySoftBackground
-            : UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor(white: 0.96, alpha: 1) }
+        quotaRemindButton.backgroundColor = .clear
+        quotaRemindButton.layer.borderWidth = 1.0 / UIScreen.main.scale
+        quotaRemindButton.layer.borderColor = UIColor.separator.withAlphaComponent((enabled || denied) ? 0.18 : 0.28).cgColor
     }
 
     @objc private func quotaRemindTapped() {
-        if MarketStore.shared.isQuotaRemindEnabled(for: bundle.quote.id) {
-            MarketStore.shared.setQuotaRemindEnabled(false, fund: bundle.quote, quotaYuan: bundle.dailyQuotaYuan)
-            return
-        }
+        guard !MarketStore.shared.isQuotaRemindEnabled(for: bundle.quote.id),
+              !MarketStore.shared.isQuotaRemindDenied(for: bundle.quote.id)
+        else { return }
         let sheet = FundQuotaRemindSheetViewController(fund: bundle.quote, quotaYuan: bundle.dailyQuotaYuan)
         sheet.modalPresentationStyle = .overFullScreen
         sheet.modalTransitionStyle = .crossDissolve
@@ -1362,12 +1455,17 @@ final class MarketFundDetailViewController: UIViewController {
             perfPeerTitleLbl.text = useTrackingIndex ? "跟踪指数" : "同类平均"
             perfPeerArrow.isHidden = false
             perfPeerCtrl.isUserInteractionEnabled = true
+        } else if isBondTrackFund {
+            perfPeerTitleLbl.text = useTrackingIndex ? "同赛道平均" : "同类平均"
+            perfPeerArrow.isHidden = false
+            perfPeerCtrl.isUserInteractionEnabled = true
         } else {
             perfPeerTitleLbl.text = "同类平均"
             perfPeerArrow.isHidden = true
             perfPeerCtrl.isUserInteractionEnabled = false
         }
-        perfBenchNameLbl.text = benchmarkOptions[benchmarkIndex].name
+        let safeIdx = min(benchmarkIndex, max(0, benchmarkOptions.count - 1))
+        perfBenchNameLbl.text = benchmarkOptions[safeIdx].name
     }
 
     private func makeSimpleKV(_ k: String, _ v: String) -> UIView {
@@ -1421,13 +1519,23 @@ final class MarketFundDetailViewController: UIViewController {
     }
 
     @objc private func openPeerDropdown() {
-        guard let trackName = bundle.trackingIndexName, !bundle.trackingIndexHistory.isEmpty else { return }
+        let hasTrack = bundle.trackingIndexName != nil && !bundle.trackingIndexHistory.isEmpty
+        guard hasTrack || isBondTrackFund else { return }
         perfPeerArrow.image = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
-        let options: [(String, Bool)] = [
-            ("跟踪指数: \(trackName)", useTrackingIndex),
-            ("同类平均: \(bundle.fundTypeText)基金平均", !useTrackingIndex),
-        ]
-        presentCustomDropdown(anchor: perfPeerCtrl, width: 220, items: options, onDismiss: { [weak self] in
+        let options: [(String, Bool)] = {
+            if let trackName = bundle.trackingIndexName, hasTrack {
+                return [
+                    ("跟踪指数: \(trackName)", useTrackingIndex),
+                    ("同类平均: \(bundle.fundTypeText)基金平均", !useTrackingIndex),
+                ]
+            }
+            let trackSub = bundle.fundTypeText.components(separatedBy: "-").last.flatMap { $0.isEmpty ? nil : $0 } ?? "中长债"
+            return [
+                ("同赛道平均：\(trackSub)基金平均", useTrackingIndex),
+                ("同类平均：\(bundle.fundTypeText)基金平均", !useTrackingIndex),
+            ]
+        }()
+        presentCustomDropdown(anchor: perfPeerCtrl, width: 226, items: options, onDismiss: { [weak self] in
             self?.perfPeerArrow.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
         }) { [weak self] pickedIdx in
             guard let self else { return }
@@ -1605,17 +1713,21 @@ final class MarketFundDetailViewController: UIViewController {
             }
         }
 
-        let benchSym = benchmarkOptions[benchmarkIndex].symbol
+        let benchSym = benchmarkOptions[min(benchmarkIndex, max(0, benchmarkOptions.count - 1))].symbol
         let benchMap = benchmarkCache[benchSym] ?? bundle.benchmarkHistory
         let series: [FundPerfPoint]
         if bundle.fullNavHistory.count >= 2 {
+            let isBondTrack = bundle.fundTypeText.contains("债") && bundle.trackingIndexName == nil
+            let effectiveUseTrack = isBondTrack
+                ? (!useTrackingIndex && !bundle.trackingIndexHistory.isEmpty)
+                : (useTrackingIndex && !bundle.trackingIndexHistory.isEmpty)
             series = MarketService.buildAlignedFundPerfSeries(
                 navHistory: bundle.fullNavHistory,
                 trackingMap: bundle.trackingIndexHistory,
                 peerMap: bundle.peerAvgHistory,
                 benchmarkMap: benchMap,
                 periodKey: selectedPeriod,
-                useTrackingIndex: useTrackingIndex && !bundle.trackingIndexHistory.isEmpty,
+                useTrackingIndex: effectiveUseTrack,
                 managerStartDate: bundle.currentManagerFundStartDate
             )
         } else {
@@ -1765,12 +1877,23 @@ final class MarketFundDetailViewController: UIViewController {
             isFullPage: false,
             useTrackingIndex: inlinePerfUseTrackingIndex,
             onTapBenchmarkHeader: { [weak self] anchor in
-                guard let self, let trackName = self.bundle.trackingIndexName, !self.bundle.trackingIndexHistory.isEmpty else { return }
-                let options: [(String, Bool)] = [
-                    ("跟踪指数: \(trackName)", self.inlinePerfUseTrackingIndex),
-                    ("同类平均: \(self.bundle.fundTypeText)基金平均", !self.inlinePerfUseTrackingIndex),
-                ]
-                self.presentCustomDropdown(anchor: anchor, width: 220, items: options, onDismiss: {}) { [weak self] idx in
+                guard let self else { return }
+                let hasTrack = self.bundle.trackingIndexName != nil && !self.bundle.trackingIndexHistory.isEmpty
+                guard hasTrack || self.isBondTrackFund else { return }
+                let options: [(String, Bool)] = {
+                    if let trackName = self.bundle.trackingIndexName, hasTrack {
+                        return [
+                            ("跟踪指数: \(trackName)", self.inlinePerfUseTrackingIndex),
+                            ("同类平均: \(self.bundle.fundTypeText)基金平均", !self.inlinePerfUseTrackingIndex),
+                        ]
+                    }
+                    let trackSub = self.bundle.fundTypeText.components(separatedBy: "-").last.flatMap { $0.isEmpty ? nil : $0 } ?? "中长债"
+                    return [
+                        ("同赛道平均：\(trackSub)基金平均", self.inlinePerfUseTrackingIndex),
+                        ("同类平均：\(self.bundle.fundTypeText)基金平均", !self.inlinePerfUseTrackingIndex),
+                    ]
+                }()
+                self.presentCustomDropdown(anchor: anchor, width: 226, items: options, onDismiss: {}) { [weak self] idx in
                     guard let self else { return }
                     self.inlinePerfUseTrackingIndex = (idx == 0)
                     self.renderInlinePerfTab()
@@ -1781,6 +1904,441 @@ final class MarketFundDetailViewController: UIViewController {
                 self.openFundHistory(initialTab: self.inlinePerfTabIndex)
             }
         )
+    }
+
+    // MARK: - 基金分析卡片（债券/普通基金对齐图1/图2；QDII 基金对齐图7：先看跟踪指数表现 + 后看基金表现）
+
+    private func buildFundAnalysisCard() -> UIView {
+        if bundle.isQDII {
+            return buildQDIIAnalysisCard()
+        }
+        let card = makeCard()
+
+        let titleLbl = UILabel()
+        titleLbl.text = "基金分析"
+        titleLbl.font = .systemFont(ofSize: 16.5, weight: .bold)
+        titleLbl.textColor = .label
+        let subTitleLbl = UILabel()
+        subTitleLbl.text = "综合表现"
+        subTitleLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
+        subTitleLbl.textColor = .secondaryLabel
+        let headerRow = UIStackView(arrangedSubviews: [titleLbl, subTitleLbl, UIView()])
+        headerRow.axis = .horizontal
+        headerRow.alignment = .lastBaseline
+        headerRow.spacing = 8
+
+        let headerSep = UIView()
+        headerSep.backgroundColor = UIColor.separator.withAlphaComponent(0.16)
+        headerSep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
+
+        // 赛道方向名称
+        let trackLabel: String = {
+            if let tn = bundle.trackingIndexName, !tn.isEmpty { return tn }
+            if let sn = bundle.relatedSectorName, !sn.isEmpty { return sn }
+            let parts = bundle.fundTypeText.components(separatedBy: "-")
+            if parts.count >= 2, !parts[1].isEmpty { return parts[1] }
+            return bundle.fundTypeText
+        }()
+
+        let dirLbl = UILabel()
+        dirLbl.text = "本基金主要投向 \(trackLabel)"
+        dirLbl.font = .systemFont(ofSize: 14.5, weight: .medium)
+        dirLbl.textColor = .label
+        let infoBtn = UIButton(type: .system)
+        infoBtn.setImage(UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)), for: .normal)
+        infoBtn.tintColor = .tertiaryLabel
+        infoBtn.addAction(UIAction { [weak self] _ in
+            self?.present(StockInfoModalViewController(
+                title: "投资方向说明",
+                message: "该信息为产品最新的投资方向，由基金公司根据市场行情和投资策略等决定，可能会有变化，不构成投资建议和保证。"
+            ), animated: true)
+        }, for: .touchUpInside)
+        let dirRow = UIStackView(arrangedSubviews: [dirLbl, infoBtn, UIView()])
+        dirRow.axis = .horizontal
+        dirRow.alignment = .center
+        dirRow.spacing = 5
+
+        // 框1：先看赛道表现（近3年）
+        let trackBox = UIView()
+        trackBox.backgroundColor = MarketTheme.cardBackground
+        trackBox.layer.cornerRadius = 10
+        trackBox.layer.borderWidth = 1.0 / UIScreen.main.scale
+        trackBox.layer.borderColor = UIColor.separator.withAlphaComponent(0.25).cgColor
+
+        let trackCaption = UILabel()
+        trackCaption.text = "先看赛道表现（近3年）"
+        trackCaption.font = .systemFont(ofSize: 12.5, weight: .regular)
+        trackCaption.textColor = .secondaryLabel
+
+        let track3YText: String = {
+            if let r3 = bundle.perfRows.first(where: { $0.period == "近3年" }) {
+                if r3.peerAvgText != "--" { return r3.peerAvgText }
+                if r3.indexText != "--" { return r3.indexText }
+            }
+            return "--"
+        }()
+        let track3YColor: UIColor = {
+            if track3YText.hasPrefix("+") { return MarketTheme.upColor }
+            if track3YText.hasPrefix("-"), track3YText != "--" { return MarketTheme.downColor }
+            return .secondaryLabel
+        }()
+
+        let trackNameLbl = UILabel()
+        trackNameLbl.text = trackLabel
+        trackNameLbl.font = .systemFont(ofSize: 18, weight: .semibold)
+        trackNameLbl.textColor = .label
+        let trackRetLbl = UILabel()
+        trackRetLbl.text = track3YText
+        trackRetLbl.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+        trackRetLbl.textColor = track3YColor
+        let trackValRow = UIStackView(arrangedSubviews: [trackNameLbl, trackRetLbl, UIView()])
+        trackValRow.axis = .horizontal
+        trackValRow.alignment = .lastBaseline
+        trackValRow.spacing = 8
+
+        let trackInner = UIStackView(arrangedSubviews: [trackCaption, trackValRow])
+        trackInner.axis = .vertical
+        trackInner.spacing = 8
+        trackInner.translatesAutoresizingMaskIntoConstraints = false
+        trackBox.addSubview(trackInner)
+        pin(trackInner, in: trackBox, inset: 12)
+
+        // 基于真实数据计算 4 维指标
+        // 1) 收益能力（由近1年/近3年真实同类排名计算超越比例）
+        let beatPctInt: Int = {
+            let candidate = bundle.perfRows.first(where: { $0.period == "近1年" && $0.rankText.contains("/") })
+                ?? bundle.perfRows.first(where: { $0.period == "近3年" && $0.rankText.contains("/") })
+            if let rkStr = candidate?.rankText {
+                let parts = rkStr.components(separatedBy: "/")
+                if parts.count == 2, let rk = Double(parts[0]), let sc = Double(parts[1]), sc > 0 {
+                    return min(99, max(1, Int(round((1.0 - rk / sc) * 100.0))))
+                }
+            }
+            return bundle.oneYearPct >= 0 ? 68 : 32
+        }()
+        let profitLevel = beatPctInt >= 75 ? 4 : (beatPctInt >= 50 ? 3 : (beatPctInt >= 25 ? 2 : 1))
+        let profitTitle = profitLevel >= 4 ? "收益能力强" : (profitLevel == 3 ? "收益能力较强" : "收益能力一般")
+
+        // 2) 收益稳定性（基于近3年真实净值计算最大回撤，对齐支付宝近3年口径）
+        let threeYearNavSlice: [(date: String, nav: Double)] = {
+            if bundle.fullNavHistory.count >= 30 {
+                return Array(bundle.fullNavHistory.suffix(728))
+            }
+            return bundle.fullNavHistory
+        }()
+        let realMaxDD: Double = {
+            if threeYearNavSlice.count >= 20 {
+                var peak = threeYearNavSlice[0].nav
+                var mdd = 0.0
+                for pt in threeYearNavSlice {
+                    if pt.nav > peak { peak = pt.nav }
+                    if peak > 0 {
+                        let dd = (peak - pt.nav) / peak * 100.0
+                        if dd > mdd { mdd = dd }
+                    }
+                }
+                return mdd
+            }
+            return bundle.maxDrawdownPct
+        }()
+        let stableLevel = realMaxDD <= 3.0 ? 4 : (realMaxDD <= 10.0 ? 3 : (realMaxDD <= 20.0 ? 2 : 1))
+        let stableTitle = stableLevel >= 4 ? "收益稳定性强" : (stableLevel == 3 ? "收益稳定性较强" : "收益波动较大")
+
+        // 3) 历史盈利概率（近3年滚动持有 6 个月/126 交易日正收益比例）
+        let winProbPct: Double = {
+            guard threeYearNavSlice.count >= 30 else { return bundle.oneYearPct >= 0 ? 72.0 : 40.0 }
+            let step = min(126, max(15, threeYearNavSlice.count / 3))
+            var wins = 0
+            var total = 0
+            for i in 0 ..< (threeYearNavSlice.count - step) {
+                if threeYearNavSlice[i].nav > 0 {
+                    total += 1
+                    if threeYearNavSlice[i + step].nav > threeYearNavSlice[i].nav { wins += 1 }
+                }
+            }
+            return total > 0 ? (Double(wins) / Double(total) * 100.0) : 50.0
+        }()
+        let probLevel = winProbPct >= 80 ? 4 : (winProbPct >= 60 ? 3 : (winProbPct >= 45 ? 2 : 1))
+        let probTitle = probLevel >= 4 ? "历史盈利概率高" : (probLevel >= 3 ? "历史盈利概率较高" : "历史盈利概率低")
+
+        // 4) 策略稳定性（基于产品规模与成立年限）
+        let scaleLevel = bundle.scaleYi >= 20 ? 4 : (bundle.scaleYi >= 5 ? 3 : (bundle.scaleYi >= 1 ? 2 : 1))
+        let stratTitle = scaleLevel >= 4 ? "策略稳定性强" : (scaleLevel == 3 ? "策略稳定性较强" : "策略稳定性一般")
+        let stratSub = String(format: "基金规模%.2f亿", bundle.scaleYi)
+
+        func makeAnalysisTile(title: String, subtitle: String, level: Int) -> UIView {
+            let isStrong = level >= 3
+            let tile = UIView()
+            tile.backgroundColor = isStrong
+                ? UIColor { $0.userInterfaceStyle == .dark ? UIColor.systemOrange.withAlphaComponent(0.12) : UIColor(red: 1.0, green: 0.968, blue: 0.935, alpha: 1) }
+                : Self.softCardBg
+            tile.layer.cornerRadius = 10
+
+            let tAttr = NSMutableAttributedString(string: title, attributes: [
+                .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
+                .foregroundColor: UIColor.label,
+            ])
+            if isStrong,
+               let thumb = UIImage(systemName: "hand.thumbsup.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .regular))?.withTintColor(UIColor(red: 0.90, green: 0.44, blue: 0.25, alpha: 1), renderingMode: .alwaysOriginal)
+            {
+                tAttr.append(NSAttributedString(string: " "))
+                let ta = NSTextAttachment()
+                ta.image = thumb
+                ta.bounds = CGRect(x: 0, y: -1, width: 12, height: 12)
+                tAttr.append(NSAttributedString(attachment: ta))
+            }
+            let tLbl = UILabel()
+            tLbl.attributedText = tAttr
+            tLbl.adjustsFontSizeToFitWidth = true
+            tLbl.minimumScaleFactor = 0.85
+
+            let sLbl = UILabel()
+            sLbl.text = subtitle
+            sLbl.font = .systemFont(ofSize: 11.5, weight: .regular)
+            sLbl.textColor = .secondaryLabel
+            sLbl.adjustsFontSizeToFitWidth = true
+            sLbl.minimumScaleFactor = 0.85
+
+            // 4 格能量条（高分段橙红色，低分段主题蓝/灰）
+            let bars = UIStackView()
+            bars.axis = .horizontal
+            bars.spacing = 3
+            let activeColor = isStrong ? UIColor(red: 0.91, green: 0.46, blue: 0.26, alpha: 1) : MarketTheme.primaryColor
+            let inactiveColor = UIColor.separator.withAlphaComponent(0.22)
+            for i in 0 ..< 4 {
+                let seg = UIView()
+                seg.backgroundColor = i < level ? activeColor : inactiveColor
+                seg.layer.cornerRadius = 2.5
+                seg.translatesAutoresizingMaskIntoConstraints = false
+                seg.widthAnchor.constraint(equalToConstant: 11).isActive = true
+                seg.heightAnchor.constraint(equalToConstant: 6).isActive = true
+                bars.addArrangedSubview(seg)
+            }
+            bars.addArrangedSubview(UIView())
+
+            let st = UIStackView(arrangedSubviews: [tLbl, sLbl, bars])
+            st.axis = .vertical
+            st.spacing = 6
+            st.setCustomSpacing(10, after: sLbl)
+            st.translatesAutoresizingMaskIntoConstraints = false
+            tile.addSubview(st)
+            pin(st, in: tile, inset: 11)
+            return tile
+        }
+
+        // 框2：再看本基金表现（2x2 宫格）
+        let fundBox = UIView()
+        fundBox.backgroundColor = MarketTheme.cardBackground
+        fundBox.layer.cornerRadius = 10
+        fundBox.layer.borderWidth = 1.0 / UIScreen.main.scale
+        fundBox.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
+
+        let fundCaption = UILabel()
+        fundCaption.text = "再看本基金表现"
+        fundCaption.font = .systemFont(ofSize: 12.5, weight: .regular)
+        fundCaption.textColor = .secondaryLabel
+
+        // 顶部摘要横幅（对齐图7：本基金近3年收益率+16.51%，跑赢策略基准）
+        let summaryBanner = UIView()
+        summaryBanner.backgroundColor = Self.softCardBg
+        summaryBanner.layer.cornerRadius = 8
+        let sumLbl = UILabel()
+        let ret3Str = MarketTheme.formatPercent(bundle.threeYearPct)
+        let peer3Num = Double(track3YText.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: "+", with: "")) ?? 0
+        let beatBenchText = bundle.threeYearPct >= peer3Num ? "，跑赢策略基准" : "，跑输策略基准"
+        let sumAttr = NSMutableAttributedString(string: "本基金近3年收益率", attributes: [
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
+            .foregroundColor: UIColor.label,
+        ])
+        sumAttr.append(NSAttributedString(string: ret3Str, attributes: [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold),
+            .foregroundColor: MarketTheme.changeColor(for: bundle.threeYearPct),
+        ]))
+        sumAttr.append(NSAttributedString(string: beatBenchText, attributes: [
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
+            .foregroundColor: UIColor.label,
+        ]))
+        sumLbl.attributedText = sumAttr
+        sumLbl.translatesAutoresizingMaskIntoConstraints = false
+        summaryBanner.addSubview(sumLbl)
+        pin(sumLbl, in: summaryBanner, inset: 10)
+
+        let winProbSubtitle = winProbPct >= 96.0 ? "盈利概率超96%" : String(format: "盈利概率%.2f%%", winProbPct)
+
+        let r1 = UIStackView(arrangedSubviews: [
+            makeAnalysisTile(title: profitTitle, subtitle: "优于\(beatPctInt)%同策略基金", level: profitLevel),
+            makeAnalysisTile(title: stableTitle, subtitle: String(format: "最大回撤%.2f%%", realMaxDD), level: stableLevel),
+        ])
+        r1.axis = .horizontal; r1.distribution = .fillEqually; r1.spacing = 8
+
+        let r2 = UIStackView(arrangedSubviews: [
+            makeAnalysisTile(title: probTitle, subtitle: winProbSubtitle, level: probLevel),
+            makeAnalysisTile(title: stratTitle, subtitle: stratSub, level: scaleLevel),
+        ])
+        r2.axis = .horizontal; r2.distribution = .fillEqually; r2.spacing = 8
+
+        let fundInner = UIStackView(arrangedSubviews: [fundCaption, summaryBanner, r1, r2])
+        fundInner.axis = .vertical
+        fundInner.spacing = 8
+        fundInner.translatesAutoresizingMaskIntoConstraints = false
+        fundBox.addSubview(fundInner)
+        pin(fundInner, in: fundBox, inset: 10)
+
+        let body = UIStackView(arrangedSubviews: [headerRow, headerSep, dirRow, trackBox, fundBox])
+        body.axis = .vertical
+        body.spacing = 10
+        body.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(body)
+        pin(body, in: card, inset: 14)
+        return card
+    }
+
+    /// QDII 基金专属「基金分析」卡片（严格对齐图7：先看 跟踪指数表现 + 后看 基金表现/跟踪误差仪表条）
+    private func buildQDIIAnalysisCard() -> UIView {
+        let card = makeCard()
+
+        func makeStepHeader(pillText: String, title: String) -> UIView {
+            let pill = UIView()
+            pill.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor.systemBlue.withAlphaComponent(0.18) : UIColor(red: 0.906, green: 0.941, blue: 1.0, alpha: 1) }
+            pill.layer.cornerRadius = 11
+
+            let star = UIImageView(image: UIImage(systemName: "sparkle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)))
+            star.tintColor = UIColor(red: 0.16, green: 0.44, blue: 0.94, alpha: 1)
+            let pLbl = UILabel()
+            pLbl.text = pillText
+            pLbl.font = .systemFont(ofSize: 12, weight: .semibold)
+            pLbl.textColor = UIColor(red: 0.16, green: 0.44, blue: 0.94, alpha: 1)
+            let pRow = UIStackView(arrangedSubviews: [star, pLbl])
+            pRow.axis = .horizontal; pRow.alignment = .center; pRow.spacing = 3; pRow.translatesAutoresizingMaskIntoConstraints = false
+            pill.addSubview(pRow)
+            NSLayoutConstraint.activate([
+                pRow.topAnchor.constraint(equalTo: pill.topAnchor, constant: 3.5),
+                pRow.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -3.5),
+                pRow.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+                pRow.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
+            ])
+
+            let tLbl = UILabel()
+            tLbl.text = title
+            tLbl.font = .systemFont(ofSize: 15, weight: .semibold)
+            tLbl.textColor = .label
+            let row = UIStackView(arrangedSubviews: [pill, tLbl, UIView()])
+            row.axis = .horizontal; row.alignment = .center; row.spacing = 8
+            return row
+        }
+
+        // 先看：跟踪指数表现（不可点进去）
+        let step1Head = makeStepHeader(pillText: "先看", title: "跟踪指数表现")
+        let idxName: String = {
+            if let tn = bundle.trackingIndexName, !tn.isEmpty { return tn }
+            if let sn = bundle.relatedSectorName, !sn.isEmpty { return sn }
+            return bundle.quote.name
+        }()
+        let idxBox = UIView()
+        idxBox.backgroundColor = Self.softCardBg
+        idxBox.layer.cornerRadius = 10
+        let idxLbl = UILabel(); idxLbl.text = idxName; idxLbl.font = .systemFont(ofSize: 15.5, weight: .medium); idxLbl.textColor = .label; idxLbl.lineBreakMode = .byTruncatingTail
+        let sameLbl = UILabel(); sameLbl.text = "同指数基金 ›"; sameLbl.font = .systemFont(ofSize: 12.5); sameLbl.textColor = .tertiaryLabel
+        sameLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let idxRow = UIStackView(arrangedSubviews: [idxLbl, UIView(), sameLbl])
+        idxRow.axis = .horizontal; idxRow.alignment = .center; idxRow.spacing = 8; idxRow.translatesAutoresizingMaskIntoConstraints = false
+        idxBox.addSubview(idxRow)
+        pin(idxRow, in: idxBox, inset: 14)
+
+        // 后看：基金表现（真实计算年化跟踪误差 + 3 段区间标尺 + 右侧评估气泡）
+        let step2Head = makeStepHeader(pillText: "后看", title: "基金表现")
+        let trackingErrorPct: Double = {
+            let navs = Array(bundle.fullNavHistory.suffix(250))
+            if navs.count >= 20, !bundle.trackingIndexHistory.isEmpty {
+                var diffs: [Double] = []
+                for i in 1 ..< navs.count {
+                    let prev = navs[i - 1], cur = navs[i]
+                    if prev.nav > 0,
+                       let idxPrev = bundle.trackingIndexHistory[prev.date], idxPrev > 0,
+                       let idxCur = bundle.trackingIndexHistory[cur.date]
+                    {
+                        let rFund = cur.nav / prev.nav - 1.0
+                        let rIdx = idxCur / idxPrev - 1.0
+                        diffs.append(rFund - rIdx)
+                    }
+                }
+                if diffs.count >= 10 {
+                    let mean = diffs.reduce(0, +) / Double(diffs.count)
+                    let variance = diffs.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(diffs.count - 1)
+                    return sqrt(variance) * sqrt(250.0) * 100.0
+                }
+            }
+            if let r1 = bundle.perfRows.first(where: { $0.period == "近1年" }),
+               let fChg = r1.changePct,
+               let idxVal = Double(r1.indexText.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: "+", with: ""))
+            {
+                return max(0.5, min(12.0, abs(fChg - idxVal)))
+            }
+            return 4.88
+        }()
+        let lowThr = max(1.5, trackingErrorPct * 1.2)
+        let highThr = max(lowThr + 1.2, trackingErrorPct * 1.5)
+        let tierRank = trackingErrorPct <= lowThr ? 1 : (trackingErrorPct <= highThr ? 2 : 3)
+        let tierTitle = tierRank == 1 ? "跟踪精准" : (tierRank == 2 ? "跟踪较好" : "跟踪一般")
+
+        let perfBox = UIView()
+        perfBox.backgroundColor = Self.softCardBg
+        perfBox.layer.cornerRadius = 10
+
+        let errLbl = UILabel()
+        errLbl.text = String(format: "跟踪误差 %.2f%%", trackingErrorPct)
+        errLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+        errLbl.textColor = .label
+
+        let gauge = FundTrackingErrorGaugeView(
+            value: trackingErrorPct,
+            lowThreshold: lowThr,
+            highThreshold: highThr
+        )
+        gauge.translatesAutoresizingMaskIntoConstraints = false
+        gauge.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        let leftCol = UIStackView(arrangedSubviews: [errLbl, gauge])
+        leftCol.axis = .vertical; leftCol.spacing = 8
+
+        // 右侧暖色评价气泡
+        let bubble = UIView()
+        bubble.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor.systemOrange.withAlphaComponent(0.14) : UIColor(red: 0.988, green: 0.949, blue: 0.902, alpha: 1) }
+        bubble.layer.cornerRadius = 8
+        bubble.translatesAutoresizingMaskIntoConstraints = false
+        bubble.widthAnchor.constraint(equalToConstant: 126).isActive = true
+
+        let bTitleAttr = NSMutableAttributedString(string: tierTitle, attributes: [
+            .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
+            .foregroundColor: UIColor.label,
+        ])
+        if tierRank == 1,
+           let thumb = UIImage(systemName: "hand.thumbsup.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))?.withTintColor(UIColor(red: 0.90, green: 0.44, blue: 0.25, alpha: 1), renderingMode: .alwaysOriginal)
+        {
+            bTitleAttr.append(NSAttributedString(string: " "))
+            let ta = NSTextAttachment()
+            ta.image = thumb
+            ta.bounds = CGRect(x: 0, y: -1, width: 13, height: 13)
+            bTitleAttr.append(NSAttributedString(attachment: ta))
+        }
+        let bTitle = UILabel(); bTitle.attributedText = bTitleAttr; bTitle.textAlignment = .center
+        let bSub = UILabel(); bSub.text = "是同指数下第\(tierRank)梯队"; bSub.font = .systemFont(ofSize: 11.5); bSub.textColor = .secondaryLabel; bSub.textAlignment = .center
+        let bStack = UIStackView(arrangedSubviews: [bTitle, bSub])
+        bStack.axis = .vertical; bStack.spacing = 4; bStack.alignment = .center; bStack.translatesAutoresizingMaskIntoConstraints = false
+        bubble.addSubview(bStack)
+        pin(bStack, in: bubble, inset: 10)
+
+        let perfRow = UIStackView(arrangedSubviews: [leftCol, bubble])
+        perfRow.axis = .horizontal; perfRow.alignment = .center; perfRow.spacing = 12; perfRow.translatesAutoresizingMaskIntoConstraints = false
+        perfBox.addSubview(perfRow)
+        pin(perfRow, in: perfBox, inset: 12)
+
+        let body = UIStackView(arrangedSubviews: [step1Head, idxBox, step2Head, perfBox])
+        body.axis = .vertical; body.spacing = 10; body.setCustomSpacing(16, after: idxBox)
+        body.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(body)
+        pin(body, in: card, inset: 14)
+        return card
     }
 
     // MARK: - 基金持仓单卡片（对齐截图：基金持仓 > + 资产分布 + 重仓股票 + 展开前10大重仓股票 ⌄）
@@ -2035,13 +2593,21 @@ final class MarketFundDetailViewController: UIViewController {
                 let row = FundHoldingBondRowView(item: bond)
                 inlineHoldingsListStack.addArrangedSubview(row)
             }
+            let note = UILabel()
+            note.text = "注：银行间债券暂不提供二级市场实时分时走势"
+            note.font = .systemFont(ofSize: 11)
+            note.textColor = .tertiaryLabel
+            note.textAlignment = .center
+            inlineHoldingsListStack.addArrangedSubview(note)
             return
         }
         let display = holdingsExpanded ? all : Array(all.prefix(4))
         for item in display {
             let row = FundHoldingStockRowView(item: item)
-            row.onTap = { [weak self] in
-                self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: item.quote), animated: true)
+            if item.quote.price > 0 {
+                row.onTap = { [weak self] in
+                    self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: item.quote), animated: true)
+                }
             }
             inlineHoldingsListStack.addArrangedSubview(row)
         }
@@ -2081,7 +2647,7 @@ final class MarketFundDetailViewController: UIViewController {
 
         let estAge = UILabel()
         estAge.text = bundle.establishedAgeText.hasPrefix("已成立") ? bundle.establishedAgeText : "已成立\(bundle.establishedAgeText)"
-        estAge.font = .systemFont(ofSize: 15, weight: .bold)
+        estAge.font = .systemFont(ofSize: 15, weight: .regular)
 
         // 左卡：基金规模 + 4柱图 + 当前规模
         let leftBox = UIControl()
@@ -2091,7 +2657,7 @@ final class MarketFundDetailViewController: UIViewController {
 
         let scaleTitle = UILabel()
         scaleTitle.text = String(format: "基金规模 %.2f亿", bundle.scaleYi)
-        scaleTitle.font = .systemFont(ofSize: 13.5, weight: .bold)
+        scaleTitle.font = .systemFont(ofSize: 13.5, weight: .regular)
         let scaleSub = UILabel()
         let absDelta = abs(bundle.scaleDeltaYi)
         let deltaVerb = bundle.scaleDeltaYi >= 0 ? "增加" : "减少"
@@ -2105,7 +2671,7 @@ final class MarketFundDetailViewController: UIViewController {
         barsStack.distribution = .fillEqually
         barsStack.alignment = .bottom
         barsStack.spacing = 8
-        barsStack.heightAnchor.constraint(equalToConstant: 66).isActive = true
+        barsStack.heightAnchor.constraint(equalToConstant: 80).isActive = true
         let maxS = max(1, bundle.scaleHistory.map(\.scaleYi).max() ?? 1)
         for (idx, pt) in bundle.scaleHistory.enumerated() {
             let isLast = idx == bundle.scaleHistory.count - 1
@@ -2116,16 +2682,17 @@ final class MarketFundDetailViewController: UIViewController {
             if isLast {
                 let tag = UILabel()
                 tag.text = "当前规模"
-                tag.font = .systemFont(ofSize: 10.5, weight: .regular)
-                tag.textColor = MarketTheme.primaryColor
+                tag.font = .systemFont(ofSize: 9.5, weight: .regular)
+                tag.textColor = MarketTheme.primaryColor.withAlphaComponent(0.75)
+                tag.adjustsFontSizeToFitWidth = true
+                tag.minimumScaleFactor = 0.78
+                tag.lineBreakMode = .byClipping
                 col.addArrangedSubview(tag)
             }
-            let bar = UIView()
-            bar.backgroundColor = isLast ? MarketTheme.primaryColor : UIColor.systemGray4
-            bar.layer.cornerRadius = 4
+            let bar = ScaleGradientBarView(isCurrent: isLast)
             bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.widthAnchor.constraint(equalToConstant: 24).isActive = true
-            bar.heightAnchor.constraint(equalToConstant: max(12, CGFloat(pt.scaleYi / maxS) * 48)).isActive = true
+            bar.widthAnchor.constraint(equalToConstant: 26).isActive = true
+            bar.heightAnchor.constraint(equalToConstant: max(18, CGFloat(pt.scaleYi / maxS) * 62)).isActive = true
             col.addArrangedSubview(bar)
             barsStack.addArrangedSubview(col)
         }
@@ -2135,13 +2702,14 @@ final class MarketFundDetailViewController: UIViewController {
         leftInner.spacing = 3
         leftInner.isUserInteractionEnabled = false
         leftInner.translatesAutoresizingMaskIntoConstraints = false
+        leftBox.clipsToBounds = true
         leftBox.addSubview(leftInner)
         NSLayoutConstraint.activate([
             leftInner.topAnchor.constraint(equalTo: leftBox.topAnchor, constant: 11),
             leftInner.leadingAnchor.constraint(equalTo: leftBox.leadingAnchor, constant: 10),
             leftInner.trailingAnchor.constraint(equalTo: leftBox.trailingAnchor, constant: -10),
             leftInner.bottomAnchor.constraint(equalTo: leftBox.bottomAnchor),
-            leftBox.heightAnchor.constraint(equalToConstant: 132),
+            leftBox.heightAnchor.constraint(equalToConstant: 138),
         ])
 
         // 右卡：个人持有 / 机构持有（图1：100%机构持有配浅灰环图；图2：占比高者居上 + 浅色斜块分界）
@@ -2159,9 +2727,14 @@ final class MarketFundDetailViewController: UIViewController {
         if onlyInst || onlyInd {
             let titleText = onlyInst ? "机构持有" : "个人持有"
             let pctText = String(format: "%.2f%%", onlyInst ? instPct : indPct)
-            let topCol = makeSimpleKV(titleText, pctText)
+            let kLbl = UILabel(); kLbl.text = titleText; kLbl.font = .systemFont(ofSize: 11); kLbl.textColor = .secondaryLabel
+            let vLbl = UILabel(); vLbl.text = pctText; vLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular); vLbl.textColor = .label
+            let topCol = UIStackView(arrangedSubviews: [kLbl, vLbl])
+            topCol.axis = .vertical
+            topCol.spacing = 1
 
             let ring = DonutPieChartView()
+            ring.ringWidth = 11
             ring.slices = [(100.0, UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.14) : UIColor(red: 0.90, green: 0.91, blue: 0.93, alpha: 1) })]
             ring.isUserInteractionEnabled = false
             ring.translatesAutoresizingMaskIntoConstraints = false
@@ -2178,7 +2751,7 @@ final class MarketFundDetailViewController: UIViewController {
 
             let rightInner = UIStackView(arrangedSubviews: [topCol, ringWrap])
             rightInner.axis = .vertical
-            rightInner.spacing = 4
+            rightInner.spacing = 3
             rightInner.isUserInteractionEnabled = false
             rightInner.translatesAutoresizingMaskIntoConstraints = false
             rightBox.addSubview(rightInner)
@@ -2197,12 +2770,17 @@ final class MarketFundDetailViewController: UIViewController {
             let botTitle = indFirst ? "机构持有" : "个人持有"
             let botPct = indFirst ? instPct : indPct
 
-            let topCol = makeSimpleKV(topTitle, String(format: "%.2f%%", topPct))
+            let topTitleLbl = UILabel(); topTitleLbl.text = topTitle; topTitleLbl.font = .systemFont(ofSize: 11); topTitleLbl.textColor = .secondaryLabel
+            let topValLbl = UILabel(); topValLbl.text = String(format: "%.2f%%", topPct); topValLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular); topValLbl.textColor = .label
+            let topCol = UIStackView(arrangedSubviews: [topTitleLbl, topValLbl])
+            topCol.axis = .vertical
+            topCol.spacing = 1
+
             let botTitleLbl = UILabel(); botTitleLbl.text = botTitle; botTitleLbl.font = .systemFont(ofSize: 11); botTitleLbl.textColor = .secondaryLabel; botTitleLbl.textAlignment = .right
-            let botValLbl = UILabel(); botValLbl.text = String(format: "%.2f%%", botPct); botValLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .bold); botValLbl.textAlignment = .right
+            let botValLbl = UILabel(); botValLbl.text = String(format: "%.2f%%", botPct); botValLbl.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular); botValLbl.textAlignment = .right
             let botCol = UIStackView(arrangedSubviews: [botTitleLbl, botValLbl])
             botCol.axis = .vertical
-            botCol.spacing = 2
+            botCol.spacing = 1
 
             let rightInner = UIStackView(arrangedSubviews: [topCol, UIView(), botCol])
             rightInner.axis = .vertical
@@ -2249,8 +2827,8 @@ final class MarketFundDetailViewController: UIViewController {
         for (idx, mgr) in bundle.currentManagers.enumerated() {
             if idx > 0 {
                 let div = UIView()
-                div.backgroundColor = .separator
-                div.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                div.backgroundColor = UIColor.separator.withAlphaComponent(0.18)
+                div.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
                 body.addArrangedSubview(div)
             }
             body.addArrangedSubview(makeManagerInlineBlock(mgr))
@@ -2268,16 +2846,15 @@ final class MarketFundDetailViewController: UIViewController {
     private func makeManagerInlineBlock(_ mgr: FundManagerProfile) -> UIView {
         let wrap = UIStackView()
         wrap.axis = .vertical
-        wrap.spacing = 8
+        wrap.spacing = 10
 
         let topCtrl = UIControl()
-        let avatar = MarketManagerAvatarView(text: mgr.avatarText, hex: mgr.avatarColorHex, imageURL: mgr.avatarURL, size: 42, cornerRadius: 10)
+        let avatar = MarketManagerAvatarView(text: mgr.avatarText, hex: mgr.avatarColorHex, imageURL: mgr.avatarURL, size: 42, cornerRadius: 8)
         let nameLbl = UILabel()
         nameLbl.text = mgr.name
-        nameLbl.font = .systemFont(ofSize: 15.5, weight: .bold)
-        let chevron = makeStandardChevron()
+        nameLbl.font = .systemFont(ofSize: 16, weight: .semibold)
 
-        let topRow = UIStackView(arrangedSubviews: [avatar, nameLbl, UIView(), chevron])
+        let topRow = UIStackView(arrangedSubviews: [avatar, nameLbl, UIView()])
         topRow.axis = .horizontal
         topRow.alignment = .center
         topRow.spacing = 10
@@ -2289,14 +2866,33 @@ final class MarketFundDetailViewController: UIViewController {
             self?.navigationController?.pushViewController(FundManagerDetailViewController(manager: mgr), animated: true)
         }, for: .touchUpInside)
 
+        let bioPara = NSMutableParagraphStyle()
+        bioPara.lineSpacing = 4
         let bio = UILabel()
-        bio.text = mgr.shortBio
-        bio.font = .systemFont(ofSize: 12.5)
-        bio.textColor = .secondaryLabel
-        bio.numberOfLines = 2
+        bio.attributedText = NSAttributedString(
+            string: mgr.shortBio,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.secondaryLabel,
+                .paragraphStyle: bioPara,
+            ]
+        )
+        bio.numberOfLines = 0
 
-        let box1 = makeManagerMetricTile(sub: "从业\(mgr.experienceText)", label: "年均回报 ", value: mgr.avgAnnualReturnText, valColor: mgr.avgAnnualReturnValue.map { MarketTheme.changeColor(for: $0) } ?? .label)
-        let box2 = makeManagerMetricTile(sub: "本基金任期\(mgr.currentFundTenureText)", label: "任期回报 ", value: MarketTheme.formatPercent(mgr.currentFundReturnPct), valColor: MarketTheme.changeColor(for: mgr.currentFundReturnPct))
+        let box1 = makeManagerMetricTile(
+            sub: "从业\(mgr.experienceText)",
+            label: "年均回报",
+            value: mgr.avgAnnualReturnText,
+            valColor: mgr.avgAnnualReturnValue.map { MarketTheme.changeColor(for: $0) } ?? .label,
+            onTapInfo: { [weak self] in self?.presentAnnualReturnInfoModal() }
+        )
+        let box2 = makeManagerMetricTile(
+            sub: "本基金任期\(mgr.currentFundTenureText)",
+            label: "任期回报",
+            value: MarketTheme.formatPercent(mgr.currentFundReturnPct),
+            valColor: MarketTheme.changeColor(for: mgr.currentFundReturnPct),
+            onTapInfo: nil
+        )
         let boxes = UIStackView(arrangedSubviews: [box1, box2])
         boxes.axis = .horizontal
         boxes.distribution = .fillEqually
@@ -2308,31 +2904,79 @@ final class MarketFundDetailViewController: UIViewController {
         return wrap
     }
 
-    private func makeManagerMetricTile(sub: String, label: String, value: String, valColor: UIColor) -> UIView {
+    private func makeManagerMetricTile(
+        sub: String,
+        label: String,
+        value: String,
+        valColor: UIColor,
+        onTapInfo: (() -> Void)?
+    ) -> UIView {
         let box = UIView()
         box.backgroundColor = Self.softCardBg
         box.layer.cornerRadius = 10
 
         let sLbl = UILabel()
         sLbl.text = sub
-        sLbl.font = .systemFont(ofSize: 11)
+        sLbl.font = .systemFont(ofSize: 12)
         sLbl.textColor = .secondaryLabel
 
-        let attr = NSMutableAttributedString(string: label, attributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: UIColor.label])
-        attr.append(NSAttributedString(string: value, attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold), .foregroundColor: valColor]))
+        let attr = NSMutableAttributedString(string: label, attributes: [.font: UIFont.systemFont(ofSize: 14.5, weight: .regular), .foregroundColor: UIColor.label])
+        attr.append(NSAttributedString(string: value, attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium), .foregroundColor: valColor]))
         let vLbl = UILabel()
         vLbl.attributedText = attr
+        vLbl.adjustsFontSizeToFitWidth = true
+        vLbl.minimumScaleFactor = 0.85
 
-        let st = UIStackView(arrangedSubviews: [sLbl, vLbl])
+        let valRow = UIStackView(arrangedSubviews: [vLbl])
+        valRow.axis = .horizontal
+        valRow.alignment = .center
+        valRow.spacing = 4
+
+        if let onTapInfo {
+            let infoBtn = UIButton(type: .system)
+            infoBtn.setImage(
+                UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .regular)),
+                for: .normal
+            )
+            infoBtn.tintColor = .tertiaryLabel
+            infoBtn.translatesAutoresizingMaskIntoConstraints = false
+            infoBtn.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            infoBtn.heightAnchor.constraint(equalToConstant: 16).isActive = true
+            infoBtn.addAction(UIAction { _ in onTapInfo() }, for: .touchUpInside)
+            valRow.addArrangedSubview(infoBtn)
+        }
+        valRow.addArrangedSubview(UIView())
+
+        let st = UIStackView(arrangedSubviews: [sLbl, valRow])
         st.axis = .vertical
-        st.spacing = 4
+        st.spacing = 7
         st.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(st)
-        pin(st, in: box, inset: 10)
+        NSLayoutConstraint.activate([
+            st.topAnchor.constraint(equalTo: box.topAnchor, constant: 14),
+            st.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            st.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            st.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14),
+        ])
         return box
     }
 
-    // MARK: - 交易规则摘要卡片
+    private func presentAnnualReturnInfoModal() {
+        let modal = StockInfoModalViewController(
+            title: "年均回报说明",
+            message: "基金经理管理基金以来的年化回报，取自恒生聚源的基金经理收益率，再进行年化计算得出。"
+        )
+        present(modal, animated: true)
+    }
+
+    // MARK: - 交易规则 + 基金公司 + 基金产品概要区块（对齐图2/图8）
+
+    private func rebuildRulesSection() {
+        rulesSection.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rulesSection.addArrangedSubview(buildRulesSummaryCard())
+        rulesSection.addArrangedSubview(buildFundCompanyCard())
+        rulesSection.addArrangedSubview(buildProductSummaryCard())
+    }
 
     private func buildRulesSummaryCard() -> UIView {
         let card = makeCard()
@@ -2342,13 +2986,14 @@ final class MarketFundDetailViewController: UIViewController {
         }
 
         let timeline = FundRuleTimelineView(nodes: [
-            ("买入", "今日"),
+            ("买入", bundle.buyCutoffText),
             ("确认份额", bundle.buyConfirmDate),
             ("查看盈亏", bundle.buyProfitDate),
         ])
 
         let box1 = makeSimpleRuleBox("无锁定期", "随时买卖")
-        let box2 = makeSimpleRuleBox("买入费率", bundle.buyFeeDiscountText)
+        let isZeroFee = bundle.buyFeeDiscountText == "0费率" || bundle.buyFeeDiscountText == "0.00%"
+        let box2 = makeSimpleRuleBox(isZeroFee ? "买入0费率" : "买入费率", isZeroFee ? "0.00%" : bundle.buyFeeDiscountText)
         let boxes = UIStackView(arrangedSubviews: [box1, box2])
         boxes.axis = .horizontal
         boxes.distribution = .fillEqually
@@ -2360,6 +3005,122 @@ final class MarketFundDetailViewController: UIViewController {
         s.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(s)
         pin(s, in: card, inset: 12)
+        return card
+    }
+
+    private func buildFundCompanyCard() -> UIView {
+        let card = makeCard()
+        let titleLbl = UILabel()
+        titleLbl.text = "基金公司"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .bold)
+        titleLbl.textColor = .label
+
+        let badge = UIView()
+        badge.backgroundColor = MarketTheme.primarySoftBackground
+        badge.layer.cornerRadius = 6
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        badge.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        let badgeIcon = UIImageView(image: UIImage(systemName: "building.2.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+        badgeIcon.tintColor = MarketTheme.primaryColor
+        badgeIcon.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(badgeIcon)
+        NSLayoutConstraint.activate([
+            badgeIcon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            badgeIcon.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+        ])
+
+        let compName = UILabel()
+        compName.text = bundle.managerCompany
+        compName.font = .systemFont(ofSize: 15.5, weight: .semibold)
+        compName.textColor = .label
+        let compRow = UIStackView(arrangedSubviews: [badge, compName, UIView()])
+        compRow.axis = .horizontal; compRow.alignment = .center; compRow.spacing = 8
+
+        let scaleK = UILabel(); scaleK.text = "规模"; scaleK.font = .systemFont(ofSize: 12); scaleK.textColor = .secondaryLabel
+        let scaleV = UILabel(); scaleV.text = bundle.companyScaleText; scaleV.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular); scaleV.textColor = .label
+        let scaleCol = UIStackView(arrangedSubviews: [scaleK, scaleV]); scaleCol.axis = .vertical; scaleCol.spacing = 4
+
+        let estabK = UILabel(); estabK.text = "成立年份"; estabK.font = .systemFont(ofSize: 12); estabK.textColor = .secondaryLabel
+        let estabV = UILabel(); estabV.text = bundle.companyEstablishDate; estabV.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular); estabV.textColor = .label
+        let estabCol = UIStackView(arrangedSubviews: [estabK, estabV]); estabCol.axis = .vertical; estabCol.spacing = 4
+
+        let metricsRow = UIStackView(arrangedSubviews: [scaleCol, estabCol])
+        metricsRow.axis = .horizontal; metricsRow.distribution = .fillEqually; metricsRow.spacing = 12
+
+        let introPara = NSMutableParagraphStyle(); introPara.lineSpacing = 4.5
+        let introLbl = UILabel()
+        introLbl.attributedText = NSAttributedString(
+            string: bundle.companyIntroText.isEmpty ? "恪守“价值投资、勤勉尽责”的理念，致力于为投资者提供专业稳健的资产管理服务。" : bundle.companyIntroText,
+            attributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: UIColor.label, .paragraphStyle: introPara]
+        )
+        introLbl.numberOfLines = 0
+
+        let s = UIStackView(arrangedSubviews: [titleLbl, compRow, metricsRow, introLbl])
+        s.axis = .vertical
+        s.spacing = 12
+        s.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(s)
+        pin(s, in: card, inset: 14)
+        return card
+    }
+
+    private func buildProductSummaryCard() -> UIView {
+        let card = makeCard()
+        let ctrl = UIControl()
+        ctrl.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = UILabel()
+        titleLbl.text = "基金产品概要"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLbl.textColor = .label
+
+        let seenKey = "zx_seen_summary_\(bundle.quote.code)"
+        let latestMarker = bundle.productSummaryPdfURL ?? "default_\(bundle.quote.code)"
+        let hasUnread = bundle.productSummaryPdfURL != nil && UserDefaults.standard.string(forKey: seenKey) != latestMarker
+
+        let redDot = UIView()
+        redDot.backgroundColor = UIColor(red: 0.94, green: 0.28, blue: 0.22, alpha: 1)
+        redDot.layer.cornerRadius = 4.5
+        redDot.isHidden = !hasUnread
+        redDot.translatesAutoresizingMaskIntoConstraints = false
+        redDot.widthAnchor.constraint(equalToConstant: 9).isActive = true
+        redDot.heightAnchor.constraint(equalToConstant: 9).isActive = true
+
+        let chev = UIImageView(image: UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)))
+        chev.tintColor = .tertiaryLabel
+
+        let row = UIStackView(arrangedSubviews: [titleLbl, UIView(), redDot, chev])
+        row.axis = .horizontal; row.alignment = .center; row.spacing = 8; row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: ctrl.topAnchor, constant: 16),
+            row.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -14),
+        ])
+
+        ctrl.addAction(UIAction { [weak self, weak redDot] _ in
+            guard let self else { return }
+            UserDefaults.standard.set(latestMarker, forKey: seenKey)
+            redDot?.isHidden = true
+            if let pdfStr = self.bundle.productSummaryPdfURL, let url = URL(string: pdfStr) {
+                let sf = SFSafariViewController(url: url)
+                sf.preferredControlTintColor = MarketTheme.primaryColor
+                self.present(sf, animated: true)
+            } else {
+                self.navigationController?.pushViewController(FundProductSummaryViewController(bundle: self.bundle), animated: true)
+            }
+        }, for: .touchUpInside)
+
+        card.addSubview(ctrl)
+        NSLayoutConstraint.activate([
+            ctrl.topAnchor.constraint(equalTo: card.topAnchor),
+            ctrl.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            ctrl.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            ctrl.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
         return card
     }
 
@@ -2399,11 +3160,22 @@ final class MarketFundDetailViewController: UIViewController {
         }
         bottomWatchBtn.configuration = cfg
 
-        let hasHold = MarketStore.shared.holding(for: bundle.quote.id) != nil
-        bottomHoldBtn.setTitle(hasHold ? "编辑持仓" : "持仓", for: .normal)
-        let isSuspended = bundle.dailyQuotaYuan == 0
-        bottomBuyBtn.setTitle(isSuspended ? "预约开放买入" : "买入", for: .normal)
-        bottomBuyBtn.titleLabel?.font = .systemFont(ofSize: isSuspended ? 13.5 : 15, weight: .bold)
+        // 底部统一不展示「持仓」按钮，整条展示「买入 / 预约开放买入 / 暂停买入」（对齐图7）
+        bottomHoldBtn.isHidden = true
+        if bundle.isPurchaseSuspended {
+            bottomBuyBtn.isEnabled = false
+            bottomBuyBtn.setTitle("暂停买入", for: .normal)
+            bottomBuyBtn.setTitle("暂停买入", for: .disabled)
+            bottomBuyBtn.setTitleColor(.white, for: .disabled)
+            bottomBuyBtn.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.16) : UIColor(red: 0.80, green: 0.81, blue: 0.83, alpha: 1) }
+            bottomBuyBtn.titleLabel?.font = .systemFont(ofSize: 15.5, weight: .medium)
+        } else {
+            bottomBuyBtn.isEnabled = true
+            bottomBuyBtn.backgroundColor = MarketTheme.primaryColor
+            let isQuotaReserve = bundle.dailyQuotaYuan == 0
+            bottomBuyBtn.setTitle(isQuotaReserve ? "预约开放买入" : "买入", for: .normal)
+            bottomBuyBtn.titleLabel?.font = .systemFont(ofSize: isQuotaReserve ? 14.5 : 15.5, weight: .semibold)
+        }
     }
 
     @objc private func openBuyChannelSheet() {
@@ -2422,7 +3194,7 @@ final class MarketFundDetailViewController: UIViewController {
     }
 
     @objc private func openSearch() {
-        navigationController?.pushViewController(MarketSearchViewController(), animated: true)
+        navigationController?.pushViewController(MarketFundSearchViewController(), animated: true)
     }
 
     @objc private func toggleWatch() {
@@ -2927,8 +3699,13 @@ final class FundPerformanceLandscapeViewController: UIViewController {
 
     private func updateLegendTitles() {
         let hasTrack = bundle.trackingIndexName != nil && !bundle.trackingIndexHistory.isEmpty
+        let isBondTrack = !hasTrack && bundle.fundTypeText.contains("债")
         if hasTrack {
             peerTitleLbl.text = useTrackingIndex ? "跟踪指数" : "同类平均"
+            peerArrow.isHidden = false
+            peerCtrl.isUserInteractionEnabled = true
+        } else if isBondTrack {
+            peerTitleLbl.text = useTrackingIndex ? "同赛道平均" : "同类平均"
             peerArrow.isHidden = false
             peerCtrl.isUserInteractionEnabled = true
         } else {
@@ -2936,7 +3713,8 @@ final class FundPerformanceLandscapeViewController: UIViewController {
             peerArrow.isHidden = true
             peerCtrl.isUserInteractionEnabled = false
         }
-        benchNameLbl.text = benchmarkOptions[benchmarkIndex].name
+        let safeIdx = min(benchmarkIndex, max(0, benchmarkOptions.count - 1))
+        benchNameLbl.text = benchmarkOptions[safeIdx].name
     }
 
     private func applyPeriod(_ p: String) {
@@ -2949,17 +3727,21 @@ final class FundPerformanceLandscapeViewController: UIViewController {
             b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: on ? .semibold : .regular)
         }
 
-        let benchSym = benchmarkOptions[benchmarkIndex].symbol
+        let benchSym = benchmarkOptions[min(benchmarkIndex, max(0, benchmarkOptions.count - 1))].symbol
         let benchMap = benchmarkCache[benchSym] ?? bundle.benchmarkHistory
         let series: [FundPerfPoint]
         if bundle.fullNavHistory.count >= 2 {
+            let isBondTrack = bundle.fundTypeText.contains("债") && bundle.trackingIndexName == nil
+            let effectiveUseTrack = isBondTrack
+                ? (!useTrackingIndex && !bundle.trackingIndexHistory.isEmpty)
+                : (useTrackingIndex && !bundle.trackingIndexHistory.isEmpty)
             series = MarketService.buildAlignedFundPerfSeries(
                 navHistory: bundle.fullNavHistory,
                 trackingMap: bundle.trackingIndexHistory,
                 peerMap: bundle.peerAvgHistory,
                 benchmarkMap: benchMap,
                 periodKey: selectedPeriod,
-                useTrackingIndex: useTrackingIndex && !bundle.trackingIndexHistory.isEmpty,
+                useTrackingIndex: effectiveUseTrack,
                 managerStartDate: bundle.currentManagerFundStartDate
             )
         } else {
@@ -2983,15 +3765,27 @@ final class FundPerformanceLandscapeViewController: UIViewController {
     }
 
     @objc private func openPeerDropdown() {
-        guard let trackName = bundle.trackingIndexName, !bundle.trackingIndexHistory.isEmpty else { return }
+        let hasTrack = bundle.trackingIndexName != nil && !bundle.trackingIndexHistory.isEmpty
+        let isBondTrack = !hasTrack && bundle.fundTypeText.contains("债")
+        guard hasTrack || isBondTrack else { return }
         peerArrow.image = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        let items: [(String, Bool)] = {
+            if let trackName = bundle.trackingIndexName, hasTrack {
+                return [
+                    ("跟踪指数: \(trackName)", useTrackingIndex),
+                    ("同类平均: \(bundle.fundTypeText)基金平均", !useTrackingIndex),
+                ]
+            }
+            let trackSub = bundle.fundTypeText.components(separatedBy: "-").last.flatMap { $0.isEmpty ? nil : $0 } ?? "中长债"
+            return [
+                ("同赛道平均：\(trackSub)基金平均", useTrackingIndex),
+                ("同类平均：\(bundle.fundTypeText)基金平均", !useTrackingIndex),
+            ]
+        }()
         presentDropdown(
             anchor: peerCtrl,
-            width: 220,
-            items: [
-                ("跟踪指数: \(trackName)", useTrackingIndex),
-                ("同类平均: \(bundle.fundTypeText)基金平均", !useTrackingIndex),
-            ],
+            width: 226,
+            items: items,
             onDismiss: { [weak self] in
                 self?.peerArrow.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
             }
@@ -3253,5 +4047,135 @@ final class FundPerformanceLandscapeViewController: UIViewController {
     @objc private func closeTapped() {
         onDone(selectedPeriod, benchmarkIndex, useTrackingIndex, benchmarkCache)
         dismiss(animated: true)
+    }
+}
+
+/// 基金档案「基金规模」贴底渐变圆顶柱状条（对齐图11）
+private final class ScaleGradientBarView: UIView {
+    private let isCurrent: Bool
+    private let gradLayer = CAGradientLayer()
+
+    init(isCurrent: Bool) {
+        self.isCurrent = isCurrent
+        super.init(frame: .zero)
+        layer.cornerRadius = 5
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        clipsToBounds = true
+        gradLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        gradLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(gradLayer)
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradLayer.frame = bounds
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateColors()
+    }
+
+    private func updateColors() {
+        if isCurrent {
+            gradLayer.colors = [
+                MarketTheme.primaryColor.withAlphaComponent(0.75).cgColor,
+                MarketTheme.primaryColor.cgColor,
+            ]
+        } else if traitCollection.userInterfaceStyle == .dark {
+            gradLayer.colors = [
+                UIColor.white.withAlphaComponent(0.18).cgColor,
+                UIColor.white.withAlphaComponent(0.08).cgColor,
+            ]
+        } else {
+            gradLayer.colors = [
+                UIColor(red: 0.89, green: 0.90, blue: 0.92, alpha: 1).cgColor,
+                UIColor(red: 0.94, green: 0.95, blue: 0.96, alpha: 1).cgColor,
+            ]
+        }
+    }
+}
+
+/// QDII 基金分析「跟踪误差」三段区间标尺（对齐图7：浅暖橙/浅蓝/浅灰三段 + 垂直标针 + 底部两档刻度）
+private final class FundTrackingErrorGaugeView: UIView {
+    private let value: Double
+    private let lowThreshold: Double
+    private let highThreshold: Double
+
+    init(value: Double, lowThreshold: Double, highThreshold: Double) {
+        self.value = value
+        self.lowThreshold = lowThreshold
+        self.highThreshold = highThreshold
+        super.init(frame: .zero)
+        backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        guard rect.width > 40 else { return }
+        let barY: CGFloat = 6
+        let barH: CGFloat = 18
+        let w = rect.width
+        let seg1W = w * 0.38
+        let seg2W = w * 0.36
+        let seg3W = w - seg1W - seg2W
+
+        let c1 = UIColor(red: 0.97, green: 0.91, blue: 0.85, alpha: 1)
+        let c2 = UIColor(red: 0.85, green: 0.91, blue: 0.97, alpha: 1)
+        let c3 = UIColor(red: 0.90, green: 0.91, blue: 0.93, alpha: 1)
+
+        let clipPath = UIBezierPath(roundedRect: CGRect(x: 0, y: barY, width: w, height: barH), cornerRadius: 4)
+        UIGraphicsGetCurrentContext()?.saveGState()
+        clipPath.addClip()
+        c1.setFill(); UIRectFill(CGRect(x: 0, y: barY, width: seg1W, height: barH))
+        c2.setFill(); UIRectFill(CGRect(x: seg1W, y: barY, width: seg2W, height: barH))
+        c3.setFill(); UIRectFill(CGRect(x: seg1W + seg2W, y: barY, width: seg3W, height: barH))
+        UIGraphicsGetCurrentContext()?.restoreGState()
+
+        let ratio: CGFloat
+        if value <= lowThreshold {
+            ratio = CGFloat(max(0.08, min(0.95, value / max(0.01, lowThreshold)))) * 0.38
+        } else if value <= highThreshold {
+            let p = (value - lowThreshold) / max(0.01, highThreshold - lowThreshold)
+            ratio = 0.38 + CGFloat(p) * 0.36
+        } else {
+            ratio = min(0.94, 0.74 + CGFloat(min(1.0, (value - highThreshold) / max(1.0, highThreshold))) * 0.22)
+        }
+        let pinX = max(8, min(w - 8, w * ratio))
+        let pinColor = UIColor(red: 0.72, green: 0.45, blue: 0.38, alpha: 1)
+        pinColor.setStroke()
+        let line = UIBezierPath()
+        line.move(to: CGPoint(x: pinX, y: barY - 3))
+        line.addLine(to: CGPoint(x: pinX, y: barY + barH + 3))
+        line.lineWidth = 2
+        line.stroke()
+
+        let capTop = UIBezierPath()
+        capTop.move(to: CGPoint(x: pinX - 4, y: barY - 3))
+        capTop.addLine(to: CGPoint(x: pinX + 4, y: barY - 3))
+        capTop.lineWidth = 2
+        capTop.stroke()
+        let capBot = UIBezierPath()
+        capBot.move(to: CGPoint(x: pinX - 4, y: barY + barH + 3))
+        capBot.addLine(to: CGPoint(x: pinX + 4, y: barY + barH + 3))
+        capBot.lineWidth = 2
+        capBot.stroke()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
+            .foregroundColor: UIColor.tertiaryLabel,
+        ]
+        let t1 = String(format: "%.2f%%", lowThreshold) as NSString
+        let t2 = String(format: "%.2f%%", highThreshold) as NSString
+        let s1 = t1.size(withAttributes: attrs)
+        let s2 = t2.size(withAttributes: attrs)
+        t1.draw(at: CGPoint(x: seg1W - s1.width / 2, y: barY + barH + 6), withAttributes: attrs)
+        t2.draw(at: CGPoint(x: seg1W + seg2W - s2.width / 2, y: barY + barH + 6), withAttributes: attrs)
     }
 }

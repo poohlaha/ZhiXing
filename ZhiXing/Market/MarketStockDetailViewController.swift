@@ -1477,76 +1477,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func presentRankInfoModal(investType: String) {
-        let host = navigationController?.view ?? view!
-        let overlay = UIView()
-        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        overlay.alpha = 0
-        overlay.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(overlay)
-
-        let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
-        card.layer.cornerRadius = 16
-        card.translatesAutoresizingMaskIntoConstraints = false
-        overlay.addSubview(card)
-
         let text = "平台采用最新的同类业绩排名，按照证监会一级分类或者在原一级分类基础上按照资产维度向下细分，在同一维度内进行对比。本基金所在分类为：\(investType)。"
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 5
-        let msgLbl = UILabel()
-        msgLbl.numberOfLines = 0
-        msgLbl.attributedText = NSAttributedString(string: text, attributes: [
-            .font: UIFont.systemFont(ofSize: 13),
-            .foregroundColor: UIColor.label,
-            .paragraphStyle: para,
-        ])
-        msgLbl.translatesAutoresizingMaskIntoConstraints = false
-
-        let okBtn = UIButton(type: .system)
-        okBtn.setTitle("我知道了", for: .normal)
-        okBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .semibold)
-        okBtn.setTitleColor(.white, for: .normal)
-        okBtn.backgroundColor = MarketTheme.primaryColor
-        okBtn.layer.cornerRadius = 20
-        okBtn.translatesAutoresizingMaskIntoConstraints = false
-        okBtn.addAction(UIAction { _ in
-            UIView.animate(withDuration: 0.18, animations: { overlay.alpha = 0 }) { _ in
-                overlay.removeFromSuperview()
-            }
-        }, for: .touchUpInside)
-
-        card.addSubview(msgLbl)
-        card.addSubview(okBtn)
-
-        overlay.addGestureRecognizer(ClosureTapGesture {
-            UIView.animate(withDuration: 0.18, animations: { overlay.alpha = 0 }) { _ in
-                overlay.removeFromSuperview()
-            }
-        })
-        card.addGestureRecognizer(ClosureTapGesture {})
-
-        NSLayoutConstraint.activate([
-            overlay.topAnchor.constraint(equalTo: host.topAnchor),
-            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-
-            card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
-            card.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 38),
-            card.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -38),
-
-            msgLbl.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
-            msgLbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
-            msgLbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
-
-            okBtn.topAnchor.constraint(equalTo: msgLbl.bottomAnchor, constant: 20),
-            okBtn.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 28),
-            okBtn.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -28),
-            okBtn.heightAnchor.constraint(equalToConstant: 40),
-            okBtn.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
-        ])
-
-        UIView.animate(withDuration: 0.2) { overlay.alpha = 1 }
+        present(StockInfoModalViewController(title: "同类排名说明", message: text), animated: true)
     }
 
     // MARK: - 菜单与图表交互
@@ -2526,75 +2458,10 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
-    /// 图10：溢价率说明弹框（主题色按钮，适配深浅色模式）
+    /// 图10：溢价率说明弹框（复用全局统一 StockInfoModalViewController）
     private func showPremiumInfoModal() {
-        let overlay = UIView()
-        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        overlay.alpha = 0
-        overlay.translatesAutoresizingMaskIntoConstraints = false
-
-        let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
-        card.layer.cornerRadius = 18
-        card.translatesAutoresizingMaskIntoConstraints = false
-        overlay.addSubview(card)
-
-        let titleLbl = UILabel()
-        titleLbl.text = "什么是溢价率"
-        titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
-        titleLbl.textColor = .label
-        titleLbl.textAlignment = .center
-
-        let bodyLbl = UILabel()
-        bodyLbl.text = "ETF溢价率是指ETF在场内二级市场的交易价格与实时参考净值（IOPV）之间的差异。\n溢价率为正：当ETF在二级市场的交易价格高于实时参考净值时，就出现了溢价，代表ETF买入情绪较高；\n溢价率为负：当ETF交易价格低于实时参考净值时，就出现了折价。这种情况下，ETF可能会有补涨空间。"
-        bodyLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
-        bodyLbl.textColor = .secondaryLabel
-        bodyLbl.numberOfLines = 0
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 4.5
-        bodyLbl.attributedText = NSAttributedString(
-            string: bodyLbl.text ?? "",
-            attributes: [.font: UIFont.systemFont(ofSize: 13.5), .foregroundColor: UIColor.secondaryLabel, .paragraphStyle: para]
-        )
-
-        let okBtn = UIButton(type: .system)
-        okBtn.setTitle("我知道了", for: .normal)
-        okBtn.titleLabel?.font = .systemFont(ofSize: 15.5, weight: .medium)
-        okBtn.setTitleColor(.white, for: .normal)
-        okBtn.backgroundColor = MarketTheme.primaryColor
-        okBtn.layer.cornerRadius = 22
-        okBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        okBtn.addAction(UIAction { _ in
-            UIView.animate(withDuration: 0.18, animations: { overlay.alpha = 0 }) { _ in
-                overlay.removeFromSuperview()
-            }
-        }, for: .touchUpInside)
-
-        let stack = UIStackView(arrangedSubviews: [titleLbl, bodyLbl, okBtn])
-        stack.axis = .vertical
-        stack.spacing = 18
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
-
-        let host = navigationController?.view ?? view!
-        host.addSubview(overlay)
-        NSLayoutConstraint.activate([
-            overlay.topAnchor.constraint(equalTo: host.topAnchor),
-            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-
-            card.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
-            card.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 34),
-            card.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -34),
-
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
-        ])
-
-        UIView.animate(withDuration: 0.2) { overlay.alpha = 1 }
+        let body = "ETF溢价率是指ETF在场内二级市场的交易价格与实时参考净值（IOPV）之间的差异。\n溢价率为正：当ETF在二级市场的交易价格高于实时参考净值时，就出现了溢价，代表ETF买入情绪较高；\n溢价率为负：当ETF交易价格低于实时参考净值时，就出现了折价。这种情况下，ETF可能会有补涨空间。"
+        present(StockInfoModalViewController(title: "什么是溢价率", message: body), animated: true)
     }
 
     private func setupQuickMarketDefaults() {

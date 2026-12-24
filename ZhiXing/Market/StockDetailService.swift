@@ -411,7 +411,7 @@ final class StockDetailService {
             fetchGlobalIndexPankou(for: quote, fallback: fallback, completion: completion)
             return
         }
-        guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us") else {
+        guard quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") || quote.id.hasPrefix("hk") || quote.id.hasPrefix("us") else {
             DispatchQueue.main.async { completion(fallback) }
             return
         }
@@ -1178,7 +1178,7 @@ final class StockDetailService {
         completion: @escaping ([StockTickItem]) -> Void
     ) {
         let tencentCode: String? = {
-            if quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") {
+            if quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") {
                 return quote.id
             }
             if quote.region == .us, quote.kind != .index, quote.id.hasPrefix("us") {
@@ -1310,7 +1310,7 @@ final class StockDetailService {
         }
 
         if quote.region != .us,
-           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk"),
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") || quote.id.hasPrefix("hk"),
            let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/day/query?code=\(quote.id)")
         {
             session.zxDataTask(with: url) { [weak self] data, _, _ in
@@ -2054,6 +2054,40 @@ final class StockDetailService {
                 return m >= 9 * 60 && m <= 15 * 60 + 30
             }()
             let labels = [sched.startHM, sched.tzLabel, sched.endHM]
+            // 韩国综合指数（KS11/KOSPI）：优先走韩国官方 Naver 09:00~15:30 完整逐分数据（避免 Yahoo 15:00 截断产生平线）
+            if upperCode == "KS11" || upperCode == "KOSPI" {
+                fetchNaverKOSPIIntraday(prevClose: quote.prevClose, totalSlots: expectedSlots, labels: labels, isLive: isIndexLive) { [weak self] naverRes in
+                    if let naverRes, !naverRes.candles.isEmpty {
+                        completion(naverRes)
+                        return
+                    }
+                    self?.fetchEastMoneyIntradayFallback(
+                        for: quote,
+                        isFiveDay: false,
+                        slotsPerDay: expectedSlots,
+                        defaultLabels: labels
+                    ) { [weak self] emRes in
+                        if !emRes.candles.isEmpty {
+                            completion(IntradaySeriesResult(
+                                candles: emRes.candles,
+                                prevClose: emRes.prevClose > 0 ? emRes.prevClose : quote.prevClose,
+                                totalSlots: max(emRes.candles.count, expectedSlots),
+                                axisLabels: labels,
+                                isLiveSession: isIndexLive
+                            ))
+                            return
+                        }
+                        self?.fetchUSIntradaySeriesViaYahoo(
+                            for: quote,
+                            isFiveDay: isFiveDay,
+                            usSession: usSession,
+                            defaultLabels: defaultLabels,
+                            completion: completion
+                        )
+                    }
+                }
+                return
+            }
             fetchEastMoneyIntradayFallback(
                 for: quote,
                 isFiveDay: false,
@@ -2088,6 +2122,70 @@ final class StockDetailService {
             defaultLabels: defaultLabels,
             completion: completion
         )
+    }
+
+    /// 韩国综合指数（KOSPI / KS11）官方 Naver 逐分分时（09:00~15:30 首尔时间完整 391 点）
+    private func fetchNaverKOSPIIntraday(
+        prevClose: Double,
+        totalSlots: Int,
+        labels: [String],
+        isLive: Bool,
+        completion: @escaping (IntradaySeriesResult?) -> Void
+    ) {
+        guard let url = URL(string: "https://api.stock.naver.com/chart/domestic/index/KOSPI/minute?periodType=day") else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://m.stock.naver.com/", forHTTPHeaderField: "Referer")
+        session.zxDataTask(with: req) { data, _, _ in
+            guard let data,
+                  let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  !arr.isEmpty
+            else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            var candles: [MarketCandle] = []
+            candles.reserveCapacity(arr.count)
+            var prevAccVol = 0.0
+            for item in arr {
+                guard let dtRaw = item["localDateTime"] as? String, dtRaw.count >= 12,
+                      let close = (item["currentPrice"] as? Double) ?? (item["currentPrice"] as? NSNumber)?.doubleValue,
+                      close > 0
+                else { continue }
+                let hh = dtRaw.dropFirst(8).prefix(2)
+                let mm = dtRaw.dropFirst(10).prefix(2)
+                let hm = "\(hh):\(mm)"
+                let open = (item["openPrice"] as? Double) ?? (item["openPrice"] as? NSNumber)?.doubleValue ?? close
+                let high = (item["highPrice"] as? Double) ?? (item["highPrice"] as? NSNumber)?.doubleValue ?? close
+                let low = (item["lowPrice"] as? Double) ?? (item["lowPrice"] as? NSNumber)?.doubleValue ?? close
+                let accVol = (item["accumulatedTradingVolume"] as? Double) ?? (item["accumulatedTradingVolume"] as? NSNumber)?.doubleValue ?? prevAccVol
+                let deltaVol = max(0, accVol - prevAccVol)
+                prevAccVol = max(prevAccVol, accVol)
+                candles.append(MarketCandle(
+                    date: hm,
+                    open: open,
+                    close: close,
+                    high: high,
+                    low: low,
+                    volume: deltaVol
+                ))
+            }
+            guard !candles.isEmpty else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let result = IntradaySeriesResult(
+                candles: candles,
+                prevClose: prevClose > 0 ? prevClose : candles[0].open,
+                totalSlots: max(candles.count, totalSlots),
+                axisLabels: labels,
+                isLiveSession: isLive
+            )
+            DispatchQueue.main.async { completion(result) }
+        }.resume()
     }
 
     private func fetchUSIntradaySeriesViaYahoo(
@@ -2959,10 +3057,10 @@ final class StockDetailService {
             return
         }
 
-        // 日K / 周K / 月K 优先走腾讯 fqkline（A股 / 港股）
+        // 日K / 周K / 月K 优先走腾讯 fqkline（A股 / 北交所 / 港股）
         if !period.isMinuteSub,
            quote.region != .us,
-           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk")
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") || quote.id.hasPrefix("hk")
         {
             let fq = adjust == .qfq ? "qfq" : ""
             let pKey = period == .week ? "week" : (period == .month ? "month" : "day")
@@ -2999,7 +3097,7 @@ final class StockDetailService {
         // 分钟K（1/5/15/30/60分）优先走腾讯 mkline（美股直接走东财 kline/get）
         if period.isMinuteSub,
            quote.region != .us,
-           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("hk")
+           quote.id.hasPrefix("sh") || quote.id.hasPrefix("sz") || quote.id.hasPrefix("bj") || quote.id.hasPrefix("hk")
         {
             let mKey: String = {
                 switch period {
@@ -4824,7 +4922,21 @@ final class StockDetailService {
                             let parsed: [RawMgrMeta] = arr.compactMap { m in
                                 guard let id = m["id"] as? String, let name = m["name"] as? String else { return nil }
                                 let pic = m["pic"] as? String
-                                let workTime = ((m["workTime"] as? String) ?? "--").replacingOccurrences(of: "又", with: "")
+                                let workTime: String = {
+                                    let raw = ((m["workTime"] as? String) ?? "--").replacingOccurrences(of: "又", with: "")
+                                    // 东财 pingzhongdata 统计截至上一净值日，比当日自然日少1天，按当日自然日补齐+1天
+                                    if let yR = raw.range(of: "年"),
+                                       let y = Int(raw[..<yR.lowerBound]),
+                                       let d = Int(raw[yR.upperBound...].replacingOccurrences(of: "天", with: ""))
+                                    {
+                                        let nextD = d + 1
+                                        if nextD >= 365 {
+                                            return "\(y + 1)年\(nextD - 365)天"
+                                        }
+                                        return "\(y)年\(nextD)天"
+                                    }
+                                    return raw
+                                }()
                                 let fundSize = (m["fundSize"] as? String) ?? "--"
                                 var retPct: Double = 0
                                 if let profit = m["profit"] as? [String: Any],
@@ -4861,7 +4973,7 @@ final class StockDetailService {
                     let raw = meta.fundSize.components(separatedBy: "(").first ?? meta.fundSize
                     return Double(raw.replacingOccurrences(of: "亿", with: "").trimmingCharacters(in: .whitespaces)) ?? 0
                 }()
-                let buildProfile: (String, [FundManagerManagedFund], [(String, String, Bool)]?, Double?) -> FundManagerProfile = { bio, managed, mgrDist, computedAnnual in
+                let buildProfile: (String, [FundManagerManagedFund], [(String, String, Bool)]?, Double?, FundManagerMetrics?) -> FundManagerProfile = { bio, managed, mgrDist, computedAnnual, mgrMetrics in
                     let cleanBio = bio.isEmpty ? "\(meta.name)，具有多年指数及 ETF 产品投资管理经验，深耕海内外指数投资运作管理。" : bio
                     let scaleShort: String = {
                         let rawScale: String
@@ -4906,6 +5018,13 @@ final class StockDetailService {
                             parts.append(curSent)
                         }
                         let joined = parts.joined()
+                        if joined.count >= 32 {
+                            return joined
+                        }
+                        if sentences.count >= 2 {
+                            let firstTwo = sentences.prefix(2).joined()
+                            if firstTwo.count > joined.count { return firstTwo }
+                        }
                         if !joined.isEmpty {
                             return joined
                         }
@@ -4928,6 +5047,17 @@ final class StockDetailService {
                     }()
                     let startStr = mgrStartDates[meta.id] ?? establishDate
                     let tenureRange = startStr == "--" ? "--" : "\(startStr)~至今"
+                    let currentFundTenureText: String = {
+                        guard startStr != "--" else { return meta.workTime }
+                        let df = DateFormatter()
+                        df.dateFormat = "yyyy-MM-dd"
+                        guard let sd = df.date(from: startStr) else { return meta.workTime }
+                        let cal = Calendar(identifier: .gregorian)
+                        let comps = cal.dateComponents([.year, .day], from: sd, to: Date())
+                        let y = max(0, comps.year ?? 0)
+                        let d = max(0, comps.day ?? 0)
+                        return y > 0 ? "\(y)年\(d)天" : "\(max(1, d))天"
+                    }()
                     let dist: [(String, String, Bool)] = mgrDist ?? [
                         ("股票", String(format: "%.2f%%", rawAssetGP), rawAssetGP >= max(rawAssetHB, rawAssetZQ, rawAssetJJ) && rawAssetGP > 0),
                         ("现金", String(format: "%.2f%%", rawAssetHB), false),
@@ -4981,19 +5111,20 @@ final class StockDetailService {
                         experienceShort: expShort,
                         avgAnnualReturnText: annualText,
                         avgAnnualReturnValue: annualVal,
-                        currentFundTenureText: meta.workTime,
+                        currentFundTenureText: currentFundTenureText,
                         currentFundTenureRange: tenureRange,
                         currentFundReturnPct: meta.tenureReturnPct,
                         totalScaleText: scaleShort,
                         investmentDist: dist,
                         managedFunds: managed,
-                        awards: parsedAwards
+                        awards: parsedAwards,
+                        metrics: mgrMetrics
                     )
                 }
 
                 guard let mgrURL else {
                     mLock.lock()
-                    builtManagersByIndex[idx] = (parsedScaleNum, buildProfile("", [], nil, nil))
+                    builtManagersByIndex[idx] = (parsedScaleNum, buildProfile("", [], nil, nil, nil))
                     mLock.unlock()
                     mgrGroup.leave()
                     continue
@@ -5105,6 +5236,7 @@ final class StockDetailService {
                     let infoGroup = DispatchGroup()
                     let infoLock = NSLock()
                     var officialAnnualYield: Double?
+                    var officialMetrics: FundManagerMetrics?
                     var basicInfoMap: [String: (syl3N: Double?, syl1N: Double?, sylLN: Double?, isPurchasable: Bool)] = [:]
                     var weightedGP: Double = 0
                     var weightedHB: Double = 0
@@ -5119,11 +5251,38 @@ final class StockDetailService {
                             guard let bData,
                                   let bRoot = try? JSONSerialization.jsonObject(with: bData) as? [String: Any],
                                   let arr = bRoot["Datas"] as? [[String: Any]],
-                                  let first = arr.first,
-                                  let yse = self.num(first["YIELDSE"])
+                                  let first = arr.first
                             else { return }
+                            let yse = self.num(first["YIELDSE"])
+                            let sy1 = self.num(first["SY1"])
+                            let srt1 = self.num(first["SRT1"])
+                            let ssp1 = self.num(first["SSP1"])
+                            let maxRetraRaw = self.num(first["FMAXRETRA1"])
+                            let preCode: String? = {
+                                if let p = first["PRECODE"] as? String, !p.isEmpty, p != "--" { return p }
+                                if let w = first["WINFCODE"] as? String, !w.isEmpty, w != "--" { return w }
+                                return nil
+                            }()
+                            let builtMetrics: FundManagerMetrics? = {
+                                guard let sy = sy1, let srt = srt1, let ssp = ssp1,
+                                      sy > 0, srt > 0, ssp > 0
+                                else { return nil }
+                                let ann = yse ?? 0
+                                let ddPct = (maxRetraRaw ?? 0.05) * 100.0
+                                let ratio = ddPct > 0.05 ? max(0, ann / ddPct) : 0
+                                return FundManagerMetrics(
+                                    profitBeatPct: min(99.9, sy * 10.0),
+                                    drawdownBeatPct: min(99.9, srt * 10.0),
+                                    sharpeBeatPct: min(99.9, ssp * 10.0),
+                                    annualReturnPct: ann,
+                                    maxDrawdownPct: ddPct,
+                                    returnDrawdownRatio: ratio,
+                                    representativeFundCode: preCode
+                                )
+                            }()
                             infoLock.lock()
-                            officialAnnualYield = yse
+                            if let yse { officialAnnualYield = yse }
+                            officialMetrics = builtMetrics
                             infoLock.unlock()
                         }.resume()
                     }
@@ -5356,7 +5515,7 @@ final class StockDetailService {
                         }()
 
                         mLock.lock()
-                        builtManagersByIndex[idx] = (parsedScaleNum, buildProfile(fullBio, managed, aggregatedDist, avgAnnual))
+                        builtManagersByIndex[idx] = (parsedScaleNum, buildProfile(fullBio, managed, aggregatedDist, avgAnnual, officialMetrics))
                         mLock.unlock()
                         mgrGroup.leave()
                     }
@@ -5364,14 +5523,9 @@ final class StockDetailService {
             }
 
             mgrGroup.notify(queue: .main) {
-                // 固定按在管总规模从大到小排序（规模相同时按原序号），避免网络返回竞态导致顺序随机互换
+                // 保持东财官方基金经理列表顺序（与支付宝一致，避免网络返回竞态导致顺序随机互换）
                 let orderedManagers = builtManagersByIndex
-                    .sorted { lhs, rhs in
-                        if abs(lhs.value.scale - rhs.value.scale) > 0.01 {
-                            return lhs.value.scale > rhs.value.scale
-                        }
-                        return lhs.key < rhs.key
-                    }
+                    .sorted { $0.key < $1.key }
                     .map(\.value.profile)
                 completion(StockETFProfileSnapshot(
                     periodReturns: periodReturns,

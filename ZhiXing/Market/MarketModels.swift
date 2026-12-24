@@ -1022,6 +1022,23 @@ struct FundManagerAward {
     let awardDetail: String
 }
 
+struct FundManagerMetrics {
+    /// 赚钱能力超越同类百分比 (0~100，来自东财 SY1 * 10)
+    let profitBeatPct: Double
+    /// 抗跌能力超越同类百分比 (0~100，来自东财 SRT1 * 10)
+    let drawdownBeatPct: Double
+    /// 投资性价比超越同类百分比 (0~100，来自东财 SSP1 * 10)
+    let sharpeBeatPct: Double
+    /// 任职年化/滚动收益率 (%)
+    let annualReturnPct: Double
+    /// 最大回撤 (%)
+    let maxDrawdownPct: Double
+    /// 收益回撤比
+    let returnDrawdownRatio: Double
+    /// 东财官方代表基金代码（PRECODE，用于精准计算经理指标 1Y/3Y/5Y 滚动收益率与最大回撤）
+    var representativeFundCode: String? = nil
+}
+
 struct FundManagerProfile {
     let id: String
     let name: String
@@ -1042,6 +1059,7 @@ struct FundManagerProfile {
     let investmentDist: [(String, String, Bool)]
     let managedFunds: [FundManagerManagedFund]
     var awards: [FundManagerAward] = []
+    var metrics: FundManagerMetrics? = nil
 }
 
 struct FundManagerTenure {
@@ -1050,6 +1068,7 @@ struct FundManagerTenure {
     let periodReturnPct: Double
     let managerIds: [String]
     let isCurrent: Bool
+    var managerNames: [String] = []
 }
 
 struct FundRuleFeeRow {
@@ -1123,6 +1142,21 @@ struct FundDetailBundle {
     var fourQuarterScaleDeltaYi: Double? = nil
     /// 基金产品资料概要 PDF 地址（东方财富公告 H2 PDF）
     var productSummaryPdfURL: String? = nil
+    /// 是否暂停申购（SGZT 包含 "暂停申购"）
+    var isPurchaseSuspended: Bool = false
+    /// 是否 QDII 基金（影响截止时间与 T+N 确认日）
+    var isQDII: Bool = false
+    /// 买入截止文案（如 "今日15点前" / "今日14点前"）
+    var buyCutoffText: String = "今日15点前"
+    /// 卖出确认份额日（带星期，如 "12-25(星期五)"）
+    var sellConfirmDateWeekday: String = ""
+    /// 卖出到银行卡预计到账日（带星期，如 "12-28(星期一)"）
+    var sellBankArriveDateWeekday: String = ""
+    /// 基金公司 ID、管理规模、成立日期与简介
+    var companyId: String = ""
+    var companyScaleText: String = "--"
+    var companyEstablishDate: String = "--"
+    var companyIntroText: String = ""
 }
 
 /// 美股 23 小时分时时段（对齐图4：自动切换 / 盘前 / 盘中 / 盘后 / 夜盘 / 全部分时）
@@ -1201,7 +1235,12 @@ extension MarketQuote {
     /// 是否为美股指期货（23 小时连续交易，支持夜盘/全时段分时）
     var isUSFuture: Bool {
         let upper = code.uppercased()
-        return ["NQ00Y", "YM00Y", "ES00Y", "NQ", "YM", "ES", "NQMAIN", "YMMAIN", "ESMAIN"].contains(upper)
+        if ["NQ00Y", "YM00Y", "ES00Y", "NQ", "YM", "ES", "NQMAIN", "YMMAIN", "ESMAIN",
+            "NQ1!", "YM1!", "ES1!", "NQ!", "YM!", "ES!", "NQ=F", "YM=F", "ES=F"].contains(upper)
+        {
+            return true
+        }
+        return name.contains("当月连续") || name.contains("主连")
     }
 
     /// 是否支持美股 23 小时分时下拉（美股个股/ETF 及美股指期货统一支持）

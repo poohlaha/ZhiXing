@@ -19,8 +19,10 @@ final class MarketStore {
     private let holdingsKey = "ZhiXing.Market.holdings.v1"
     private let greenUpKey = "ZhiXing.Market.isGreenUp.v1"
     private let quotaRemindKey = "ZhiXing.Market.quotaRemindCodes.v1"
+    private let quotaRemindDeniedKey = "ZhiXing.Market.quotaRemindDeniedCodes.v1"
     private let recentFundsKey = "ZhiXing.Market.recentFundIds.v1"
-    private let searchHistoryKey = "ZhiXing.Market.searchHistory.v1"
+    private let searchHistoryKey = "ZhiXing.Market.stockSearchHistory.v2"
+    private let legacySearchHistoryKey = "ZhiXing.Market.searchHistory.v1"
     private let stockGroupsKey = "ZhiXing.Market.stockGroups.v3"
     private let selectedStockGroupIdKey = "ZhiXing.Market.selectedStockGroupId.v1"
     private let stockFilterBarVisibleKey = "ZhiXing.Market.stockWatchFilterBarVisible.v1"
@@ -197,6 +199,28 @@ final class MarketStore {
         quotaRemindFundIds.contains(fundId)
     }
 
+    var quotaRemindDeniedFundIds: Set<String> {
+        get { Set(defaults.stringArray(forKey: quotaRemindDeniedKey) ?? []) }
+        set {
+            defaults.set(Array(newValue), forKey: quotaRemindDeniedKey)
+            notifyChange()
+        }
+    }
+
+    func isQuotaRemindDenied(for fundId: String) -> Bool {
+        quotaRemindDeniedFundIds.contains(fundId)
+    }
+
+    func setQuotaRemindDenied(_ denied: Bool, for fundId: String) {
+        var set = quotaRemindDeniedFundIds
+        if denied {
+            set.insert(fundId)
+        } else {
+            set.remove(fundId)
+        }
+        quotaRemindDeniedFundIds = set
+    }
+
     private let quotaLastSnapshotKey = "zx_market_quota_last_snapshot_v1"
 
     func setQuotaRemindEnabled(_ enabled: Bool, fund: MarketQuote, quotaYuan: Int?) {
@@ -336,6 +360,12 @@ final class MarketStore {
         fundSearchHistory = []
     }
 
+    func removeFundSearchHistory(_ keyword: String) {
+        var list = fundSearchHistory
+        list.removeAll { $0 == keyword }
+        fundSearchHistory = list
+    }
+
     var fundWatchMeta: [String: FundWatchMeta] {
         get {
             guard let data = defaults.data(forKey: fundWatchMetaKey),
@@ -373,11 +403,32 @@ final class MarketStore {
         }
     }
 
-    // MARK: - 搜索历史（本地持久化，最多保留 20 条）
+    // MARK: - 股票搜索历史（与基金搜索历史独立持久化，最多保留 20 条）
 
     var searchHistory: [String] {
-        get { defaults.stringArray(forKey: searchHistoryKey) ?? [] }
+        get {
+            if let saved = defaults.stringArray(forKey: searchHistoryKey) {
+                return saved
+            }
+            // 首次升级迁移：过滤掉旧版本混入的场外基金记录，仅保留股票/ETF/指数/期货历史
+            let legacy = defaults.stringArray(forKey: legacySearchHistoryKey) ?? []
+            let migrated = legacy.filter { !Self.looksLikeOffExchangeFundHistory($0) }
+            defaults.set(Array(migrated.prefix(20)), forKey: searchHistoryKey)
+            return migrated
+        }
         set { defaults.set(Array(newValue.prefix(20)), forKey: searchHistoryKey) }
+    }
+
+    private static func looksLikeOffExchangeFundHistory(_ entry: String) -> Bool {
+        let lower = entry.lowercased()
+        if lower.hasSuffix(".sh") || lower.hasSuffix(".sz") || lower.hasSuffix(".hk") || lower.hasSuffix(".us") {
+            return false
+        }
+        let fundHints = ["债券", "纯债", "联接", "混合", "货币", "定开", "中短债", "利率债", "增强", "qdii"]
+        if fundHints.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        return false
     }
 
     func addSearchHistory(_ keyword: String) {

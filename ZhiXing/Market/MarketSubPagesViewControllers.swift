@@ -480,22 +480,10 @@ final class MarketSearchViewController: UIViewController {
     private var historyExpanded = false
     private var historyHeightConstraint: NSLayoutConstraint?
 
-    // 搜索发现横滑区
+    // 榜单横滑区（人气ETF / 个股主力净流入 / ETF主力净流入）
     private let boardsScrollView = UIScrollView()
     private let boardsStack = UIStackView()
     private var boardQuotes: [[MarketQuote]] = [[], [], []]
-    private let hotTopics: [(title: String, daysText: String)] = [
-        ("美联储降息", "连续4天上榜"),
-        ("高股息策略", "连续63天上榜"),
-        ("半导体国产化", "连续31天上榜"),
-        ("贵金属", "连续4天上榜"),
-        ("人形机器人", "连续55天上榜"),
-        ("英伟达", "连续18天上榜"),
-        ("半导体材料", "连续13天上榜"),
-        ("算力基础设施", "连续21天上榜"),
-        ("科技反弹", "连续21天上榜"),
-        ("太空算力", "连续34天上榜"),
-    ]
 
     // 搜索结果表
     private let skyBackdropView = MarketSkyHeaderBackdropView()
@@ -582,31 +570,7 @@ final class MarketSearchViewController: UIViewController {
         setupHistorySection()
         discoveryStack.addArrangedSubview(historySection)
 
-        // 2. 搜索发现 🔥
-        let discHeader = UIStackView()
-        discHeader.axis = .horizontal
-        discHeader.alignment = .center
-        discHeader.spacing = 5
-        discHeader.isLayoutMarginsRelativeArrangement = true
-        discHeader.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-
-        let discTitle = UILabel()
-        discTitle.text = "搜索发现"
-        discTitle.font = .systemFont(ofSize: 16, weight: .bold)
-
-        let flame = UIImageView(image: UIImage(systemName: "flame.fill"))
-        flame.tintColor = UIColor(red: 0.94, green: 0.27, blue: 0.27, alpha: 1)
-        flame.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            flame.widthAnchor.constraint(equalToConstant: 15),
-            flame.heightAnchor.constraint(equalToConstant: 15),
-        ])
-
-        discHeader.addArrangedSubview(discTitle)
-        discHeader.addArrangedSubview(flame)
-        discHeader.addArrangedSubview(UIView())
-        discoveryStack.addArrangedSubview(discHeader)
-
+        // 2. 横滑实时榜单卡片（无「搜索发现」标题行）
         boardsScrollView.showsHorizontalScrollIndicator = false
         boardsScrollView.alwaysBounceHorizontal = true
         boardsScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -771,15 +735,10 @@ final class MarketSearchViewController: UIViewController {
         rebuildHistorySection()
     }
 
-    // MARK: - 搜索发现 4 张横滑榜单（点击个股/ETF 直达详情）
+    // MARK: - 实时热榜 3 张横滑卡片（点击个股/ETF 直达详情）
 
     private func loadLiveDiscoveryBoards() {
-        // 先用基线填充，立即可交互
-        boardQuotes = [
-            MarketService.shared.cnETFRanking(tabIndex: 0, dedupIndex: false),
-            MarketService.shared.hotStocksCatalog,
-            MarketService.shared.cnETFRanking(tabIndex: 2, dedupIndex: false),
-        ]
+        boardQuotes = [[], [], []]
         rebuildDiscoveryBoards()
 
         for kind in 0 ..< 3 {
@@ -805,7 +764,6 @@ final class MarketSearchViewController: UIViewController {
                 makeQuoteBoardCard(title: board.title, icon: board.icon, quotes: Array(board.quotes.prefix(10)))
             )
         }
-        boardsStack.addArrangedSubview(makeTopicBoardCard())
     }
 
     private func makeBoardCardShell(title: String, icon: String) -> (UIView, UIStackView) {
@@ -838,15 +796,7 @@ final class MarketSearchViewController: UIViewController {
         titleLbl.font = .systemFont(ofSize: 15, weight: .bold)
         titleLbl.textColor = UIColor(red: 0.88, green: 0.32, blue: 0.12, alpha: 1)
 
-        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
-        chevron.tintColor = .tertiaryLabel
-        chevron.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            chevron.widthAnchor.constraint(equalToConstant: 10),
-            chevron.heightAnchor.constraint(equalToConstant: 12),
-        ])
-
-        let headerRow = UIStackView(arrangedSubviews: [iv, titleLbl, UIView(), chevron])
+        let headerRow = UIStackView(arrangedSubviews: [iv, titleLbl, UIView()])
         headerRow.axis = .horizontal
         headerRow.alignment = .center
         headerRow.spacing = 6
@@ -905,6 +855,16 @@ final class MarketSearchViewController: UIViewController {
 
     private func makeQuoteBoardCard(title: String, icon: String, quotes: [MarketQuote]) -> UIView {
         let (card, listStack) = makeBoardCardShell(title: title, icon: icon)
+        if quotes.isEmpty {
+            let emptyLbl = UILabel()
+            emptyLbl.text = "加载实时数据中..."
+            emptyLbl.font = .systemFont(ofSize: 12.5)
+            emptyLbl.textColor = .tertiaryLabel
+            emptyLbl.textAlignment = .center
+            emptyLbl.heightAnchor.constraint(equalToConstant: 120).isActive = true
+            listStack.addArrangedSubview(emptyLbl)
+            return card
+        }
         for (idx, quote) in quotes.enumerated() {
             let row = UIControl()
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -947,48 +907,6 @@ final class MarketSearchViewController: UIViewController {
         return card
     }
 
-    private func makeTopicBoardCard() -> UIView {
-        let (card, listStack) = makeBoardCardShell(title: "全网热议", icon: "sun.max.fill")
-        for (idx, topic) in hotTopics.enumerated() {
-            let row = UIControl()
-            row.translatesAutoresizingMaskIntoConstraints = false
-            row.heightAnchor.constraint(equalToConstant: 34).isActive = true
-
-            let badge = makeRankBadge(rank: idx + 1)
-            let nameLbl = UILabel()
-            nameLbl.text = topic.title
-            nameLbl.font = .systemFont(ofSize: 13.5, weight: .medium)
-            nameLbl.lineBreakMode = .byTruncatingTail
-
-            let daysLbl = UILabel()
-            daysLbl.text = topic.daysText
-            daysLbl.font = .systemFont(ofSize: 11.5)
-            daysLbl.textColor = .secondaryLabel
-            daysLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-            let hStack = UIStackView(arrangedSubviews: [badge, nameLbl, UIView(), daysLbl])
-            hStack.axis = .horizontal
-            hStack.alignment = .center
-            hStack.spacing = 8
-            hStack.isUserInteractionEnabled = false
-            hStack.translatesAutoresizingMaskIntoConstraints = false
-            row.addSubview(hStack)
-            NSLayoutConstraint.activate([
-                hStack.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-                hStack.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                hStack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            ])
-
-            row.addAction(UIAction { [weak self] _ in
-                self?.searchBar.text = topic.title
-                self?.performSearch(topic.title)
-            }, for: .touchUpInside)
-
-            listStack.addArrangedSubview(row)
-        }
-        return card
-    }
-
     // MARK: - 实时搜索
 
     private func performSearch(_ keyword: String) {
@@ -1015,7 +933,8 @@ final class MarketSearchViewController: UIViewController {
             guard let self, self.currentKeyword == trimmed else { return }
             self.isSearching = false
             self.searchSpinner.stopAnimating()
-            self.results = items
+            // 股票搜索页仅展示股票 / ETF / 指数 / 期货，场外基金在基金搜索页独立搜索
+            self.results = items.filter { $0.kind != .fund }
             self.tableView.reloadData()
         }
     }
@@ -1039,7 +958,7 @@ extension MarketSearchViewController: UISearchBarDelegate {
 extension MarketSearchViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_: UITableView, titleForHeaderInSection _: Int) -> String? {
         if isSearching { return nil }
-        return results.isEmpty ? "未找到相关标的，请尝试代码或简称" : "股票 / 基金（一键加自选，无需填写持仓）"
+        return results.isEmpty ? "未找到相关标的，请尝试代码或简称" : "股票 / ETF / 指数（一键加自选）"
     }
 
     func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
