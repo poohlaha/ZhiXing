@@ -99,11 +99,16 @@ final class MonitorLiveActivityManager {
         #endif
     }
 
-    /// 判断盯盘标的是否正处于交易开盘时段（未开盘标的无需在灵动岛展示）
+    /// 判断盯盘标的是否正处于交易开盘时段（已收盘/休市标的不会在灵动岛展示）
     private func isMarketCurrentlyOpen(for quote: MarketQuote) -> Bool {
+        if quote.isSuspendedNow { return false }
+        if let st = quote.customStatusText, st.contains("已收盘") || st.contains("休市") || st.contains("停牌") {
+            return false
+        }
+
+        let now = Date()
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let now = Date()
         let comps = cal.dateComponents([.weekday, .hour, .minute], from: now)
         let wd = comps.weekday ?? 2 // 1=Sun, 7=Sat
         let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
@@ -116,12 +121,39 @@ final class MonitorLiveActivityManager {
             return mins < 5 * 60 || mins >= 6 * 60
         }
 
+        // 海外大盘指数（含伦敦富时100、欧股、美股大盘指数等，按交易所本地时区精确判断，自动适配冬/夏令时）
+        if let sched = quote.globalIndexSchedule {
+            var localCal = Calendar(identifier: .gregorian)
+            localCal.timeZone = TimeZone(identifier: sched.tzIdentifier) ?? .current
+            let lc = localCal.dateComponents([.weekday, .hour, .minute], from: now)
+            let lwd = lc.weekday ?? 2
+            guard lwd >= 2, lwd <= 6 else { return false }
+            let lmins = (lc.hour ?? 0) * 60 + (lc.minute ?? 0)
+            func parseHM(_ hm: String) -> Int {
+                let p = hm.split(separator: ":").compactMap { Int($0) }
+                return p.count == 2 ? p[0] * 60 + p[1] : 0
+            }
+            return lmins >= parseHM(sched.startHM) && lmins <= parseHM(sched.endHM)
+        }
+
         switch quote.region {
-        case .us, .commodity:
-            // 美股含盘前/盘中/盘后/夜盘 & 国际商品期货：工作日及周六清晨（08:00 前）
-            if wd == 1 { return false }
-            if wd == 7 { return mins < 8 * 60 }
-            if wd == 2 { return mins >= 8 * 60 }
+        case .us:
+            var usCal = Calendar(identifier: .gregorian)
+            usCal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+            let uc = usCal.dateComponents([.weekday, .hour, .minute], from: now)
+            let uwd = uc.weekday ?? 2 // 1=Sun, 7=Sat
+            let umins = (uc.hour ?? 0) * 60 + (uc.minute ?? 0)
+            if quote.kind == .index {
+                // 美股大盘指数（纳斯达克/道琼斯/标普500）无盘前盘后夜盘，仅美东 09:30~16:00 开盘
+                guard uwd >= 2, uwd <= 6 else { return false }
+                return umins >= 9 * 60 + 30 && umins <= 16 * 60
+            }
+            // 美股个股：盘前/盘中/盘后（美东周一~周五 04:00~20:00）+ 夜盘（美东周日 20:00 ~ 周五 20:00）
+            if uwd == 7 { return false }
+            if uwd == 1 { return umins >= 20 * 60 }
+            if uwd == 6 { return umins <= 20 * 60 }
+            return true
+        case .commodity:
             return true
         case .hk:
             guard wd >= 2, wd <= 6 else { return false }
@@ -164,13 +196,22 @@ final class MonitorLiveActivityManager {
             let topItems: [MonitorLiveActivityAttributes.SnapshotItem] = Array(openItems.prefix(4)).map { item in
                 let q = item.quote
                 let pct = q.changePercent
+                let rawSpark = sparkCache[item.id] ?? []
+                let miniSpark: [Double]? = {
+                    guard rawSpark.count >= 2 else { return nil }
+                    let maxPts = 16
+                    if rawSpark.count <= maxPts { return rawSpark }
+                    let step = Double(rawSpark.count - 1) / Double(maxPts - 1)
+                    return (0 ..< maxPts).map { rawSpark[Int(round(Double($0) * step))] }
+                }()
                 return MonitorLiveActivityAttributes.SnapshotItem(
                     id: item.id,
                     name: item.displayName,
                     priceText: q.formattedPrice,
                     changeText: MarketTheme.formatPercent(pct),
                     isUp: pct > 0.0001,
-                    isFlat: abs(pct) <= 0.0001
+                    isFlat: abs(pct) <= 0.0001,
+                    sparkline: miniSpark
                 )
             }
             let safeIdx = activeIndex % max(1, topItems.count)

@@ -8648,8 +8648,31 @@ final class FundCompareResultViewController: UIViewController {
                 return l
             }
         }
-        let maxSellRows = funds.map { bundles[$0.id]?.sellFeeRows.prefix(4).count ?? 0 }.max() ?? 0
-        let sellFeeH: CGFloat = max(84, 46 + CGFloat(max(1, maxSellRows)) * 21 + 18)
+        func normalizeRedemptionCondition(_ raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "---" || trimmed == "--" || trimmed == "-" {
+                return "0≤持有"
+            }
+            return trimmed
+                .replacingOccurrences(of: "持有天数", with: "持有")
+                .replacingOccurrences(of: "持有期限", with: "持有")
+                .replacingOccurrences(of: "小于等于", with: "≤")
+                .replacingOccurrences(of: "<等于", with: "≤")
+                .replacingOccurrences(of: "大于等于", with: "≥")
+                .replacingOccurrences(of: ">等于", with: "≥")
+                .replacingOccurrences(of: "小于", with: "<")
+                .replacingOccurrences(of: "大于", with: ">")
+                .replacingOccurrences(of: " ", with: "")
+        }
+
+        let maxSellLines: Int = funds.map { f -> Int in
+            guard let rows = bundles[f.id]?.sellFeeRows, !rows.isEmpty else { return 1 }
+            return rows.prefix(6).reduce(0) { acc, r in
+                let txt = "\(normalizeRedemptionCondition(r.condition)):\(cleanFeePct(r.discountedText))"
+                return acc + (txt.count > 19 ? 2 : 1)
+            }
+        }.max() ?? 1
+        let sellFeeH: CGFloat = max(88, 50 + CGFloat(max(1, maxSellLines)) * 20 + 24)
         let sellFeeBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
                 guard let rows = self?.bundles[f.id]?.sellFeeRows, !rows.isEmpty else {
@@ -8666,14 +8689,8 @@ final class FundCompareResultViewController: UIViewController {
                 head.textColor = .label
                 head.numberOfLines = 2
                 st.addArrangedSubview(head)
-                for r in rows.prefix(4) {
-                    let rawCond = r.condition.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let condShort: String = {
-                        if rawCond.isEmpty || rawCond == "---" || rawCond == "--" || rawCond == "-" {
-                            return "0≤持有"
-                        }
-                        return rawCond.replacingOccurrences(of: "持有天数", with: "持有")
-                    }()
+                for r in rows.prefix(6) {
+                    let condShort = normalizeRedemptionCondition(r.condition)
                     let rateShort = cleanFeePct(r.discountedText)
                     let sub = UILabel()
                     sub.text = "\(condShort):\(rateShort)"
