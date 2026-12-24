@@ -21,6 +21,8 @@ final class MonitorLiveActivityManager {
     private var rotateTimer: Timer?
     private var refreshTimer: Timer?
     private var activeIndex = 0
+    private var sparkCache: [String: [Double]] = [:]
+    private var sparkFetchingIds: Set<String> = []
 
     private init() {}
 
@@ -189,19 +191,55 @@ final class MonitorLiveActivityManager {
             }
         }
 
-        /// 同步全部盯盘快照到共享存储并刷新桌面小组件
+        /// 同步全部盯盘快照到共享存储并刷新桌面小组件（含精简分时曲线数据）
         @available(iOS 16.2, *)
         private func saveWidgetSnapshot(allItems: [FloatingMonitorItem], updatedTime: String) {
-            let snapshots: [MonitorLiveActivityAttributes.SnapshotItem] = Array(allItems.prefix(6)).map { item in
+            func downsample(_ vals: [Double], maxPoints: Int = 24) -> [Double]? {
+                guard vals.count >= 2 else { return nil }
+                if vals.count <= maxPoints { return vals }
+                let step = Double(vals.count - 1) / Double(maxPoints - 1)
+                return (0 ..< maxPoints).map { vals[Int(round(Double($0) * step))] }
+            }
+
+            let capped = Array(allItems.prefix(12))
+            let missing = capped.filter { (sparkCache[$0.id]?.count ?? 0) < 2 && !sparkFetchingIds.contains($0.id) }
+            if !missing.isEmpty {
+                for item in missing.prefix(6) {
+                    sparkFetchingIds.insert(item.id)
+                    let q = item.quote
+                    MarketService.shared.fetchMinutePoints(for: q) { [weak self] candles in
+                        guard let self else { return }
+                        let vals = candles.map(\.close).filter { $0 > 0 }
+                        if vals.count >= 2 {
+                            self.sparkFetchingIds.remove(item.id)
+                            self.sparkCache[item.id] = vals
+                            self.syncActivity()
+                        } else {
+                            StockDetailService.shared.fetchChartCandles(for: q, period: .min) { [weak self] detailCandles in
+                                guard let self else { return }
+                                self.sparkFetchingIds.remove(item.id)
+                                let detailVals = detailCandles.map(\.close).filter { $0 > 0 }
+                                guard detailVals.count >= 2 else { return }
+                                self.sparkCache[item.id] = detailVals
+                                self.syncActivity()
+                            }
+                        }
+                    }
+                }
+            }
+
+            let snapshots: [MonitorLiveActivityAttributes.SnapshotItem] = capped.map { item in
                 let q = item.quote
                 let pct = q.changePercent
+                let rawSpark = sparkCache[item.id] ?? []
                 return MonitorLiveActivityAttributes.SnapshotItem(
                     id: item.id,
                     name: item.displayName,
                     priceText: q.formattedPrice,
                     changeText: MarketTheme.formatPercent(pct),
                     isUp: pct > 0.0001,
-                    isFlat: abs(pct) <= 0.0001
+                    isFlat: abs(pct) <= 0.0001,
+                    sparkline: downsample(rawSpark)
                 )
             }
             let payload = MonitorLiveActivityAttributes.ContentState(

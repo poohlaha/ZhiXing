@@ -4921,7 +4921,18 @@ final class StockDetailService {
                         {
                             let parsed: [RawMgrMeta] = arr.compactMap { m in
                                 guard let id = m["id"] as? String, let name = m["name"] as? String else { return nil }
-                                let pic = m["pic"] as? String
+                                var rawPic = (m["pic"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if let p = rawPic, p.hasPrefix("//") {
+                                    rawPic = "https:\(p)"
+                                } else if let p = rawPic, p.hasPrefix("http://") {
+                                    rawPic = p.replacingOccurrences(of: "http://", with: "https://")
+                                }
+                                let pic: String? = {
+                                    if let p = rawPic, !p.isEmpty, !p.lowercased().contains("nopic"), p != "--" {
+                                        return p
+                                    }
+                                    return id.allSatisfy(\.isNumber) ? "https://pdf.dfcfw.com/pdf/H8_\(id)_1.PNG" : nil
+                                }()
                                 let workTime: String = {
                                     let raw = ((m["workTime"] as? String) ?? "--").replacingOccurrences(of: "又", with: "")
                                     // 东财 pingzhongdata 统计截至上一净值日，比当日自然日少1天，按当日自然日补齐+1天
@@ -4973,7 +4984,7 @@ final class StockDetailService {
                     let raw = meta.fundSize.components(separatedBy: "(").first ?? meta.fundSize
                     return Double(raw.replacingOccurrences(of: "亿", with: "").trimmingCharacters(in: .whitespaces)) ?? 0
                 }()
-                let buildProfile: (String, [FundManagerManagedFund], [(String, String, Bool)]?, Double?, FundManagerMetrics?) -> FundManagerProfile = { bio, managed, mgrDist, computedAnnual, mgrMetrics in
+                let buildProfile: (String, [FundManagerManagedFund], [(String, String, Bool)]?, Double?, FundManagerMetrics?, String?) -> FundManagerProfile = { bio, managed, mgrDist, computedAnnual, mgrMetrics, overrideAvatar in
                     let cleanBio = bio.isEmpty ? "\(meta.name)，具有多年指数及 ETF 产品投资管理经验，深耕海内外指数投资运作管理。" : bio
                     let scaleShort: String = {
                         let rawScale: String
@@ -5079,13 +5090,15 @@ final class StockDetailService {
                     }
                     let annualText = annualVal.map { MarketTheme.formatPercent($0) } ?? "--"
 
-                    // 头像兜底：遇到 nopic.gif 或空链接时优先尝试天天基金标准人像地址 H8_{id}_1.PNG
+                    // 头像优先级：FundMNMangerBase 官方 PHOTOURL -> pingzhongdata pic -> 天天基金标准人像地址 H8_{id}_1.PNG
                     let resolvedAvatarURL: String? = {
-                        if let raw = meta.avatarURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !raw.isEmpty,
-                           !raw.lowercased().contains("nopic")
-                        {
-                            return raw.hasPrefix("//") ? "https:\(raw)" : raw
+                        for cand in [overrideAvatar, meta.avatarURL] {
+                            if let raw = cand?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !raw.isEmpty,
+                               !raw.lowercased().contains("nopic")
+                            {
+                                return raw.hasPrefix("//") ? "https:\(raw)" : raw.replacingOccurrences(of: "http://", with: "https://")
+                            }
                         }
                         return "https://pdf.dfcfw.com/pdf/H8_\(meta.id)_1.PNG"
                     }()
@@ -5124,7 +5137,7 @@ final class StockDetailService {
 
                 guard let mgrURL else {
                     mLock.lock()
-                    builtManagersByIndex[idx] = (parsedScaleNum, buildProfile("", [], nil, nil, nil))
+                    builtManagersByIndex[idx] = (parsedScaleNum, buildProfile("", [], nil, nil, nil, nil))
                     mLock.unlock()
                     mgrGroup.leave()
                     continue
@@ -5244,6 +5257,7 @@ final class StockDetailService {
                     var weightedJJ: Double = 0
                     var totalWeightJZC: Double = 0
 
+                    var officialPhotoURL: String?
                     if let baseURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNMangerBase?MGRID=\(meta.id)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
                         infoGroup.enter()
                         self.session.zxDataTask(with: self.makeRequest(url: baseURL, referer: "https://fundf10.eastmoney.com/")) { bData, _, _ in
@@ -5253,6 +5267,7 @@ final class StockDetailService {
                                   let arr = bRoot["Datas"] as? [[String: Any]],
                                   let first = arr.first
                             else { return }
+                            let photoStr = (first["PHOTOURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                             let yse = self.num(first["YIELDSE"])
                             let sy1 = self.num(first["SY1"])
                             let srt1 = self.num(first["SRT1"])
@@ -5282,6 +5297,9 @@ final class StockDetailService {
                             }()
                             infoLock.lock()
                             if let yse { officialAnnualYield = yse }
+                            if let p = photoStr, !p.isEmpty, !p.lowercased().contains("nopic") {
+                                officialPhotoURL = p
+                            }
                             officialMetrics = builtMetrics
                             infoLock.unlock()
                         }.resume()
@@ -5515,7 +5533,7 @@ final class StockDetailService {
                         }()
 
                         mLock.lock()
-                        builtManagersByIndex[idx] = (parsedScaleNum, buildProfile(fullBio, managed, aggregatedDist, avgAnnual, officialMetrics))
+                        builtManagersByIndex[idx] = (parsedScaleNum, buildProfile(fullBio, managed, aggregatedDist, avgAnnual, officialMetrics, officialPhotoURL))
                         mLock.unlock()
                         mgrGroup.leave()
                     }

@@ -18,6 +18,17 @@
             let changeText: String
             let isUp: Bool
             let isFlat: Bool
+            let sparkline: [Double]?
+
+            init(id: String, name: String, priceText: String, changeText: String, isUp: Bool, isFlat: Bool, sparkline: [Double]? = nil) {
+                self.id = id
+                self.name = name
+                self.priceText = priceText
+                self.changeText = changeText
+                self.isUp = isUp
+                self.isFlat = isFlat
+                self.sparkline = sparkline
+            }
         }
 
         struct ContentState: Codable, Hashable {

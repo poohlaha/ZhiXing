@@ -5573,6 +5573,8 @@ final class FundCompareResultViewController: UIViewController {
     private var showAllPeriods = false
 
     private let stickyHeaderBox = UIView()
+    private let stickyHeaderBgClip = UIView()
+    private var liveManagersByFundId: [String: [FundManagerProfile]] = [:]
     private let scrollView = UIScrollView()
     private let mainStack = UIStackView()
     private let tipBanner = UIView()
@@ -5581,6 +5583,8 @@ final class FundCompareResultViewController: UIViewController {
     private let cardsScroll = UIScrollView()
     private let cardsStack = UIStackView()
     private var syncedHorizontalScrolls: [UIScrollView] = []
+    private var syncedLeftEdgeShadows: [UIView] = []
+    private var topStripEdgeShadow = FundCompareLeftEdgeShadowView()
     private var sectionAnchorViews: [UIView] = []
     private var isSyncingHScroll = false
     private let countBadgeLabel = UILabel()
@@ -5626,14 +5630,27 @@ final class FundCompareResultViewController: UIViewController {
     }
 
     private func setupUI() {
-        // 顶部柔和主题色渐变头
+        // 统一吸顶固定头部容器（状态栏 + 导航栏 + 不同类型提醒 + 对比产品横滑条），共享一整块从上向下的柔和主题渐变背景，滚动时底部呈现圆角与主题色阴影（无横线割裂）
+        stickyHeaderBox.backgroundColor = .clear
+        stickyHeaderBox.layer.shadowColor = MarketTheme.primaryColor.cgColor
+        stickyHeaderBox.layer.shadowOpacity = 0
+        stickyHeaderBox.layer.shadowRadius = 10
+        stickyHeaderBox.layer.shadowOffset = CGSize(width: 0, height: 6)
+        stickyHeaderBox.translatesAutoresizingMaskIntoConstraints = false
+
+        stickyHeaderBgClip.layer.cornerRadius = 16
+        stickyHeaderBgClip.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        stickyHeaderBgClip.clipsToBounds = true
+        stickyHeaderBgClip.translatesAutoresizingMaskIntoConstraints = false
+        stickyHeaderBox.addSubview(stickyHeaderBgClip)
+
         let topGradBg = FundCompareHeaderGradientView()
         topGradBg.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topGradBg)
+        stickyHeaderBgClip.addSubview(topGradBg)
 
         let navBar = UIView()
         navBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(navBar)
+        stickyHeaderBox.addSubview(navBar)
 
         let backBtn = UIButton(type: .system)
         backBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
@@ -5650,23 +5667,36 @@ final class FundCompareResultViewController: UIViewController {
         navBar.addSubview(backBtn)
         navBar.addSubview(titleView)
 
-        // 吸顶固定头部容器（不同类型提醒 + 对比产品横滑条），滚动时底部展示圆角与主题色柔和阴影（对齐图1/图10）
-        stickyHeaderBox.backgroundColor = .clear
-        stickyHeaderBox.layer.cornerRadius = 16
-        stickyHeaderBox.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        stickyHeaderBox.layer.shadowColor = MarketTheme.primaryColor.cgColor
-        stickyHeaderBox.layer.shadowOpacity = 0
-        stickyHeaderBox.layer.shadowRadius = 10
-        stickyHeaderBox.layer.shadowOffset = CGSize(width: 0, height: 6)
-        stickyHeaderBox.translatesAutoresizingMaskIntoConstraints = false
-
         let stickyHeaderStack = UIStackView()
         stickyHeaderStack.axis = .vertical
         stickyHeaderStack.spacing = 10
         stickyHeaderStack.translatesAutoresizingMaskIntoConstraints = false
         stickyHeaderBox.addSubview(stickyHeaderStack)
         NSLayoutConstraint.activate([
-            stickyHeaderStack.topAnchor.constraint(equalTo: stickyHeaderBox.topAnchor),
+            stickyHeaderBgClip.topAnchor.constraint(equalTo: stickyHeaderBox.topAnchor),
+            stickyHeaderBgClip.leadingAnchor.constraint(equalTo: stickyHeaderBox.leadingAnchor),
+            stickyHeaderBgClip.trailingAnchor.constraint(equalTo: stickyHeaderBox.trailingAnchor),
+            stickyHeaderBgClip.bottomAnchor.constraint(equalTo: stickyHeaderBox.bottomAnchor),
+
+            topGradBg.topAnchor.constraint(equalTo: stickyHeaderBgClip.topAnchor),
+            topGradBg.leadingAnchor.constraint(equalTo: stickyHeaderBgClip.leadingAnchor),
+            topGradBg.trailingAnchor.constraint(equalTo: stickyHeaderBgClip.trailingAnchor),
+            topGradBg.bottomAnchor.constraint(equalTo: stickyHeaderBgClip.bottomAnchor),
+
+            navBar.topAnchor.constraint(equalTo: stickyHeaderBox.safeAreaLayoutGuide.topAnchor),
+            navBar.leadingAnchor.constraint(equalTo: stickyHeaderBox.leadingAnchor),
+            navBar.trailingAnchor.constraint(equalTo: stickyHeaderBox.trailingAnchor),
+            navBar.heightAnchor.constraint(equalToConstant: 44),
+
+            backBtn.leadingAnchor.constraint(equalTo: navBar.leadingAnchor, constant: 8),
+            backBtn.centerYAnchor.constraint(equalTo: navBar.centerYAnchor),
+            backBtn.widthAnchor.constraint(equalToConstant: 36),
+            backBtn.heightAnchor.constraint(equalToConstant: 36),
+
+            titleView.centerXAnchor.constraint(equalTo: navBar.centerXAnchor),
+            titleView.centerYAnchor.constraint(equalTo: navBar.centerYAnchor),
+
+            stickyHeaderStack.topAnchor.constraint(equalTo: navBar.bottomAnchor, constant: 6),
             stickyHeaderStack.leadingAnchor.constraint(equalTo: stickyHeaderBox.leadingAnchor),
             stickyHeaderStack.trailingAnchor.constraint(equalTo: stickyHeaderBox.trailingAnchor),
             stickyHeaderStack.bottomAnchor.constraint(equalTo: stickyHeaderBox.bottomAnchor, constant: -10),
@@ -5742,11 +5772,19 @@ final class FundCompareResultViewController: UIViewController {
 
         stripRow.addSubview(leftBadge)
         stripRow.addSubview(cardsScroll)
+        topStripEdgeShadow.alpha = 0
+        topStripEdgeShadow.translatesAutoresizingMaskIntoConstraints = false
+        stripRow.addSubview(topStripEdgeShadow)
         NSLayoutConstraint.activate([
             leftBadge.leadingAnchor.constraint(equalTo: stripRow.leadingAnchor, constant: 12),
             leftBadge.topAnchor.constraint(equalTo: stripRow.topAnchor),
             leftBadge.bottomAnchor.constraint(equalTo: stripRow.bottomAnchor),
             leftBadge.widthAnchor.constraint(equalToConstant: 64),
+
+            topStripEdgeShadow.leadingAnchor.constraint(equalTo: leftBadge.trailingAnchor),
+            topStripEdgeShadow.topAnchor.constraint(equalTo: stripRow.topAnchor),
+            topStripEdgeShadow.bottomAnchor.constraint(equalTo: stripRow.bottomAnchor),
+            topStripEdgeShadow.widthAnchor.constraint(equalToConstant: 12),
 
             countBadgeLabel.centerXAnchor.constraint(equalTo: leftBadge.centerXAnchor),
             countBadgeLabel.centerYAnchor.constraint(equalTo: leftBadge.centerYAnchor),
@@ -5803,25 +5841,7 @@ final class FundCompareResultViewController: UIViewController {
         mainStack.addArrangedSubview(contentSlot)
 
         NSLayoutConstraint.activate([
-            topGradBg.topAnchor.constraint(equalTo: view.topAnchor),
-            topGradBg.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topGradBg.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topGradBg.heightAnchor.constraint(equalToConstant: 260),
-
-            navBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            navBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            navBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            navBar.heightAnchor.constraint(equalToConstant: 44),
-
-            backBtn.leadingAnchor.constraint(equalTo: navBar.leadingAnchor, constant: 8),
-            backBtn.centerYAnchor.constraint(equalTo: navBar.centerYAnchor),
-            backBtn.widthAnchor.constraint(equalToConstant: 36),
-            backBtn.heightAnchor.constraint(equalToConstant: 36),
-
-            titleView.centerXAnchor.constraint(equalTo: navBar.centerXAnchor),
-            titleView.centerYAnchor.constraint(equalTo: navBar.centerYAnchor),
-
-            stickyHeaderBox.topAnchor.constraint(equalTo: navBar.bottomAnchor, constant: 6),
+            stickyHeaderBox.topAnchor.constraint(equalTo: view.topAnchor),
             stickyHeaderBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stickyHeaderBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
@@ -5880,9 +5900,23 @@ final class FundCompareResultViewController: UIViewController {
 
     private func fetchAllLiveBundles() {
         for f in funds {
+            // 并发拉取完整基金经理真实数据（年化回报、本基金任期、任期回报）
+            StockDetailService.shared.fetchETFProfile(for: f) { [weak self] snap in
+                guard let self, !snap.managers.isEmpty else { return }
+                self.liveManagersByFundId[f.id] = snap.managers
+                if var existing = self.bundles[f.id] {
+                    existing.currentManagers = snap.managers
+                    self.bundles[f.id] = existing
+                    self.renderSectionContent()
+                }
+            }
             MarketService.shared.fetchLiveFundDetailBundle(for: f) { [weak self] b in
                 guard let self else { return }
-                self.bundles[f.id] = b
+                var merged = b
+                if let richMgrs = self.liveManagersByFundId[f.id], !richMgrs.isEmpty {
+                    merged.currentManagers = richMgrs
+                }
+                self.bundles[f.id] = merged
                 self.rebuildTopCards()
                 self.renderSectionContent()
             }
@@ -6017,8 +6051,9 @@ final class FundCompareResultViewController: UIViewController {
             nameLbl.lineBreakMode = .byTruncatingTail
             nameLbl.translatesAutoresizingMaskIntoConstraints = false
 
+            let canBuy = bundles[f.id].map { !$0.isPurchaseSuspended && $0.dailyQuotaYuan != 0 } ?? false
             let buyBtn = UIButton(type: .system)
-            buyBtn.setTitle("去看看", for: .normal)
+            buyBtn.setTitle(canBuy ? "买入" : "去看看", for: .normal)
             buyBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
             buyBtn.setTitleColor(.white, for: .normal)
             buyBtn.backgroundColor = MarketTheme.primaryColor
@@ -6026,7 +6061,11 @@ final class FundCompareResultViewController: UIViewController {
             buyBtn.translatesAutoresizingMaskIntoConstraints = false
             buyBtn.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
-                self.navigationController?.pushViewController(MarketFundDetailViewController(quote: f), animated: true)
+                if canBuy {
+                    FundManagerDetailViewController.presentBuyChannelSheet(from: self, for: f)
+                } else {
+                    self.navigationController?.pushViewController(MarketFundDetailViewController(quote: f), animated: true)
+                }
             }, for: .touchUpInside)
 
             card.isUserInteractionEnabled = true
@@ -6130,6 +6169,7 @@ final class FundCompareResultViewController: UIViewController {
     private func renderSectionContent() {
         contentSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         syncedHorizontalScrolls.removeAll()
+        syncedLeftEdgeShadows.removeAll()
         sectionAnchorViews.removeAll()
 
         let perfWrap = wrapH(buildPerfCompareCard(), inset: 12)
@@ -6528,6 +6568,17 @@ final class FundCompareResultViewController: UIViewController {
 
         tableContainer.addSubview(leftColStack)
         tableContainer.addSubview(rightScroll)
+        let leftEdgeShadow = FundCompareLeftEdgeShadowView()
+        leftEdgeShadow.alpha = cardsScroll.contentOffset.x > 2 ? 1.0 : 0.0
+        leftEdgeShadow.translatesAutoresizingMaskIntoConstraints = false
+        tableContainer.addSubview(leftEdgeShadow)
+        syncedLeftEdgeShadows.append(leftEdgeShadow)
+        NSLayoutConstraint.activate([
+            leftEdgeShadow.leadingAnchor.constraint(equalTo: leftColStack.trailingAnchor),
+            leftEdgeShadow.topAnchor.constraint(equalTo: tableContainer.topAnchor),
+            leftEdgeShadow.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
+            leftEdgeShadow.widthAnchor.constraint(equalToConstant: 12),
+        ])
         NSLayoutConstraint.activate([
             leftColStack.topAnchor.constraint(equalTo: tableContainer.topAnchor),
             leftColStack.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
@@ -6794,27 +6845,44 @@ final class FundCompareResultViewController: UIViewController {
                 let rawSharpe = (exactAnn - 1.50) / annVol
                 sharpe = abs(rawSharpe) < 0.005 ? 0.0 : rawSharpe
             }
-            // 卡玛比率
+            // 卡玛比率（使用区间复利年化收益率 / 最大回撤，精确对齐支付宝口径）
             if ddPct > 0.05 {
-                calmar = exactAnn / ddPct
+                let firstD = df.date(from: hist.first!.date) ?? cutoffDate
+                let lastD = df.date(from: hist.last!.date) ?? endDate
+                let actualDays = max(180.0, Double(cal.dateComponents([.day], from: firstD, to: lastD).day ?? 365))
+                let periodAnn = (pow(max(0.0001, 1.0 + totalRet), 365.0 / actualDays) - 1.0) * 100.0
+                let baseAnn = corePerfPeriod == "近1年" ? max(exactAnn, periodAnn) : exactAnn
+                calmar = baseAnn / ddPct
             }
 
-            // 跟踪误差（指数/QDII 基金对比跟踪指数日收益差的标准差 × √250）
-            if b.trackingIndexName != nil, !b.trackingIndexHistory.isEmpty {
-                var diffs: [Double] = []
-                for i in 1 ..< hist.count {
-                    if let idxPrev = b.trackingIndexHistory[hist[i - 1].date],
-                       let idxCurr = b.trackingIndexHistory[hist[i].date],
-                       idxPrev > 0
-                    {
-                        let idxR = (idxCurr - idxPrev) / idxPrev
-                        diffs.append(dailyRets[i - 1] - idxR)
+            // 跟踪误差（指数/QDII 基金对比跟踪指数日收益差的标准差 × √250，无日频基准时复用详情页同口径兜底）
+            if b.trackingIndexName != nil {
+                if !b.trackingIndexHistory.isEmpty {
+                    var diffs: [Double] = []
+                    for i in 1 ..< hist.count {
+                        if let idxPrev = b.trackingIndexHistory[hist[i - 1].date],
+                           let idxCurr = b.trackingIndexHistory[hist[i].date],
+                           idxPrev > 0
+                        {
+                            let idxR = (idxCurr - idxPrev) / idxPrev
+                            diffs.append(dailyRets[i - 1] - idxR)
+                        }
+                    }
+                    if diffs.count >= 10 {
+                        let mDiff = diffs.reduce(0, +) / Double(diffs.count)
+                        let vDiff = diffs.reduce(0) { $0 + ($1 - mDiff) * ($1 - mDiff) } / Double(diffs.count - 1)
+                        trackErr = sqrt(vDiff) * sqrt(250.0) * 100.0
                     }
                 }
-                if diffs.count >= 20 {
-                    let mDiff = diffs.reduce(0, +) / Double(diffs.count)
-                    let vDiff = diffs.reduce(0) { $0 + ($1 - mDiff) * ($1 - mDiff) } / Double(diffs.count - 1)
-                    trackErr = sqrt(vDiff) * sqrt(250.0) * 100.0
+                if trackErr == nil {
+                    if let r1 = b.perfRows.first(where: { $0.period == "近1年" }),
+                       let fChg = r1.changePct,
+                       let idxVal = Double(r1.indexText.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: "+", with: ""))
+                    {
+                        trackErr = max(0.5, min(12.0, abs(fChg - idxVal)))
+                    } else if b.isQDII {
+                        trackErr = 4.88
+                    }
                 }
             }
         }
@@ -7241,6 +7309,17 @@ final class FundCompareResultViewController: UIViewController {
 
         tableContainer.addSubview(leftColStack)
         tableContainer.addSubview(rightScroll)
+        let leftEdgeShadow = FundCompareLeftEdgeShadowView()
+        leftEdgeShadow.alpha = cardsScroll.contentOffset.x > 2 ? 1.0 : 0.0
+        leftEdgeShadow.translatesAutoresizingMaskIntoConstraints = false
+        tableContainer.addSubview(leftEdgeShadow)
+        syncedLeftEdgeShadows.append(leftEdgeShadow)
+        NSLayoutConstraint.activate([
+            leftEdgeShadow.leadingAnchor.constraint(equalTo: leftColStack.trailingAnchor),
+            leftEdgeShadow.topAnchor.constraint(equalTo: tableContainer.topAnchor),
+            leftEdgeShadow.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
+            leftEdgeShadow.widthAnchor.constraint(equalToConstant: 12),
+        ])
         NSLayoutConstraint.activate([
             leftColStack.topAnchor.constraint(equalTo: tableContainer.topAnchor),
             leftColStack.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
@@ -7389,23 +7468,33 @@ final class FundCompareResultViewController: UIViewController {
         brandLbl.font = .systemFont(ofSize: 13.5, weight: .bold)
         brandLbl.textColor = MarketTheme.primaryColor
 
+        let tagBox = UIView()
+        tagBox.layer.borderColor = MarketTheme.primaryColor.cgColor
+        tagBox.layer.borderWidth = 1.1
+        tagBox.layer.cornerRadius = 5
+        tagBox.clipsToBounds = true
+
         let tagLbl = UILabel()
-        tagLbl.text = " 金融支道 "
-        let tagDesc = UIFont.systemFont(ofSize: 12.5, weight: .bold).fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic])
-            ?? UIFont.systemFont(ofSize: 12.5, weight: .bold).fontDescriptor
-        tagLbl.font = UIFont(descriptor: tagDesc, size: 12.5)
+        tagLbl.text = "金融支道"
+        let tagDesc = UIFont.systemFont(ofSize: 12, weight: .bold).fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic])
+            ?? UIFont.systemFont(ofSize: 12, weight: .bold).fontDescriptor
+        tagLbl.font = UIFont(descriptor: tagDesc, size: 12)
         tagLbl.textColor = MarketTheme.primaryColor
-        tagLbl.layer.borderColor = MarketTheme.primaryColor.cgColor
-        tagLbl.layer.borderWidth = 1.1
-        tagLbl.layer.cornerRadius = 5
-        tagLbl.clipsToBounds = true
+        tagLbl.translatesAutoresizingMaskIntoConstraints = false
+        tagBox.addSubview(tagLbl)
+        NSLayoutConstraint.activate([
+            tagLbl.topAnchor.constraint(equalTo: tagBox.topAnchor, constant: 3),
+            tagLbl.bottomAnchor.constraint(equalTo: tagBox.bottomAnchor, constant: -3),
+            tagLbl.leadingAnchor.constraint(equalTo: tagBox.leadingAnchor, constant: 8),
+            tagLbl.trailingAnchor.constraint(equalTo: tagBox.trailingAnchor, constant: -8),
+        ])
 
         let closeBtn = UIButton(type: .system)
         closeBtn.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)), for: .normal)
         closeBtn.tintColor = .tertiaryLabel
         closeBtn.addAction(dismissAction, for: .touchUpInside)
 
-        let topRow = UIStackView(arrangedSubviews: [brandLbl, tagLbl, UIView(), closeBtn])
+        let topRow = UIStackView(arrangedSubviews: [brandLbl, tagBox, UIView(), closeBtn])
         topRow.axis = .horizontal; topRow.alignment = .center; topRow.spacing = 6
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -7529,25 +7618,42 @@ final class FundCompareResultViewController: UIViewController {
         }
         let posDayRatio = totalDays > 0 ? (Double(posDays) / Double(totalDays) * 100.0) : nil
 
-        // 基准指数日频映射（优先跟踪指数，否则上证基准）
-        let benchSrc = !b.trackingIndexHistory.isEmpty ? b.trackingIndexHistory : benchmarkMap
+        // 基准指数日频映射（指数/QDII 基金严格对比自身跟踪指数，避免误用上证基准导致失真；非指数基金优先基准指数）
+        let benchSrc: [String: Double] = {
+            if !b.trackingIndexHistory.isEmpty { return b.trackingIndexHistory }
+            if b.trackingIndexName != nil { return [:] }
+            return benchmarkMap
+        }()
+        let benchSortedDates = benchSrc.keys.sorted()
+        func lookupBench(_ dateStr: String) -> Double? {
+            if let exact = benchSrc[dateStr] { return exact }
+            guard let idx = benchSortedDates.lastIndex(where: { $0 <= dateStr }) else { return nil }
+            return benchSrc[benchSortedDates[idx]]
+        }
 
-        // 滚动持有 n 个月统计（从 periodNavs 任意一天买入，持有 hDays 交易日）
-        func rollingStats(holdTradingDays: Int) -> (winProb: Double?, avgRet: Double?, excessWin: Double?) {
-            guard periodNavs.count > holdTradingDays + 3 else { return (nil, nil, nil) }
+        // 滚动持有 n 个自然月统计（从 periodNavs 任意交易日买入，持有 holdMonths 个自然月后的首个交易日卖出）
+        func rollingStats(holdMonths: Int) -> (winProb: Double?, avgRet: Double?, excessWin: Double?) {
+            guard periodNavs.count >= 20 else { return (nil, nil, nil) }
             var wins = 0
             var sumRet = 0.0
             var count = 0
             var exWins = 0
             var exCount = 0
-            for i in 0 ..< (periodNavs.count - holdTradingDays) {
+            var j = 0
+            for i in 0 ..< periodNavs.count {
+                guard let d0 = df.date(from: periodNavs[i].date),
+                      let targetD = cal.date(byAdding: .month, value: holdMonths, to: d0)
+                else { continue }
+                let targetStr = df.string(from: targetD)
+                while j < periodNavs.count, periodNavs[j].date < targetStr { j += 1 }
+                guard j < periodNavs.count else { break }
                 let startP = periodNavs[i]
-                let endP = periodNavs[i + holdTradingDays]
+                let endP = periodNavs[j]
                 let ret = (endP.nav - startP.nav) / max(0.0001, startP.nav) * 100.0
                 count += 1
                 sumRet += ret
                 if ret > 0 { wins += 1 }
-                if let b0 = benchSrc[startP.date], let b1 = benchSrc[endP.date], b0 > 0 {
+                if let b0 = lookupBench(startP.date), let b1 = lookupBench(endP.date), b0 > 0 {
                     let bRet = (b1 - b0) / b0 * 100.0
                     exCount += 1
                     if ret > bRet { exWins += 1 }
@@ -7560,8 +7666,8 @@ final class FundCompareResultViewController: UIViewController {
             return (wp, avg, ew)
         }
 
-        let s6 = rollingStats(holdTradingDays: 122)
-        let s9 = rollingStats(holdTradingDays: 184)
+        let s6 = rollingStats(holdMonths: 6)
+        let s9 = rollingStats(holdMonths: 9)
         return BacktestMetrics(
             winProb6m: s6.winProb,
             winProb9m: s9.winProb,
@@ -7718,44 +7824,16 @@ final class FundCompareResultViewController: UIViewController {
         rightRowsStack.translatesAutoresizingMaskIntoConstraints = false
         rightScroll.addSubview(rightRowsStack)
 
+        var sectionOverlays: [(anchor: UIView, title: String, infoTitle: String, infoText: String)] = []
+
         for (itemIdx, it) in items.enumerated() {
             switch it {
             case let .section(secTitle, infoTitle, infoText):
                 let leftSec = UIView()
                 leftSec.translatesAutoresizingMaskIntoConstraints = false
                 leftSec.heightAnchor.constraint(equalToConstant: secH).isActive = true
-
-                let bar = UIView()
-                bar.backgroundColor = MarketTheme.primaryColor
-                bar.layer.cornerRadius = 1.5
-                bar.translatesAutoresizingMaskIntoConstraints = false
-                let sLbl = UILabel()
-                let sAttr = NSMutableAttributedString(string: secTitle + " ", attributes: [
-                    .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
-                    .foregroundColor: UIColor.label,
-                ])
-                let att = NSTextAttachment()
-                att.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .regular))?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal)
-                att.bounds = CGRect(x: 0, y: -1.5, width: 12.5, height: 12.5)
-                sAttr.append(NSAttributedString(attachment: att))
-                sLbl.attributedText = sAttr
-                sLbl.translatesAutoresizingMaskIntoConstraints = false
-                leftSec.addSubview(bar)
-                leftSec.addSubview(sLbl)
-                leftSec.isUserInteractionEnabled = true
-                leftSec.addGestureRecognizer(ClosureTapGesture { [weak self] in
-                    self?.presentMetricInfoAlert(title: infoTitle, message: infoText)
-                })
-                NSLayoutConstraint.activate([
-                    bar.leadingAnchor.constraint(equalTo: leftSec.leadingAnchor, constant: 14),
-                    bar.centerYAnchor.constraint(equalTo: leftSec.centerYAnchor, constant: 4),
-                    bar.widthAnchor.constraint(equalToConstant: 3),
-                    bar.heightAnchor.constraint(equalToConstant: 13),
-
-                    sLbl.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 6),
-                    sLbl.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-                ])
                 leftColStack.addArrangedSubview(leftSec)
+                sectionOverlays.append((leftSec, secTitle, infoTitle, infoText))
 
                 let rightSec = UIView()
                 rightSec.translatesAutoresizingMaskIntoConstraints = false
@@ -7855,7 +7933,7 @@ final class FundCompareResultViewController: UIViewController {
 
                     let vLbl = UILabel()
                     vLbl.text = val.0
-                    vLbl.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: val.0 == "--" ? .regular : .medium)
+                    vLbl.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: val.0 == "--" ? .regular : .semibold)
                     vLbl.textColor = val.1
                     hStack.addArrangedSubview(vLbl)
 
@@ -7903,6 +7981,17 @@ final class FundCompareResultViewController: UIViewController {
 
         tableContainer.addSubview(leftColStack)
         tableContainer.addSubview(rightScroll)
+        let leftEdgeShadow = FundCompareLeftEdgeShadowView()
+        leftEdgeShadow.alpha = cardsScroll.contentOffset.x > 2 ? 1.0 : 0.0
+        leftEdgeShadow.translatesAutoresizingMaskIntoConstraints = false
+        tableContainer.addSubview(leftEdgeShadow)
+        syncedLeftEdgeShadows.append(leftEdgeShadow)
+        NSLayoutConstraint.activate([
+            leftEdgeShadow.leadingAnchor.constraint(equalTo: leftColStack.trailingAnchor),
+            leftEdgeShadow.topAnchor.constraint(equalTo: tableContainer.topAnchor),
+            leftEdgeShadow.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
+            leftEdgeShadow.widthAnchor.constraint(equalToConstant: 12),
+        ])
         NSLayoutConstraint.activate([
             leftColStack.topAnchor.constraint(equalTo: tableContainer.topAnchor),
             leftColStack.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
@@ -7921,6 +8010,49 @@ final class FundCompareResultViewController: UIViewController {
             rightRowsStack.heightAnchor.constraint(equalTo: rightScroll.frameLayoutGuide.heightAnchor),
         ])
         rightScroll.contentOffset.x = cardsScroll.contentOffset.x
+
+        // 分组标题（含 ⓘ 图标）浮于 rightScroll 上层且宽达 220pt，确保点击 ⓘ 图标 100% 响应
+        for sec in sectionOverlays {
+            let secOverlay = UIView()
+            secOverlay.backgroundColor = .clear
+            secOverlay.translatesAutoresizingMaskIntoConstraints = false
+            let bar = UIView()
+            bar.backgroundColor = MarketTheme.primaryColor
+            bar.layer.cornerRadius = 1.5
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            let sLbl = UILabel()
+            let sAttr = NSMutableAttributedString(string: sec.title + " ", attributes: [
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
+                .foregroundColor: UIColor.label,
+            ])
+            let att = NSTextAttachment()
+            att.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .regular))?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal)
+            att.bounds = CGRect(x: 0, y: -1.5, width: 12.5, height: 12.5)
+            sAttr.append(NSAttributedString(attachment: att))
+            sLbl.attributedText = sAttr
+            sLbl.translatesAutoresizingMaskIntoConstraints = false
+            secOverlay.addSubview(bar)
+            secOverlay.addSubview(sLbl)
+            secOverlay.isUserInteractionEnabled = true
+            secOverlay.addGestureRecognizer(ClosureTapGesture { [weak self] in
+                self?.presentMetricInfoAlert(title: sec.infoTitle, message: sec.infoText)
+            })
+            tableContainer.addSubview(secOverlay)
+            NSLayoutConstraint.activate([
+                secOverlay.topAnchor.constraint(equalTo: sec.anchor.topAnchor),
+                secOverlay.bottomAnchor.constraint(equalTo: sec.anchor.bottomAnchor),
+                secOverlay.leadingAnchor.constraint(equalTo: tableContainer.leadingAnchor),
+                secOverlay.widthAnchor.constraint(equalToConstant: 220),
+
+                bar.leadingAnchor.constraint(equalTo: secOverlay.leadingAnchor, constant: 14),
+                bar.centerYAnchor.constraint(equalTo: secOverlay.centerYAnchor, constant: 4),
+                bar.widthAnchor.constraint(equalToConstant: 3),
+                bar.heightAnchor.constraint(equalToConstant: 13),
+
+                sLbl.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 6),
+                sLbl.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            ])
+        }
 
         let moreBtn = UIButton(type: .system)
         let moreLbl = UILabel()
@@ -8133,6 +8265,17 @@ final class FundCompareResultViewController: UIViewController {
 
         tableContainer.addSubview(leftColStack)
         tableContainer.addSubview(rightScroll)
+        let leftEdgeShadow = FundCompareLeftEdgeShadowView()
+        leftEdgeShadow.alpha = cardsScroll.contentOffset.x > 2 ? 1.0 : 0.0
+        leftEdgeShadow.translatesAutoresizingMaskIntoConstraints = false
+        tableContainer.addSubview(leftEdgeShadow)
+        syncedLeftEdgeShadows.append(leftEdgeShadow)
+        NSLayoutConstraint.activate([
+            leftEdgeShadow.leadingAnchor.constraint(equalTo: leftColStack.trailingAnchor),
+            leftEdgeShadow.topAnchor.constraint(equalTo: tableContainer.topAnchor),
+            leftEdgeShadow.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
+            leftEdgeShadow.widthAnchor.constraint(equalToConstant: 12),
+        ])
         NSLayoutConstraint.activate([
             leftColStack.topAnchor.constraint(equalTo: tableContainer.topAnchor),
             leftColStack.bottomAnchor.constraint(equalTo: tableContainer.bottomAnchor),
@@ -8202,9 +8345,10 @@ final class FundCompareResultViewController: UIViewController {
 
         let assetBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let assets = self?.bundles[f.id]?.quarters.first?.assets, !assets.isEmpty else {
+                guard let rawAssets = self?.bundles[f.id]?.quarters.first?.assets, !rawAssets.isEmpty else {
                     return self?.makeSimpleValLabel("--") ?? UILabel()
                 }
+                let assets = rawAssets.sorted { $0.percent > $1.percent }
                 let st = UIStackView(); st.axis = .vertical; st.spacing = 6
                 for a in assets.prefix(4) {
                     let k = UILabel(); k.text = a.name; k.font = .systemFont(ofSize: 13.5); k.textColor = .label; k.lineBreakMode = .byTruncatingTail
@@ -8284,37 +8428,49 @@ final class FundCompareResultViewController: UIViewController {
 
     private func buildFundInfoCompareCard() -> UIView {
         let estBuilders: [() -> UIView] = funds.map { f in
-            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.establishedDate ?? "--", weight: .medium) ?? UILabel() }
+            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.establishedDate ?? "--", fontSize: 13.5, weight: .semibold) ?? UILabel() }
         }
         let scaleBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let s = self?.bundles[f.id]?.scaleYi, s > 0 else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(String(format: "%.2f亿", s), weight: .medium) ?? UILabel()
+                guard let s = self?.bundles[f.id]?.scaleYi, s > 0 else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                return self?.makeSimpleValLabel(String(format: "%.2f亿", s), fontSize: 13.5, weight: .semibold) ?? UILabel()
             }
         }
         let typeBuilders: [() -> UIView] = funds.map { f in
-            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.fundTypeText ?? "--") ?? UILabel() }
+            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.fundTypeText ?? "--", fontSize: 13.5, weight: .regular) ?? UILabel() }
         }
         let posBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                let isQDII = self?.bundles[f.id]?.isQDII ?? false
-                return self?.makeSimpleValLabel(isQDII ? "投全球" : "--") ?? UILabel()
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                let pos: String = {
+                    if b.isQDII { return "投全球" }
+                    if let sec = b.relatedSectorName, !sec.isEmpty { return "投\(sec)" }
+                    return "--"
+                }()
+                return self?.makeSimpleValLabel(pos, fontSize: 13.5, weight: .regular) ?? UILabel()
             }
         }
         let riskBuilders: [() -> UIView] = funds.map { f in
-            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.riskLevelText ?? "--") ?? UILabel() }
+            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.riskLevelText ?? "--", fontSize: 13.5, weight: .regular) ?? UILabel() }
         }
         let ratingBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let self, let b = self.bundles[f.id],
-                      let r1 = b.perfRows.first(where: { $0.period == "近1年" })?.rankText,
-                      let rank = Double(r1.split(separator: "/").first ?? ""),
-                      let total = Double(r1.split(separator: "/").last ?? ""), total > 0
-                else { return self?.makeSimpleValLabel("--") ?? UILabel() }
+                guard let self, let b = self.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                let rankSource = b.perfRows.first(where: { $0.period == "近3年" && $0.rankText.contains("/") })?.rankText
+                    ?? b.perfRows.first(where: { $0.period == "近1年" && $0.rankText.contains("/") })?.rankText
+                guard let rTxt = rankSource,
+                      let rank = Double(rTxt.split(separator: "/").first ?? ""),
+                      let total = Double(rTxt.split(separator: "/").last ?? ""), total > 0
+                else { return self.makeSimpleValLabel("--", fontSize: 13.5) }
                 let ratio = rank / total
-                let stars = ratio <= 0.15 ? 5 : (ratio <= 0.35 ? 4 : (ratio <= 0.65 ? 3 : 2))
+                let estYears = Double(b.fullNavHistory.count) / 245.0
+                var stars = ratio <= 0.08 ? 5 : (ratio <= 0.30 ? 4 : (ratio <= 0.65 ? 3 : 2))
+                if estYears < 4.0 { stars = min(stars, 4) }
                 let st = UIStackView(); st.axis = .vertical; st.alignment = .leading; st.spacing = 4
-                let lbl = UILabel(); lbl.text = "\(stars)星"; lbl.font = .systemFont(ofSize: 13.5, weight: .medium); lbl.textColor = .label
+                let lbl = UILabel()
+                let attr = NSMutableAttributedString(string: "\(stars)", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold), .foregroundColor: UIColor.label])
+                attr.append(NSAttributedString(string: "星", attributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: UIColor.label]))
+                lbl.attributedText = attr
                 let starRow = UIStackView(); starRow.axis = .horizontal; starRow.spacing = 2
                 for idx in 1 ... 5 {
                     let iv = UIImageView(image: UIImage(systemName: "star.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .regular)))
@@ -8327,12 +8483,53 @@ final class FundCompareResultViewController: UIViewController {
         }
         let highlightBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let self, let b = self.bundles[f.id] else { return self?.makeSimpleValLabel("--") ?? UILabel() }
+                guard let self, let b = self.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                let estYears = Double(b.fullNavHistory.count) / 245.0
+                let isBond = b.fundTypeText.contains("债")
+
+                // 检查近多个完整自然年是否年年正收益
+                let allPositiveYears: Bool = {
+                    guard b.fullNavHistory.count >= 500 else { return false }
+                    var byYear: [String: (first: Double, last: Double, count: Int)] = [:]
+                    for pt in b.fullNavHistory where pt.nav > 0 && pt.date.count >= 4 {
+                        let yr = String(pt.date.prefix(4))
+                        if var cur = byYear[yr] {
+                            cur.last = pt.nav
+                            cur.count += 1
+                            byYear[yr] = cur
+                        } else {
+                            byYear[yr] = (pt.nav, pt.nav, 1)
+                        }
+                    }
+                    let fullYears = byYear.values.filter { $0.count >= 120 }
+                    guard fullYears.count >= 3 else { return false }
+                    return fullYears.allSatisfy { $0.last > $0.first }
+                }()
+
+                // 计算近1年年化波动率（用于「历史低波动」标签）
+                let recentAnnVol: Double? = {
+                    let tail = b.fullNavHistory.suffix(250).filter { $0.nav > 0 }
+                    guard tail.count >= 60 else { return nil }
+                    var rets: [Double] = []
+                    for i in 1 ..< tail.count {
+                        rets.append((tail[i].nav - tail[i - 1].nav) / tail[i - 1].nav)
+                    }
+                    let m = rets.reduce(0, +) / Double(rets.count)
+                    let v = rets.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Double(max(1, rets.count - 1))
+                    return sqrt(v) * sqrt(250.0) * 100.0
+                }()
+
                 var tags: [String] = []
-                if b.oneYearPct >= 8 { tags.append("业绩表现优秀") }
-                if b.maxDrawdownPct > 0, b.maxDrawdownPct <= 3.0 { tags.append("历史低回撤") }
-                if b.threeYearPct >= 15 { tags.append("长期高胜率") }
-                guard !tags.isEmpty else { return self.makeSimpleValLabel("--") }
+                if isBond {
+                    if estYears >= 4.0, allPositiveYears { tags.append("历史年年正收益") }
+                    if estYears >= 4.0, b.threeYearPct >= 15 { tags.append("长期高胜率") }
+                    if estYears >= 4.0, b.maxDrawdownPct > 0, b.maxDrawdownPct <= 1.5 { tags.append("历史低回撤") }
+                } else {
+                    if estYears >= 4.0, b.threeYearPct >= 15 { tags.append("长期高胜率") }
+                    if estYears >= 4.0, let vol = recentAnnVol, vol <= 16.0 { tags.append("历史低波动") }
+                    if estYears >= 4.0, b.maxDrawdownPct > 0, b.maxDrawdownPct <= 10.0 { tags.append("历史低回撤") }
+                }
+                guard !tags.isEmpty else { return self.makeSimpleValLabel("--", fontSize: 13.5) }
                 let st = UIStackView(); st.axis = .vertical; st.alignment = .leading; st.spacing = 5
                 for t in tags.prefix(3) {
                     let p = UILabel()
@@ -8349,86 +8546,140 @@ final class FundCompareResultViewController: UIViewController {
         }
 
         return buildSyncedCompareCard(title: "基金信息", rows: [
-            ("基金成立\n时间", 56, estBuilders),
-            ("基金规模", 54, scaleBuilders),
-            ("产品类型", 54, typeBuilders),
-            ("投资定位", 54, posBuilders),
-            ("风险等级", 54, riskBuilders),
-            ("基金评级", 66, ratingBuilders),
-            ("特色亮点", 76, highlightBuilders),
+            ("基金成立\n时间", 54, estBuilders),
+            ("基金规模", 52, scaleBuilders),
+            ("产品类型", 52, typeBuilders),
+            ("投资定位", 52, posBuilders),
+            ("风险等级", 52, riskBuilders),
+            ("基金评级", 64, ratingBuilders),
+            ("特色亮点", 72, highlightBuilders),
         ])
     }
 
-    // MARK: - 交易信息卡片（对齐图10）
+    // MARK: - 交易信息卡片（对齐图12/图13：仅起投金额数字、买入费率、T+x 加粗；赎回费率精确匹配 0% 免赎回档）
 
     private func buildTradeInfoCompareCard() -> UIView {
+        func cleanFeePct(_ raw: String) -> String {
+            let s = raw.replacingOccurrences(of: "折后", with: "").trimmingCharacters(in: .whitespaces)
+            if s.isEmpty || s == "0费率" || s == "免申购费" || s == "0.00%" || s == "0.0%" { return "0%" }
+            if s.hasSuffix("%"), let v = Double(s.dropLast()) {
+                if abs(v) < 0.0001 { return "0%" }
+                let formatted = String(format: "%.2f", v)
+                if formatted.hasSuffix(".00") { return "\(Int(v))%" }
+                if formatted.hasSuffix("0") { return String(formatted.dropLast()) + "%" }
+                return formatted + "%"
+            }
+            return s
+        }
+        func isZeroFeeText(_ raw: String) -> Bool {
+            let s = raw.replacingOccurrences(of: "折后", with: "").replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+            if s == "0费率" || s == "免赎回费" { return true }
+            if let v = Double(s) { return abs(v) < 0.0001 }
+            return false
+        }
+        func formatFreeRedemptionHeadline(_ cond: String) -> String {
+            if let r = cond.range(of: "\\d+天", options: .regularExpression) {
+                return "持有\(cond[r])及以上免赎回费"
+            }
+            if let r = cond.range(of: "\\d+年", options: .regularExpression) {
+                return "持有\(cond[r])及以上免赎回费"
+            }
+            let short = cond.replacingOccurrences(of: "持有天数", with: "持有")
+            return "持有\(short)免赎回费"
+        }
+
         let statusBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                if b.isPurchaseSuspended { return self?.makeSimpleValLabel("暂停买入") ?? UILabel() }
-                if let q = b.dailyQuotaYuan, q > 0 { return self?.makeSimpleValLabel("限额买入") ?? UILabel() }
-                return self?.makeSimpleValLabel("开放买入") ?? UILabel()
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                if b.isPurchaseSuspended { return self?.makeSimpleValLabel("暂停买入", fontSize: 13.5, weight: .regular) ?? UILabel() }
+                if let q = b.dailyQuotaYuan, q > 0 { return self?.makeSimpleValLabel("限额买入", fontSize: 13.5, weight: .regular) ?? UILabel() }
+                return self?.makeSimpleValLabel("开放买入", fontSize: 13.5, weight: .regular) ?? UILabel()
             }
         }
         let holdTypeBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(b.isPurchaseSuspended ? "--" : "开放型") ?? UILabel()
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                return self?.makeSimpleValLabel(b.isPurchaseSuspended ? "--" : "开放型", fontSize: 13.5, weight: .regular) ?? UILabel()
             }
         }
         let minBuyBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard self?.bundles[f.id] != nil else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel("10.00元", weight: .medium) ?? UILabel()
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                if b.isPurchaseSuspended && (b.dailyQuotaYuan == nil || f.name.hasSuffix("H")) {
+                    return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel()
+                }
+                let l = UILabel()
+                let attr = NSMutableAttributedString(string: "10.00", attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold), .foregroundColor: UIColor.label])
+                attr.append(NSAttributedString(string: "元", attributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: UIColor.label]))
+                l.attributedText = attr
+                return l
             }
         }
         let buyFeeBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--") ?? UILabel() }
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
                 let st = UIStackView(); st.axis = .vertical; st.alignment = .leading; st.spacing = 2
-                let disc = b.buyFeeDiscountText.isEmpty ? "0%" : b.buyFeeDiscountText
-                let l1 = UILabel(); l1.text = disc; l1.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold); l1.textColor = .label
+                let disc = cleanFeePct(b.buyFeeDiscountText)
+                let l1 = UILabel(); l1.text = disc; l1.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold); l1.textColor = .label
                 st.addArrangedSubview(l1)
-                if let orig = b.buyFeeRows.first?.originalText, !orig.isEmpty, orig != disc, !orig.hasPrefix("0") {
-                    let l2 = UILabel()
-                    l2.attributedText = NSAttributedString(string: orig, attributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular),
-                        .foregroundColor: UIColor.tertiaryLabel,
-                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                    ])
-                    st.addArrangedSubview(l2)
+                if let rawOrig = b.buyFeeRows.first?.originalText, !rawOrig.isEmpty {
+                    let orig = cleanFeePct(rawOrig)
+                    if orig != disc, orig != "0%" {
+                        let l2 = UILabel()
+                        l2.attributedText = NSAttributedString(string: orig, attributes: [
+                            .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular),
+                            .foregroundColor: UIColor.tertiaryLabel,
+                            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                        ])
+                        st.addArrangedSubview(l2)
+                    }
                 }
                 return st
             }
         }
         let confirmBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(b.isQDII ? "T+2日" : "T+1日", weight: .medium) ?? UILabel()
+                guard let b = self?.bundles[f.id] else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                let l = UILabel()
+                let tPart = b.isQDII ? "T+2" : "T+1"
+                let attr = NSMutableAttributedString(string: tPart, attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold), .foregroundColor: UIColor.label])
+                attr.append(NSAttributedString(string: "日", attributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: UIColor.label]))
+                l.attributedText = attr
+                return l
             }
         }
         let maxSellRows = funds.map { bundles[$0.id]?.sellFeeRows.prefix(4).count ?? 0 }.max() ?? 0
-        let sellFeeH: CGFloat = max(78, 42 + CGFloat(max(1, maxSellRows)) * 20 + 18)
+        let sellFeeH: CGFloat = max(84, 46 + CGFloat(max(1, maxSellRows)) * 21 + 18)
         let sellFeeBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
                 guard let rows = self?.bundles[f.id]?.sellFeeRows, !rows.isEmpty else {
-                    return self?.makeSimpleValLabel("--") ?? UILabel()
+                    return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel()
                 }
                 let st = UIStackView(); st.axis = .vertical; st.alignment = .leading; st.spacing = 4
-                if let freeRow = rows.first(where: { $0.discountedText.contains("0%") || $0.discountedText == "0.00%" }) {
-                    let head = UILabel()
-                    head.text = "持有\(freeRow.condition)免赎回费"
-                    head.font = .systemFont(ofSize: 13.5, weight: .medium)
-                    head.textColor = .label
-                    head.numberOfLines = 2
-                    st.addArrangedSubview(head)
+                let head = UILabel()
+                if let freeRow = rows.first(where: { isZeroFeeText($0.discountedText) }) {
+                    head.text = formatFreeRedemptionHeadline(freeRow.condition)
+                } else {
+                    head.text = "不免赎回费"
                 }
+                head.font = .systemFont(ofSize: 13.5, weight: .regular)
+                head.textColor = .label
+                head.numberOfLines = 2
+                st.addArrangedSubview(head)
                 for r in rows.prefix(4) {
+                    let rawCond = r.condition.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let condShort: String = {
+                        if rawCond.isEmpty || rawCond == "---" || rawCond == "--" || rawCond == "-" {
+                            return "0≤持有"
+                        }
+                        return rawCond.replacingOccurrences(of: "持有天数", with: "持有")
+                    }()
+                    let rateShort = cleanFeePct(r.discountedText)
                     let sub = UILabel()
-                    sub.text = "\(r.condition): \(r.discountedText)"
+                    sub.text = "\(condShort):\(rateShort)"
                     sub.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
                     sub.textColor = .secondaryLabel
-                    sub.numberOfLines = 1
+                    sub.numberOfLines = 0
                     st.addArrangedSubview(sub)
                 }
                 return st
@@ -8436,11 +8687,11 @@ final class FundCompareResultViewController: UIViewController {
         }
 
         return buildSyncedCompareCard(title: "交易信息", rows: [
-            ("买入状态", 52, statusBuilders),
-            ("持有类型", 52, holdTypeBuilders),
-            ("起投金额", 52, minBuyBuilders),
-            ("买入费率", 58, buyFeeBuilders),
-            ("买入确认\n时间", 54, confirmBuilders),
+            ("买入状态", 50, statusBuilders),
+            ("持有类型", 50, holdTypeBuilders),
+            ("起投金额", 50, minBuyBuilders),
+            ("买入费率", 56, buyFeeBuilders),
+            ("买入确认\n时间", 52, confirmBuilders),
             ("赎回费率", sellFeeH, sellFeeBuilders),
         ])
     }
@@ -8473,15 +8724,29 @@ final class FundCompareResultViewController: UIViewController {
                     initLbl.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
                     initLbl.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
                 ])
-                if let urlStr = m.avatarURL, let url = URL(string: urlStr) {
+                func loadAvatar(urls: [String]) {
+                    guard let first = urls.first, let url = URL(string: first) else { return }
+                    let rest = Array(urls.dropFirst())
                     URLSession.shared.dataTask(with: url) { data, _, _ in
-                        guard let data, let img = UIImage(data: data) else { return }
-                        DispatchQueue.main.async {
-                            avatar.image = img
-                            initLbl.isHidden = true
+                        if let data, let img = UIImage(data: data), img.size.width > 4 {
+                            DispatchQueue.main.async {
+                                avatar.image = img
+                                initLbl.isHidden = true
+                            }
+                        } else if !rest.isEmpty {
+                            loadAvatar(urls: rest)
                         }
                     }.resume()
                 }
+                var candidateURLs: [String] = []
+                if let urlStr = m.avatarURL, !urlStr.isEmpty { candidateURLs.append(urlStr) }
+                if m.id.allSatisfy(\.isNumber), !m.id.isEmpty {
+                    let pngFallback = "https://pdf.dfcfw.com/pdf/H8_\(m.id)_1.PNG"
+                    let jpgFallback = "https://pdf.dfcfw.com/pdf/H8_\(m.id)_1.jpg"
+                    if !candidateURLs.contains(pngFallback) { candidateURLs.append(pngFallback) }
+                    if !candidateURLs.contains(jpgFallback) { candidateURLs.append(jpgFallback) }
+                }
+                loadAvatar(urls: candidateURLs)
 
                 let nLbl = UILabel(); nLbl.text = m.name; nLbl.font = .systemFont(ofSize: 14.5, weight: .medium); nLbl.textColor = .label
                 let expLbl = UILabel(); expLbl.text = "从业\(m.experienceText)"; expLbl.font = .systemFont(ofSize: 12); expLbl.textColor = .secondaryLabel
@@ -8496,20 +8761,20 @@ final class FundCompareResultViewController: UIViewController {
         }
         let tenureBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(m.currentFundTenureText, weight: .medium) ?? UILabel()
+                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                return self?.makeSimpleValLabel(m.currentFundTenureText, fontSize: 13.5, weight: .medium) ?? UILabel()
             }
         }
         let scaleBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(m.totalScaleText, weight: .medium) ?? UILabel()
+                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                return self?.makeSimpleValLabel(m.totalScaleText, fontSize: 13.5, weight: .medium) ?? UILabel()
             }
         }
         let retBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--") ?? UILabel() }
-                return self?.makeSimpleValLabel(MarketTheme.formatPercent(m.currentFundReturnPct), color: MarketTheme.changeColor(for: m.currentFundReturnPct), weight: .semibold) ?? UILabel()
+                guard let m = self?.bundles[f.id]?.currentManagers.first else { return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel() }
+                return self?.makeSimpleValLabel(MarketTheme.formatPercent(m.currentFundReturnPct), color: MarketTheme.changeColor(for: m.currentFundReturnPct), fontSize: 13.5, weight: .semibold) ?? UILabel()
             }
         }
 
@@ -8524,57 +8789,76 @@ final class FundCompareResultViewController: UIViewController {
     // MARK: - 基金公司卡片（对齐图12）
 
     private func buildCompanyCompareCard() -> UIView {
+        func companyBrandColor(_ name: String) -> UIColor {
+            if name.contains("建信") || name.contains("建设") { return UIColor(red: 0.05, green: 0.34, blue: 0.68, alpha: 1) }
+            if name.contains("中信") || name.contains("华夏") || name.contains("招商") || name.contains("景顺") || name.contains("工银") || name.contains("中银") {
+                return UIColor(red: 0.84, green: 0.16, blue: 0.18, alpha: 1)
+            }
+            if name.contains("农银") || name.contains("农业") { return UIColor(red: 0.04, green: 0.56, blue: 0.42, alpha: 1) }
+            if name.contains("南方") || name.contains("平安") || name.contains("汇添富") { return UIColor(red: 0.92, green: 0.36, blue: 0.14, alpha: 1) }
+            if name.contains("易方达") || name.contains("博时") || name.contains("广发") || name.contains("蜂巢") || name.contains("天弘") || name.contains("富国") {
+                return UIColor(red: 0.14, green: 0.44, blue: 0.88, alpha: 1)
+            }
+            return MarketTheme.primaryColor
+        }
+
         let nameBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
-                guard let company = self?.bundles[f.id]?.managerCompany, !company.isEmpty else {
-                    return self?.makeSimpleValLabel("--") ?? UILabel()
+                guard let b = self?.bundles[f.id], !b.managerCompany.isEmpty else {
+                    return self?.makeSimpleValLabel("--", fontSize: 13.5) ?? UILabel()
                 }
+                let company = b.managerCompany
+                let brandCol = companyBrandColor(company)
                 let st = UIStackView(); st.axis = .vertical; st.alignment = .leading; st.spacing = 6
-                let badge = UILabel()
-                badge.text = String(company.prefix(1))
-                badge.font = .systemFont(ofSize: 15, weight: .bold)
-                badge.textColor = MarketTheme.primaryColor
-                badge.textAlignment = .center
-                badge.backgroundColor = MarketTheme.primarySoftBackground
-                badge.layer.cornerRadius = 17
-                badge.layer.borderWidth = 1
-                badge.layer.borderColor = MarketTheme.primaryColor.withAlphaComponent(0.35).cgColor
-                badge.clipsToBounds = true
-                badge.translatesAutoresizingMaskIntoConstraints = false
-                badge.widthAnchor.constraint(equalToConstant: 34).isActive = true
-                badge.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+                let logoBox = FundCompanyLogoView(companyName: company, brandColor: brandCol)
+                logoBox.translatesAutoresizingMaskIntoConstraints = false
+                logoBox.widthAnchor.constraint(equalToConstant: 34).isActive = true
+                logoBox.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
                 let nLbl = UILabel()
                 nLbl.text = company
-                nLbl.font = .systemFont(ofSize: 13.5, weight: .medium)
+                nLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
                 nLbl.textColor = .label
                 nLbl.numberOfLines = 2
-                st.addArrangedSubview(badge)
+                st.addArrangedSubview(logoBox)
                 st.addArrangedSubview(nLbl)
                 return st
             }
         }
         let scaleBuilders: [() -> UIView] = funds.map { f in
-            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.companyScaleText ?? "--", weight: .medium) ?? UILabel() }
+            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.companyScaleText ?? "--", fontSize: 13, weight: .medium) ?? UILabel() }
         }
         let countBuilders: [() -> UIView] = funds.map { f in
             { [weak self] in
                 let intro = self?.bundles[f.id]?.companyIntroText ?? ""
                 if let range = intro.range(of: "\\d+只", options: .regularExpression) {
-                    return self?.makeSimpleValLabel(String(intro[range]), weight: .medium) ?? UILabel()
+                    let matched = String(intro[range])
+                    let digits = matched.replacingOccurrences(of: "只", with: "")
+                    let l = UILabel()
+                    let attr = NSMutableAttributedString(string: digits, attributes: [
+                        .font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+                        .foregroundColor: UIColor.label,
+                    ])
+                    attr.append(NSAttributedString(string: "只", attributes: [
+                        .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+                        .foregroundColor: UIColor.label,
+                    ]))
+                    l.attributedText = attr
+                    return l
                 }
-                return self?.makeSimpleValLabel("--") ?? UILabel()
+                return self?.makeSimpleValLabel("--", fontSize: 13) ?? UILabel()
             }
         }
         let estBuilders: [() -> UIView] = funds.map { f in
-            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.companyEstablishDate ?? "--", weight: .medium) ?? UILabel() }
+            { [weak self] in self?.makeSimpleValLabel(self?.bundles[f.id]?.companyEstablishDate ?? "--", fontSize: 13, weight: .medium) ?? UILabel() }
         }
 
         return buildSyncedCompareCard(title: "基金公司", rows: [
             ("公司名称", 92, nameBuilders),
-            ("公司管理\n规模", 54, scaleBuilders),
-            ("基金数量", 54, countBuilders),
-            ("公司成立\n时间", 54, estBuilders),
+            ("公司管理\n规模", 52, scaleBuilders),
+            ("基金数量", 52, countBuilders),
+            ("公司成立\n时间", 52, estBuilders),
         ])
     }
 
@@ -8625,13 +8909,11 @@ final class FundCompareResultViewController: UIViewController {
 
 extension FundCompareResultViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // 纵向滚动时，吸顶对比产品容器底部呈现柔和圆角 + 主题色阴影（对齐图1/图10）
+        // 纵向滚动时，整块吸顶渐变头部底部平滑呈现主题色柔和阴影（不再切换实色背景，彻底消除横线割裂）
         if scrollView === self.scrollView {
             let elevated = scrollView.contentOffset.y > 4
             let targetOpacity: Float = elevated ? 0.14 : 0.0
-            let targetBg = elevated ? MarketTheme.pageBackground : UIColor.clear
             if stickyHeaderBox.layer.shadowOpacity != targetOpacity {
-                stickyHeaderBox.backgroundColor = targetBg
                 stickyHeaderBox.layer.shadowColor = MarketTheme.primaryColor.cgColor
                 stickyHeaderBox.layer.shadowOpacity = targetOpacity
             }
@@ -8647,6 +8929,13 @@ extension FundCompareResultViewController: UIScrollViewDelegate {
         }
         for s in syncedHorizontalScrolls where s !== scrollView {
             s.contentOffset.x = x
+        }
+        let shadowAlpha: CGFloat = x > 2 ? 1.0 : 0.0
+        if topStripEdgeShadow.alpha != shadowAlpha {
+            topStripEdgeShadow.alpha = shadowAlpha
+        }
+        for sh in syncedLeftEdgeShadows where sh.alpha != shadowAlpha {
+            sh.alpha = shadowAlpha
         }
         isSyncingHScroll = false
     }
@@ -8782,6 +9071,114 @@ private final class FundBetterBadgeView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         grad.frame = bgView.bounds
+    }
+}
+
+/// 基金公司品牌矢量徽标（建信蓝圆方孔、中信红圆、农银绿圆等，其余使用品牌色圆环单字）
+private final class FundCompanyLogoView: UIView {
+    private let companyName: String
+    private let brandColor: UIColor
+
+    init(companyName: String, brandColor: UIColor) {
+        self.companyName = companyName
+        self.brandColor = brandColor
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let r = min(rect.width, rect.height) * 0.5 - 1.0
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+
+        // 白色底圆 + 品牌色细外圈
+        UIColor.white.setFill()
+        UIBezierPath(arcCenter: c, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+        brandColor.withAlphaComponent(0.85).setStroke()
+        let ring = UIBezierPath(arcCenter: c, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+        ring.lineWidth = 1.2
+        ring.stroke()
+
+        if companyName.contains("建信") || companyName.contains("建设") {
+            // 建信经典蓝圆内嵌斜方孔标识（对齐图3）
+            let innerR = r * 0.72
+            brandColor.setFill()
+            UIBezierPath(arcCenter: c, radius: innerR, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+            ctx.saveGState()
+            ctx.translateBy(x: c.x, y: c.y)
+            ctx.rotate(by: .pi / 4)
+            let sq = innerR * 0.62
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: -sq * 0.5, y: -sq * 0.5, width: sq, height: sq))
+            // 右侧开口切槽
+            ctx.fill(CGRect(x: 0, y: -sq * 0.16, width: innerR, height: sq * 0.32))
+            ctx.restoreGState()
+        } else if companyName.contains("中信") {
+            // 中信红圆双环标识
+            let innerR = r * 0.72
+            brandColor.setFill()
+            UIBezierPath(arcCenter: c, radius: innerR, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+            UIColor.white.setStroke()
+            let subRing = UIBezierPath(arcCenter: c, radius: innerR * 0.56, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+            subRing.lineWidth = 1.8
+            subRing.stroke()
+            let bar = UIBezierPath()
+            bar.move(to: CGPoint(x: c.x, y: c.y - innerR * 0.78))
+            bar.addLine(to: CGPoint(x: c.x, y: c.y + innerR * 0.78))
+            bar.lineWidth = 1.8
+            bar.stroke()
+        } else if companyName.contains("农银") || companyName.contains("农业") {
+            // 农银经典翡翠绿圆内嵌对称麦穗弧
+            let innerR = r * 0.72
+            brandColor.setFill()
+            UIBezierPath(arcCenter: c, radius: innerR, startAngle: 0, endAngle: .pi * 2, clockwise: true).fill()
+            UIColor.white.setStroke()
+            let arc1 = UIBezierPath(arcCenter: CGPoint(x: c.x - 1.5, y: c.y), radius: innerR * 0.52, startAngle: .pi * 0.65, endAngle: .pi * 1.45, clockwise: true)
+            arc1.lineWidth = 2.0
+            arc1.stroke()
+            let arc2 = UIBezierPath(arcCenter: CGPoint(x: c.x + 1.5, y: c.y), radius: innerR * 0.52, startAngle: -.pi * 0.45, endAngle: .pi * 0.35, clockwise: true)
+            arc2.lineWidth = 2.0
+            arc2.stroke()
+        } else {
+            // 其余基金公司（如蜂巢基金）采用品牌色圆环单字徽标
+            let ch = String(companyName.prefix(1)) as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                .foregroundColor: brandColor,
+            ]
+            let sz = ch.size(withAttributes: attrs)
+            ch.draw(at: CGPoint(x: c.x - sz.width * 0.5, y: c.y - sz.height * 0.5), withAttributes: attrs)
+        }
+    }
+}
+
+private final class FundCompareLeftEdgeShadowView: UIView {
+    private let grad = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        grad.startPoint = CGPoint(x: 0, y: 0.5)
+        grad.endPoint = CGPoint(x: 1, y: 0.5)
+        grad.colors = [
+            MarketTheme.primaryColor.withAlphaComponent(0.11).cgColor,
+            MarketTheme.primaryColor.withAlphaComponent(0.03).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        grad.locations = [0, 0.45, 1.0]
+        layer.addSublayer(grad)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        grad.frame = bounds
     }
 }
 

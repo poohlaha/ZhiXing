@@ -9,17 +9,62 @@ import UIKit
 
 // MARK: - 1. 基金自选主页面（顶部指数快览/股市行情+债市晴雨下拉 + 基金动态/对比/提醒 + 分组栏 + 可横滑多列净值表）
 
-final class MarketFundWatchlistViewController: UIViewController {
-    private enum FundGroupTab: String, CaseIterable {
+final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDelegate {
+    fileprivate enum FundGroupTab: String, CaseIterable {
         case all = "全部"
         case hold = "持有"
-        case cleared = "已清仓"
         case equity = "偏股"
         case bond = "偏债"
         case index = "指数"
     }
 
-    private enum SortKey { case dayPct, addRet }
+    fileprivate enum SortColumn: Int, CaseIterable {
+        case nav = 0
+        case addRet
+        case w1
+        case m1
+        case m3
+        case m6
+        case ytd
+        case y1
+        case y2
+        case y3
+        case y5
+        case sinceEstab
+
+        var title: String {
+            switch self {
+            case .nav: return "净值"
+            case .addRet: return "添加后收益"
+            case .w1: return "近1周"
+            case .m1: return "近1月"
+            case .m3: return "近3月"
+            case .m6: return "近6月"
+            case .ytd: return "今年以来"
+            case .y1: return "近1年"
+            case .y2: return "近2年"
+            case .y3: return "近3年"
+            case .y5: return "近5年"
+            case .sinceEstab: return "成立以来"
+            }
+        }
+
+        var width: CGFloat {
+            switch self {
+            case .nav: return 88
+            case .addRet: return 96
+            case .ytd, .sinceEstab: return 80
+            default: return 74
+            }
+        }
+    }
+
+    fileprivate struct FundWatchPerfData {
+        var nav: Double?
+        var dayPct: Double?
+        var navDateShort: String? // "12-23"
+        var periods: [SortColumn: Double] = [:]
+    }
 
     private var activeGroup: FundGroupTab = .all
     private var activeMktTab = 0 // 0=A股, 1=行业板块, 2=全球, 3=风格
@@ -31,8 +76,14 @@ final class MarketFundWatchlistViewController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    private var sortKey: SortKey?
+    private var sortCol: SortColumn?
     private var sortDir = 0 // -1 降序, 1 升序
+    private var perfCache: [String: FundWatchPerfData] = [:]
+    private var fetchingPerfCodes: Set<String> = []
+    private var syncedHScrolls: [UIScrollView] = []
+    private var syncedEdgeShadows: [UIView] = []
+    private var savedHScrollX: CGFloat = 0
+    private var isSyncingH = false
 
     // 实时数据缓存
     private var liveAIndices: [MarketQuote] = []
@@ -44,7 +95,7 @@ final class MarketFundWatchlistViewController: UIViewController {
     private let topCard = UIView()
     private let idxPriceLbl = UILabel()
     private let idxPctLbl = UILabel()
-    private let idxArrowLbl = UILabel()
+    private let idxArrowIV = UIImageView(image: UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)))
 
     // 主列表
     private let groupScrollView = UIScrollView()
@@ -123,11 +174,10 @@ final class MarketFundWatchlistViewController: UIViewController {
         idxPctLbl.layer.cornerRadius = 4
         idxPctLbl.clipsToBounds = true
         idxPctLbl.textAlignment = .center
-        idxArrowLbl.text = "⌄"
-        idxArrowLbl.font = .systemFont(ofSize: 12, weight: .semibold)
-        idxArrowLbl.textColor = .secondaryLabel
+        idxArrowIV.tintColor = .secondaryLabel
+        idxArrowIV.transform = CGAffineTransform(rotationAngle: .pi)
 
-        let idxLeft = UIStackView(arrangedSubviews: [idxName, idxPriceLbl, idxPctLbl, idxArrowLbl])
+        let idxLeft = UIStackView(arrangedSubviews: [idxName, idxPriceLbl, idxPctLbl, idxArrowIV])
         idxLeft.axis = .horizontal
         idxLeft.alignment = .center
         idxLeft.spacing = 6
@@ -145,9 +195,17 @@ final class MarketFundWatchlistViewController: UIViewController {
         idxCtrl.addTarget(self, action: #selector(toggleMktDropdown), for: .touchUpInside)
 
         let stockLinkBtn = UIButton(type: .system)
-        stockLinkBtn.setTitle("股票自选 ›", for: .normal)
-        stockLinkBtn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
-        stockLinkBtn.setTitleColor(.secondaryLabel, for: .normal)
+        var sCfg = UIButton.Configuration.plain()
+        sCfg.attributedTitle = AttributedString("股票自选", attributes: AttributeContainer([
+            .font: UIFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]))
+        sCfg.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        sCfg.imagePlacement = .trailing
+        sCfg.imagePadding = 3
+        sCfg.baseForegroundColor = .secondaryLabel
+        sCfg.contentInsets = .zero
+        stockLinkBtn.configuration = sCfg
         stockLinkBtn.addTarget(self, action: #selector(openStockWatchlist), for: .touchUpInside)
 
         let idxRow = UIStackView(arrangedSubviews: [idxCtrl, UIView(), stockLinkBtn])
@@ -192,11 +250,6 @@ final class MarketFundWatchlistViewController: UIViewController {
         groupStack.translatesAutoresizingMaskIntoConstraints = false
         groupScrollView.addSubview(groupStack)
 
-        let groupSep = UIView()
-        groupSep.backgroundColor = .separator.withAlphaComponent(0.35)
-        groupSep.translatesAutoresizingMaskIntoConstraints = false
-        mainCard.addSubview(groupSep)
-
         listScrollView.alwaysBounceVertical = true
         listScrollView.translatesAutoresizingMaskIntoConstraints = false
         refreshControl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
@@ -234,12 +287,7 @@ final class MarketFundWatchlistViewController: UIViewController {
             groupStack.bottomAnchor.constraint(equalTo: groupScrollView.contentLayoutGuide.bottomAnchor),
             groupStack.heightAnchor.constraint(equalTo: groupScrollView.frameLayoutGuide.heightAnchor),
 
-            groupSep.topAnchor.constraint(equalTo: groupScrollView.bottomAnchor),
-            groupSep.leadingAnchor.constraint(equalTo: mainCard.leadingAnchor),
-            groupSep.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor),
-            groupSep.heightAnchor.constraint(equalToConstant: 0.5),
-
-            listScrollView.topAnchor.constraint(equalTo: groupSep.bottomAnchor),
+            listScrollView.topAnchor.constraint(equalTo: groupScrollView.bottomAnchor),
             listScrollView.leadingAnchor.constraint(equalTo: mainCard.leadingAnchor),
             listScrollView.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor),
             listScrollView.bottomAnchor.constraint(equalTo: mainCard.bottomAnchor),
@@ -278,15 +326,31 @@ final class MarketFundWatchlistViewController: UIViewController {
         view.addSubview(mktDropdown)
 
         let headLeft = UIButton(type: .system)
-        headLeft.setTitle("股市行情  ⌃", for: .normal)
-        headLeft.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
-        headLeft.setTitleColor(.label, for: .normal)
+        var hlCfg = UIButton.Configuration.plain()
+        hlCfg.attributedTitle = AttributedString("股市行情", attributes: AttributeContainer([
+            .font: UIFont.systemFont(ofSize: 15, weight: .bold),
+            .foregroundColor: UIColor.label,
+        ]))
+        hlCfg.image = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        hlCfg.imagePlacement = .trailing
+        hlCfg.imagePadding = 6
+        hlCfg.baseForegroundColor = .secondaryLabel
+        hlCfg.contentInsets = .zero
+        headLeft.configuration = hlCfg
         headLeft.addTarget(self, action: #selector(closeMktDropdown), for: .touchUpInside)
 
         let headRight = UIButton(type: .system)
-        headRight.setTitle("股票自选 ›", for: .normal)
-        headRight.titleLabel?.font = .systemFont(ofSize: 12.5)
-        headRight.setTitleColor(.secondaryLabel, for: .normal)
+        var hrCfg = UIButton.Configuration.plain()
+        hrCfg.attributedTitle = AttributedString("股票自选", attributes: AttributeContainer([
+            .font: UIFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]))
+        hrCfg.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        hrCfg.imagePlacement = .trailing
+        hrCfg.imagePadding = 3
+        hrCfg.baseForegroundColor = .secondaryLabel
+        hrCfg.contentInsets = .zero
+        headRight.configuration = hrCfg
         headRight.addTarget(self, action: #selector(openStockWatchlist), for: .touchUpInside)
 
         let headRow = UIStackView(arrangedSubviews: [headLeft, UIView(), headRight])
@@ -376,6 +440,80 @@ final class MarketFundWatchlistViewController: UIViewController {
         MarketService.shared.fetchLiveSectorPerformance(byFlow: false) { [weak self] secs in
             self?.liveSectors = secs
             self?.renderMktDropdownContent()
+        }
+
+        // 并发拉取每只自选基金的真实净值、日期与多周期涨幅（近1周~成立以来）
+        fetchWatchFundsPerf(watchedFunds)
+    }
+
+    private func fetchWatchFundsPerf(_ funds: [MarketQuote]) {
+        let session = URLSession.shared
+        for f in funds {
+            let code = f.code.filter(\.isNumber)
+            guard code.count == 6, !fetchingPerfCodes.contains(code) else { continue }
+            fetchingPerfCodes.insert(code)
+
+            let group = DispatchGroup()
+            var dataItem = perfCache[f.id] ?? FundWatchPerfData()
+
+            // 1. 最新单位净值与日涨跌幅、净值日期
+            if let navURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList?FCODE=\(code)&pageIndex=1&pageSize=1&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+                group.enter()
+                var req = URLRequest(url: navURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+                req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+                req.setValue("https://fundf10.eastmoney.com/", forHTTPHeaderField: "Referer")
+                session.dataTask(with: req) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let arr = root["Datas"] as? [[String: Any]],
+                          let first = arr.first
+                    else { return }
+                    if let dwjz = Double("\(first["DWJZ"] ?? "")"), dwjz > 0 {
+                        dataItem.nav = dwjz
+                    }
+                    if let jzzzl = Double("\(first["JZZZL"] ?? "")") {
+                        dataItem.dayPct = jzzzl
+                    }
+                    if let fsrq = first["FSRQ"] as? String, fsrq.count >= 10 {
+                        dataItem.navDateShort = String(fsrq.suffix(5))
+                    }
+                }.resume()
+            }
+
+            // 2. 多周期收益率（近1周/近1月/近3月/近6月/今年以来/近1年/近2年/近3年/近5年/成立以来）
+            if let incURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNPeriodIncrease?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+                group.enter()
+                var req = URLRequest(url: incURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+                req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+                req.setValue("https://fundf10.eastmoney.com/", forHTTPHeaderField: "Referer")
+                session.dataTask(with: req) { data, _, _ in
+                    defer { group.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let arr = root["Datas"] as? [[String: Any]]
+                    else { return }
+                    let keyMap: [String: SortColumn] = [
+                        "Z": .w1, "Y": .m1, "3Y": .m3, "6Y": .m6,
+                        "JN": .ytd, "1N": .y1, "2N": .y2, "3N": .y3,
+                        "5N": .y5, "LN": .sinceEstab,
+                    ]
+                    for row in arr {
+                        guard let title = row["title"] as? String,
+                              let col = keyMap[title],
+                              let syl = Double("\(row["syl"] ?? "")")
+                        else { continue }
+                        dataItem.periods[col] = syl
+                    }
+                }.resume()
+            }
+
+            group.notify(queue: .main) { [weak self] in
+                guard let self else { return }
+                self.fetchingPerfCodes.remove(code)
+                self.perfCache[f.id] = dataItem
+                self.renderFundTable()
+            }
         }
     }
 
@@ -485,38 +623,22 @@ final class MarketFundWatchlistViewController: UIViewController {
         groupStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for g in FundGroupTab.allCases {
             let on = g == activeGroup
-            let wrap = UIView()
             let b = UIButton(type: .system)
             b.setTitle(g.rawValue, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: 14, weight: on ? .bold : .medium)
+            if g == .hold {
+                let baseDesc = UIFont.systemFont(ofSize: 15, weight: .bold).fontDescriptor
+                let italicDesc = baseDesc.withSymbolicTraits([.traitBold, .traitItalic]) ?? baseDesc
+                b.titleLabel?.font = UIFont(descriptor: italicDesc, size: 15)
+            } else {
+                b.titleLabel?.font = .systemFont(ofSize: 14.5, weight: on ? .semibold : .regular)
+            }
             b.setTitleColor(on ? MarketTheme.primaryColor : .secondaryLabel, for: .normal)
-            b.translatesAutoresizingMaskIntoConstraints = false
             b.addAction(UIAction { [weak self] _ in
                 self?.activeGroup = g
                 self?.renderGroupTabs()
                 self?.renderFundTable()
             }, for: .touchUpInside)
-            wrap.addSubview(b)
-            NSLayoutConstraint.activate([
-                b.topAnchor.constraint(equalTo: wrap.topAnchor),
-                b.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-                b.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-                b.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            ])
-            if on {
-                let bar = UIView()
-                bar.backgroundColor = MarketTheme.primaryColor
-                bar.layer.cornerRadius = 1.5
-                bar.translatesAutoresizingMaskIntoConstraints = false
-                wrap.addSubview(bar)
-                NSLayoutConstraint.activate([
-                    bar.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-                    bar.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-                    bar.widthAnchor.constraint(equalToConstant: 22),
-                    bar.heightAnchor.constraint(equalToConstant: 2.5),
-                ])
-            }
-            groupStack.addArrangedSubview(wrap)
+            groupStack.addArrangedSubview(b)
         }
     }
 
@@ -527,32 +649,45 @@ final class MarketFundWatchlistViewController: UIViewController {
             switch activeGroup {
             case .all: return true
             case .hold: return (holdings[q.id]?.shares ?? 0) > 0
-            case .cleared: return false
             case .equity: return q.name.contains("混合") || q.name.contains("股票") || q.name.contains("医疗") || q.name.contains("蓝筹")
             case .bond: return q.name.contains("债")
             case .index: return q.name.contains("指数") || q.name.contains("ETF") || q.name.contains("标普") || q.name.contains("纳斯达克")
             }
         }
-        if let sortKey, sortDir != 0 {
+        if let sortCol, sortDir != 0 {
             let meta = MarketStore.shared.fundWatchMeta
             list.sort { a, b in
-                let lhs: Double
-                let rhs: Double
-                if sortKey == .dayPct {
-                    lhs = a.changePercent; rhs = b.changePercent
-                } else {
-                    lhs = addedReturnPct(for: a, meta: meta[a.id])
-                    rhs = addedReturnPct(for: b, meta: meta[b.id])
+                let lhs = sortValue(for: a, col: sortCol, meta: meta[a.id])
+                let rhs = sortValue(for: b, col: sortCol, meta: meta[b.id])
+                switch (lhs, rhs) {
+                case let (l?, r?): return sortDir == -1 ? l > r : l < r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return false
                 }
-                return sortDir == -1 ? lhs > rhs : lhs < rhs
             }
         }
         return list
     }
 
+    private func sortValue(for q: MarketQuote, col: SortColumn, meta: FundWatchMeta?) -> Double? {
+        let perf = perfCache[q.id]
+        switch col {
+        case .nav:
+            return perf?.dayPct ?? q.changePercent
+        case .addRet:
+            return addedReturnPct(for: q, meta: meta)
+        default:
+            return perf?.periods[col]
+        }
+    }
+
     private func addedReturnPct(for q: MarketQuote, meta: FundWatchMeta?) -> Double {
-        guard let m = meta, m.addedNav > 0 else { return q.changePercent }
-        return (q.price - m.addedNav) / m.addedNav * 100
+        let liveNav = perfCache[q.id]?.nav ?? q.price
+        guard let m = meta, m.addedNav > 0, liveNav > 0 else {
+            return perfCache[q.id]?.dayPct ?? q.changePercent
+        }
+        return (liveNav - m.addedNav) / m.addedNav * 100
     }
 
     private func addedDaysText(meta: FundWatchMeta?) -> String {
@@ -563,6 +698,8 @@ final class MarketFundWatchlistViewController: UIViewController {
 
     private func renderFundTable() {
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        syncedHScrolls.removeAll()
+        syncedEdgeShadows.removeAll()
         let items = filteredFunds()
 
         if items.isEmpty {
@@ -596,150 +733,414 @@ final class MarketFundWatchlistViewController: UIViewController {
             return
         }
 
-        // 表头
-        let head = UIView()
-        let hName = UILabel(); hName.text = "基金名称"; hName.font = .systemFont(ofSize: 12); hName.textColor = .secondaryLabel
-        let pArrow = sortKey == .dayPct ? (sortDir == -1 ? "↓" : "↑") : "⇅"
-        let rArrow = sortKey == .addRet ? (sortDir == -1 ? "↓" : "↑") : "⇅"
+        let leftColW: CGFloat = 156
+        let latestDateStr = items.compactMap { perfCache[$0.id]?.navDateShort }.first ?? {
+            let df = DateFormatter(); df.dateFormat = "MM-dd"; return df.string(from: Date())
+        }()
 
-        let hNavBtn = UIButton(type: .system)
-        hNavBtn.setTitle("净值 \(pArrow)", for: .normal)
-        hNavBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: sortKey == .dayPct ? .bold : .regular)
-        hNavBtn.setTitleColor(sortKey == .dayPct ? MarketTheme.primaryColor : .secondaryLabel, for: .normal)
-        hNavBtn.addAction(UIAction { [weak self] _ in self?.toggleSort(.dayPct) }, for: .touchUpInside)
+        // 表头：左固定「基金名称 + 旋转按钮」 + 右横滑 12 列（每列带双实心三角可排序）
+        let headWrap = UIView()
+        headWrap.translatesAutoresizingMaskIntoConstraints = false
+        headWrap.heightAnchor.constraint(equalToConstant: 42).isActive = true
 
-        let hAddBtn = UIButton(type: .system)
-        hAddBtn.setTitle("添加后收益 \(rArrow)", for: .normal)
-        hAddBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: sortKey == .addRet ? .bold : .regular)
-        hAddBtn.setTitleColor(sortKey == .addRet ? MarketTheme.primaryColor : .secondaryLabel, for: .normal)
-        hAddBtn.addAction(UIAction { [weak self] _ in self?.toggleSort(.addRet) }, for: .touchUpInside)
+        let hLeft = UIView()
+        hLeft.translatesAutoresizingMaskIntoConstraints = false
+        let hName = UILabel()
+        hName.text = "基金名称"
+        hName.font = .systemFont(ofSize: 12.5)
+        hName.textColor = .secondaryLabel
+        hName.translatesAutoresizingMaskIntoConstraints = false
 
-        let hRow = UIStackView(arrangedSubviews: [hName, UIView(), hNavBtn, hAddBtn])
-        hRow.axis = .horizontal
-        hRow.alignment = .center
-        hRow.spacing = 18
-        hRow.translatesAutoresizingMaskIntoConstraints = false
-        head.addSubview(hRow)
+        let rotateBtn = UIButton(type: .system)
+        let rotImg = UIImage(systemName: "rectangle.portrait.rotate", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+            ?? UIImage(systemName: "rotate.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .medium))
+        rotateBtn.setImage(rotImg, for: .normal)
+        rotateBtn.tintColor = MarketTheme.primaryColor
+        rotateBtn.translatesAutoresizingMaskIntoConstraints = false
+        rotateBtn.addTarget(self, action: #selector(openLandscapeWatchlist), for: .touchUpInside)
+
+        hLeft.addSubview(hName)
+        hLeft.addSubview(rotateBtn)
         NSLayoutConstraint.activate([
-            hRow.topAnchor.constraint(equalTo: head.topAnchor, constant: 10),
-            hRow.leadingAnchor.constraint(equalTo: head.leadingAnchor, constant: 16),
-            hRow.trailingAnchor.constraint(equalTo: head.trailingAnchor, constant: -16),
-            hRow.bottomAnchor.constraint(equalTo: head.bottomAnchor, constant: -8),
+            hName.leadingAnchor.constraint(equalTo: hLeft.leadingAnchor, constant: 16),
+            hName.centerYAnchor.constraint(equalTo: hLeft.centerYAnchor),
+            rotateBtn.leadingAnchor.constraint(equalTo: hName.trailingAnchor, constant: 8),
+            rotateBtn.centerYAnchor.constraint(equalTo: hLeft.centerYAnchor),
+            rotateBtn.widthAnchor.constraint(equalToConstant: 26),
+            rotateBtn.heightAnchor.constraint(equalToConstant: 26),
         ])
-        listStack.addArrangedSubview(head)
 
+        let hRightScroll = UIScrollView()
+        hRightScroll.showsHorizontalScrollIndicator = false
+        hRightScroll.alwaysBounceHorizontal = true
+        hRightScroll.delegate = self
+        hRightScroll.translatesAutoresizingMaskIntoConstraints = false
+        syncedHScrolls.append(hRightScroll)
+
+        let hColsStack = UIStackView()
+        hColsStack.axis = .horizontal
+        hColsStack.alignment = .center
+        hColsStack.spacing = 4
+        hColsStack.translatesAutoresizingMaskIntoConstraints = false
+        hRightScroll.addSubview(hColsStack)
+
+        for col in SortColumn.allCases {
+            let subText: String? = col == .nav ? latestDateStr : (col == .addRet ? "添加时长" : nil)
+            let dir = sortCol == col ? sortDir : 0
+            let colBtn = makeSortHeaderButton(title: col.title, subtitle: subText, width: col.width, sortDir: dir) { [weak self] in
+                self?.toggleSort(col)
+            }
+            hColsStack.addArrangedSubview(colBtn)
+        }
+
+        let headShadow = makeWatchlistLeftShadow()
+        headShadow.alpha = savedHScrollX > 2 ? 1.0 : 0.0
+        syncedEdgeShadows.append(headShadow)
+
+        headWrap.addSubview(hLeft)
+        headWrap.addSubview(hRightScroll)
+        headWrap.addSubview(headShadow)
+        NSLayoutConstraint.activate([
+            hLeft.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            hLeft.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            hLeft.leadingAnchor.constraint(equalTo: headWrap.leadingAnchor),
+            hLeft.widthAnchor.constraint(equalToConstant: leftColW),
+
+            headShadow.leadingAnchor.constraint(equalTo: hLeft.trailingAnchor),
+            headShadow.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            headShadow.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            headShadow.widthAnchor.constraint(equalToConstant: 10),
+
+            hRightScroll.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            hRightScroll.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            hRightScroll.leadingAnchor.constraint(equalTo: hLeft.trailingAnchor),
+            hRightScroll.trailingAnchor.constraint(equalTo: headWrap.trailingAnchor),
+
+            hColsStack.topAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.topAnchor),
+            hColsStack.bottomAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.bottomAnchor),
+            hColsStack.leadingAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.leadingAnchor),
+            hColsStack.trailingAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.trailingAnchor, constant: -14),
+            hColsStack.heightAnchor.constraint(equalTo: hRightScroll.frameLayoutGuide.heightAnchor),
+        ])
+        hRightScroll.contentOffset.x = savedHScrollX
+        listStack.addArrangedSubview(headWrap)
+
+        // 数据行：左固定名称列 + 右横滑 12 列（纵向与表头完全联动）
         let metaMap = MarketStore.shared.fundWatchMeta
         let holdings = MarketStore.shared.holdings
+        let rowH: CGFloat = 76
+        let totalRowsH = CGFloat(items.count) * rowH
+
+        let bodyWrap = UIView()
+        bodyWrap.translatesAutoresizingMaskIntoConstraints = false
+        bodyWrap.heightAnchor.constraint(equalToConstant: totalRowsH).isActive = true
+
+        let leftRowsStack = UIStackView()
+        leftRowsStack.axis = .vertical
+        leftRowsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let rightBodyScroll = UIScrollView()
+        rightBodyScroll.showsHorizontalScrollIndicator = false
+        rightBodyScroll.alwaysBounceHorizontal = true
+        rightBodyScroll.delegate = self
+        rightBodyScroll.translatesAutoresizingMaskIntoConstraints = false
+        syncedHScrolls.append(rightBodyScroll)
+
+        let rightRowsStack = UIStackView()
+        rightRowsStack.axis = .vertical
+        rightRowsStack.translatesAutoresizingMaskIntoConstraints = false
+        rightBodyScroll.addSubview(rightRowsStack)
 
         for fund in items {
-            let ctrl = UIControl()
+            let perf = perfCache[fund.id]
+            let isHeld = (holdings[fund.id]?.shares ?? 0) > 0
+
+            // 左列单元格（基金名称 + 代码 + 持有标签）
+            let lCell = UIControl()
+            lCell.translatesAutoresizingMaskIntoConstraints = false
+            lCell.heightAnchor.constraint(equalToConstant: rowH).isActive = true
 
             let nLbl = UILabel()
             nLbl.text = fund.name
-            nLbl.font = .systemFont(ofSize: 14, weight: .semibold)
+            nLbl.font = .systemFont(ofSize: 14, weight: .medium)
+            nLbl.textColor = .label
             nLbl.numberOfLines = 2
+            nLbl.lineBreakMode = .byTruncatingTail
 
-            let isHeld = (holdings[fund.id]?.shares ?? 0) > 0
+            let codeRow = UIStackView()
+            codeRow.axis = .horizontal; codeRow.alignment = .center; codeRow.spacing = 4
             let cLbl = UILabel()
-            cLbl.text = isHeld ? "\(fund.code) · 持有" : fund.code
-            cLbl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            cLbl.textColor = isHeld ? MarketTheme.primaryColor : .secondaryLabel
+            cLbl.text = fund.code
+            cLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            cLbl.textColor = .secondaryLabel
+            codeRow.addArrangedSubview(cLbl)
+            if isHeld {
+                let holdTag = UILabel()
+                holdTag.text = " 持有 "
+                holdTag.font = .systemFont(ofSize: 10, weight: .medium)
+                holdTag.textColor = MarketTheme.primaryColor
+                holdTag.backgroundColor = MarketTheme.primaryColor.withAlphaComponent(0.10)
+                holdTag.layer.cornerRadius = 3
+                holdTag.clipsToBounds = true
+                codeRow.addArrangedSubview(holdTag)
+            }
+            codeRow.addArrangedSubview(UIView())
 
-            let leftCol = UIStackView(arrangedSubviews: [nLbl, cLbl])
-            leftCol.axis = .vertical
-            leftCol.spacing = 3
-            leftCol.isUserInteractionEnabled = false
+            let lStack = UIStackView(arrangedSubviews: [nLbl, codeRow])
+            lStack.axis = .vertical; lStack.spacing = 4
+            lStack.isUserInteractionEnabled = false
+            lStack.translatesAutoresizingMaskIntoConstraints = false
+            lCell.addSubview(lStack)
 
-            let navVal = UILabel()
-            navVal.text = String(format: "%.4f", fund.price)
-            navVal.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-            navVal.textAlignment = .right
-
-            let dayVal = UILabel()
-            dayVal.text = MarketTheme.formatPercent(fund.changePercent)
-            dayVal.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-            dayVal.textColor = MarketTheme.changeColor(for: fund.changePercent)
-            dayVal.textAlignment = .right
-
-            let navCol = UIStackView(arrangedSubviews: [navVal, dayVal])
-            navCol.axis = .vertical
-            navCol.spacing = 2
-            navCol.isUserInteractionEnabled = false
-            navCol.translatesAutoresizingMaskIntoConstraints = false
-            navCol.widthAnchor.constraint(equalToConstant: 74).isActive = true
-
-            let retPct = addedReturnPct(for: fund, meta: metaMap[fund.id])
-            let retVal = UILabel()
-            retVal.text = MarketTheme.formatPercent(retPct)
-            retVal.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-            retVal.textColor = MarketTheme.changeColor(for: retPct)
-            retVal.textAlignment = .right
-
-            let daysVal = UILabel()
-            daysVal.text = addedDaysText(meta: metaMap[fund.id])
-            daysVal.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            daysVal.textColor = .secondaryLabel
-            daysVal.textAlignment = .right
-
-            let addCol = UIStackView(arrangedSubviews: [retVal, daysVal])
-            addCol.axis = .vertical
-            addCol.spacing = 2
-            addCol.isUserInteractionEnabled = false
-            addCol.translatesAutoresizingMaskIntoConstraints = false
-            addCol.widthAnchor.constraint(equalToConstant: 76).isActive = true
-
-            let row = UIStackView(arrangedSubviews: [leftCol, navCol, addCol])
-            row.axis = .horizontal
-            row.alignment = .center
-            row.spacing = 10
-            row.isUserInteractionEnabled = false
-            row.translatesAutoresizingMaskIntoConstraints = false
-            ctrl.addSubview(row)
-
-            let sep = UIView()
-            sep.backgroundColor = .separator.withAlphaComponent(0.3)
-            sep.isUserInteractionEnabled = false
-            sep.translatesAutoresizingMaskIntoConstraints = false
-            ctrl.addSubview(sep)
+            let lSep = UIView()
+            lSep.backgroundColor = .separator.withAlphaComponent(0.22)
+            lSep.isUserInteractionEnabled = false
+            lSep.translatesAutoresizingMaskIntoConstraints = false
+            lCell.addSubview(lSep)
 
             NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: ctrl.topAnchor, constant: 12),
-                row.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor, constant: 16),
-                row.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -16),
-                row.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor, constant: -12),
-
-                sep.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor, constant: 16),
-                sep.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor, constant: -16),
-                sep.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor),
-                sep.heightAnchor.constraint(equalToConstant: 0.5),
+                lStack.leadingAnchor.constraint(equalTo: lCell.leadingAnchor, constant: 16),
+                lStack.trailingAnchor.constraint(equalTo: lCell.trailingAnchor, constant: -8),
+                lStack.centerYAnchor.constraint(equalTo: lCell.centerYAnchor),
+                lSep.leadingAnchor.constraint(equalTo: lCell.leadingAnchor, constant: 16),
+                lSep.trailingAnchor.constraint(equalTo: lCell.trailingAnchor),
+                lSep.bottomAnchor.constraint(equalTo: lCell.bottomAnchor),
+                lSep.heightAnchor.constraint(equalToConstant: 0.5),
             ])
-
-            ctrl.addAction(UIAction { [weak self] _ in
+            lCell.addAction(UIAction { [weak self] _ in
                 MarketStore.shared.recordFundBrowse(fund)
                 self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: fund), animated: true)
             }, for: .touchUpInside)
-            listStack.addArrangedSubview(ctrl)
+            leftRowsStack.addArrangedSubview(lCell)
+
+            // 右侧 12 列数据单元格
+            let rRowCtrl = UIControl()
+            rRowCtrl.translatesAutoresizingMaskIntoConstraints = false
+            rRowCtrl.heightAnchor.constraint(equalToConstant: rowH).isActive = true
+
+            let rCols = UIStackView()
+            rCols.axis = .horizontal; rCols.alignment = .center; rCols.spacing = 4
+            rCols.isUserInteractionEnabled = false
+            rCols.translatesAutoresizingMaskIntoConstraints = false
+
+            // 1. 净值（净值 + 日涨跌幅 + 日期）
+            let liveNav = perf?.nav ?? fund.price
+            let liveDay = perf?.dayPct ?? fund.changePercent
+            let navStack = UIStackView()
+            navStack.axis = .vertical; navStack.spacing = 2
+            navStack.translatesAutoresizingMaskIntoConstraints = false
+            navStack.widthAnchor.constraint(equalToConstant: SortColumn.nav.width).isActive = true
+
+            let navLbl = UILabel()
+            navLbl.text = liveNav > 0 ? String(format: "%.4f", liveNav) : "--"
+            navLbl.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+            navLbl.textColor = liveNav > 0 ? .label : .tertiaryLabel
+            navLbl.textAlignment = .right
+
+            let dayLbl = UILabel()
+            dayLbl.text = liveNav > 0 ? MarketTheme.formatPercent(liveDay) : "--"
+            dayLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            dayLbl.textColor = liveNav > 0 ? MarketTheme.changeColor(for: liveDay) : .tertiaryLabel
+            dayLbl.textAlignment = .right
+
+            let dateLbl = UILabel()
+            dateLbl.text = perf?.navDateShort ?? latestDateStr
+            dateLbl.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            dateLbl.textColor = .tertiaryLabel
+            dateLbl.textAlignment = .right
+            [navLbl, dayLbl, dateLbl].forEach { navStack.addArrangedSubview($0) }
+            rCols.addArrangedSubview(navStack)
+
+            // 2. 添加后收益 + 添加时长
+            let retPct = addedReturnPct(for: fund, meta: metaMap[fund.id])
+            let addStack = UIStackView()
+            addStack.axis = .vertical; addStack.spacing = 3
+            addStack.translatesAutoresizingMaskIntoConstraints = false
+            addStack.widthAnchor.constraint(equalToConstant: SortColumn.addRet.width).isActive = true
+
+            let retLbl = UILabel()
+            retLbl.text = liveNav > 0 ? MarketTheme.formatPercent(retPct) : "--"
+            retLbl.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+            retLbl.textColor = liveNav > 0 ? MarketTheme.changeColor(for: retPct) : .tertiaryLabel
+            retLbl.textAlignment = .right
+
+            let daysLbl = UILabel()
+            daysLbl.text = addedDaysText(meta: metaMap[fund.id])
+            daysLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            daysLbl.textColor = .secondaryLabel
+            daysLbl.textAlignment = .right
+            [retLbl, daysLbl].forEach { addStack.addArrangedSubview($0) }
+            rCols.addArrangedSubview(addStack)
+
+            // 3~12. 近1周 ~ 成立以来
+            for col in SortColumn.allCases.dropFirst(2) {
+                let vLbl = UILabel()
+                vLbl.translatesAutoresizingMaskIntoConstraints = false
+                vLbl.widthAnchor.constraint(equalToConstant: col.width).isActive = true
+                vLbl.textAlignment = .right
+                if let val = perf?.periods[col] {
+                    vLbl.text = MarketTheme.formatPercent(val)
+                    vLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
+                    vLbl.textColor = MarketTheme.changeColor(for: val)
+                } else {
+                    vLbl.text = "--"
+                    vLbl.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular)
+                    vLbl.textColor = .tertiaryLabel
+                }
+                rCols.addArrangedSubview(vLbl)
+            }
+
+            let rSep = UIView()
+            rSep.backgroundColor = .separator.withAlphaComponent(0.22)
+            rSep.isUserInteractionEnabled = false
+            rSep.translatesAutoresizingMaskIntoConstraints = false
+            rRowCtrl.addSubview(rCols)
+            rRowCtrl.addSubview(rSep)
+            NSLayoutConstraint.activate([
+                rCols.leadingAnchor.constraint(equalTo: rRowCtrl.leadingAnchor),
+                rCols.trailingAnchor.constraint(equalTo: rRowCtrl.trailingAnchor, constant: -14),
+                rCols.centerYAnchor.constraint(equalTo: rRowCtrl.centerYAnchor),
+                rSep.leadingAnchor.constraint(equalTo: rRowCtrl.leadingAnchor),
+                rSep.trailingAnchor.constraint(equalTo: rRowCtrl.trailingAnchor, constant: -14),
+                rSep.bottomAnchor.constraint(equalTo: rRowCtrl.bottomAnchor),
+                rSep.heightAnchor.constraint(equalToConstant: 0.5),
+            ])
+            rRowCtrl.addAction(UIAction { [weak self] _ in
+                MarketStore.shared.recordFundBrowse(fund)
+                self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: fund), animated: true)
+            }, for: .touchUpInside)
+            rightRowsStack.addArrangedSubview(rRowCtrl)
         }
+
+        let bodyShadow = makeWatchlistLeftShadow()
+        bodyShadow.alpha = savedHScrollX > 2 ? 1.0 : 0.0
+        syncedEdgeShadows.append(bodyShadow)
+
+        bodyWrap.addSubview(leftRowsStack)
+        bodyWrap.addSubview(rightBodyScroll)
+        bodyWrap.addSubview(bodyShadow)
+        NSLayoutConstraint.activate([
+            leftRowsStack.topAnchor.constraint(equalTo: bodyWrap.topAnchor),
+            leftRowsStack.bottomAnchor.constraint(equalTo: bodyWrap.bottomAnchor),
+            leftRowsStack.leadingAnchor.constraint(equalTo: bodyWrap.leadingAnchor),
+            leftRowsStack.widthAnchor.constraint(equalToConstant: leftColW),
+
+            bodyShadow.leadingAnchor.constraint(equalTo: leftRowsStack.trailingAnchor),
+            bodyShadow.topAnchor.constraint(equalTo: bodyWrap.topAnchor),
+            bodyShadow.bottomAnchor.constraint(equalTo: bodyWrap.bottomAnchor),
+            bodyShadow.widthAnchor.constraint(equalToConstant: 10),
+
+            rightBodyScroll.topAnchor.constraint(equalTo: bodyWrap.topAnchor),
+            rightBodyScroll.bottomAnchor.constraint(equalTo: bodyWrap.bottomAnchor),
+            rightBodyScroll.leadingAnchor.constraint(equalTo: leftRowsStack.trailingAnchor),
+            rightBodyScroll.trailingAnchor.constraint(equalTo: bodyWrap.trailingAnchor),
+
+            rightRowsStack.topAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.topAnchor),
+            rightRowsStack.bottomAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.bottomAnchor),
+            rightRowsStack.leadingAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.leadingAnchor),
+            rightRowsStack.trailingAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.trailingAnchor),
+            rightRowsStack.heightAnchor.constraint(equalTo: rightBodyScroll.frameLayoutGuide.heightAnchor),
+        ])
+        rightBodyScroll.contentOffset.x = savedHScrollX
+        listStack.addArrangedSubview(bodyWrap)
     }
 
-    private func toggleSort(_ key: SortKey) {
-        if sortKey != key { sortKey = key; sortDir = -1 }
+    private func makeSortHeaderButton(title: String, subtitle: String?, width: CGFloat, sortDir: Int, onTap: @escaping () -> Void) -> UIControl {
+        let ctrl = UIControl()
+        ctrl.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let tLbl = UILabel()
+        tLbl.text = title
+        tLbl.font = .systemFont(ofSize: 12, weight: sortDir != 0 ? .semibold : .regular)
+        tLbl.textColor = sortDir != 0 ? MarketTheme.primaryColor : .secondaryLabel
+        tLbl.textAlignment = .right
+
+        let txtStack = UIStackView(arrangedSubviews: [tLbl])
+        txtStack.axis = .vertical; txtStack.spacing = 1; txtStack.alignment = .trailing
+        if let subtitle {
+            let sLbl = UILabel()
+            sLbl.text = subtitle
+            sLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            sLbl.textColor = .tertiaryLabel
+            sLbl.textAlignment = .right
+            txtStack.addArrangedSubview(sLbl)
+        }
+
+        let tri = FundWatchSortTrianglesView(sortDir: sortDir)
+        tri.translatesAutoresizingMaskIntoConstraints = false
+        tri.widthAnchor.constraint(equalToConstant: 8).isActive = true
+        tri.heightAnchor.constraint(equalToConstant: 12).isActive = true
+
+        let row = UIStackView(arrangedSubviews: [UIView(), txtStack, tri])
+        row.axis = .horizontal; row.alignment = .center; row.spacing = 4
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        ctrl.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: ctrl.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor),
+        ])
+        ctrl.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
+        return ctrl
+    }
+
+    private func makeWatchlistLeftShadow() -> UIView {
+        let v = WatchlistLeftEdgeShadowView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        return v
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isSyncingH, syncedHScrolls.contains(where: { $0 === scrollView }) else { return }
+        isSyncingH = true
+        let x = scrollView.contentOffset.x
+        savedHScrollX = x
+        for s in syncedHScrolls where s !== scrollView {
+            s.contentOffset.x = x
+        }
+        let a: CGFloat = x > 2 ? 1.0 : 0.0
+        for sh in syncedEdgeShadows where sh.alpha != a {
+            sh.alpha = a
+        }
+        isSyncingH = false
+    }
+
+    private func toggleSort(_ col: SortColumn) {
+        if sortCol != col { sortCol = col; sortDir = -1 }
         else if sortDir == -1 { sortDir = 1 }
-        else { sortKey = nil; sortDir = 0 }
+        else { sortCol = nil; sortDir = 0 }
         renderFundTable()
+    }
+
+    @objc private func openLandscapeWatchlist() {
+        let vc = MarketFundWatchlistLandscapeViewController(
+            funds: filteredFunds(),
+            perfCache: perfCache,
+            sortCol: sortCol,
+            sortDir: sortDir
+        ) { [weak self] selectedFund in
+            guard let self else { return }
+            MarketStore.shared.recordFundBrowse(selectedFund)
+            self.navigationController?.pushViewController(MarketFundDetailViewController(quote: selectedFund), animated: true)
+        }
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true)
     }
 
     @objc private func toggleMktDropdown() {
         let willOpen = mktDropdown.isHidden
         dimOverlay.isHidden = !willOpen
         mktDropdown.isHidden = !willOpen
-        idxArrowLbl.text = willOpen ? "⌃" : "⌄"
+        idxArrowIV.transform = willOpen ? .identity : CGAffineTransform(rotationAngle: .pi)
     }
 
     @objc private func closeMktDropdown() {
         dimOverlay.isHidden = true
         mktDropdown.isHidden = true
-        idxArrowLbl.text = "⌄"
+        idxArrowIV.transform = CGAffineTransform(rotationAngle: .pi)
     }
 
     @objc private func openFundSearch() {
@@ -759,13 +1160,551 @@ final class MarketFundWatchlistViewController: UIViewController {
 
     @objc private func openCompare() {
         closeMktDropdown()
-        let first = MarketStore.shared.watchlist.first(where: { $0.kind == .fund }) ?? MarketService.shared.hotFundsCatalog[0]
-        navigationController?.pushViewController(FundCompareSelectViewController(preselectedFund: first), animated: true)
+        navigationController?.pushViewController(FundCompareSelectViewController(preselectedFunds: []), animated: true)
     }
 
     @objc private func openReminderHub() {
         closeMktDropdown()
         navigationController?.pushViewController(MarketFundReminderHubViewController(), animated: true)
+    }
+}
+
+// MARK: - 1.5 基金自选双实心三角排序图标、固定列阴影与横屏全屏自选表
+
+private final class FundWatchSortTrianglesView: UIView {
+    private let sortDir: Int // 0=未排序, 1=升序, -1=降序
+
+    init(sortDir: Int) {
+        self.sortDir = sortDir
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let inactiveColor = UIColor.tertiaryLabel.withAlphaComponent(0.55)
+        let activeColor = MarketTheme.primaryColor
+        let cx = rect.midX
+        let halfW: CGFloat = 3.2
+        let triH: CGFloat = 4.0
+        let gap: CGFloat = 2.0
+        let midY = rect.midY
+
+        let upPath = UIBezierPath()
+        upPath.move(to: CGPoint(x: cx, y: midY - gap * 0.5 - triH))
+        upPath.addLine(to: CGPoint(x: cx - halfW, y: midY - gap * 0.5))
+        upPath.addLine(to: CGPoint(x: cx + halfW, y: midY - gap * 0.5))
+        upPath.close()
+        (sortDir == 1 ? activeColor : inactiveColor).setFill()
+        upPath.fill()
+
+        let downPath = UIBezierPath()
+        downPath.move(to: CGPoint(x: cx, y: midY + gap * 0.5 + triH))
+        downPath.addLine(to: CGPoint(x: cx - halfW, y: midY + gap * 0.5))
+        downPath.addLine(to: CGPoint(x: cx + halfW, y: midY + gap * 0.5))
+        downPath.close()
+        (sortDir == -1 ? activeColor : inactiveColor).setFill()
+        downPath.fill()
+    }
+}
+
+private final class WatchlistLeftEdgeShadowView: UIView {
+    private let grad = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        grad.startPoint = CGPoint(x: 0, y: 0.5)
+        grad.endPoint = CGPoint(x: 1, y: 0.5)
+        grad.colors = [
+            MarketTheme.primaryColor.withAlphaComponent(0.11).cgColor,
+            MarketTheme.primaryColor.withAlphaComponent(0.03).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        grad.locations = [0, 0.45, 1.0]
+        layer.addSublayer(grad)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        grad.frame = bounds
+    }
+}
+
+/// 基金自选横屏多列展示页（支持 12 列全指标左右联动滚动与点击表头排序）
+private final class MarketFundWatchlistLandscapeViewController: UIViewController, UIScrollViewDelegate {
+    private var funds: [MarketQuote]
+    private let perfCache: [String: MarketFundWatchlistViewController.FundWatchPerfData]
+    private var sortCol: MarketFundWatchlistViewController.SortColumn?
+    private var sortDir: Int
+    private let onSelectFund: (MarketQuote) -> Void
+
+    private let vScroll = UIScrollView()
+    private let headWrap = UIView()
+    private let bodyContainer = UIView()
+    private var syncedHScrolls: [UIScrollView] = []
+    private var syncedShadows: [UIView] = []
+    private var savedHScrollX: CGFloat = 0
+    private var isSyncing = false
+
+    init(
+        funds: [MarketQuote],
+        perfCache: [String: MarketFundWatchlistViewController.FundWatchPerfData],
+        sortCol: MarketFundWatchlistViewController.SortColumn?,
+        sortDir: Int,
+        onSelectFund: @escaping (MarketQuote) -> Void
+    ) {
+        self.funds = funds
+        self.perfCache = perfCache
+        self.sortCol = sortCol
+        self.sortDir = sortDir
+        self.onSelectFund = onSelectFund
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var shouldAutorotate: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = MarketTheme.cardBackground
+        setupUI()
+        renderTable()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        requestOrientation(.landscapeRight)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        requestOrientation(.portrait)
+    }
+
+    private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
+        if #available(iOS 16.0, *) {
+            if let ws = view.window?.windowScene ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene) {
+                ws.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            }
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
+
+    private func setupUI() {
+        headWrap.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headWrap)
+
+        vScroll.alwaysBounceVertical = true
+        vScroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(vScroll)
+
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
+        vScroll.addSubview(bodyContainer)
+
+        NSLayoutConstraint.activate([
+            headWrap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            headWrap.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            headWrap.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            headWrap.heightAnchor.constraint(equalToConstant: 44),
+
+            vScroll.topAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            vScroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            vScroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            vScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            bodyContainer.topAnchor.constraint(equalTo: vScroll.contentLayoutGuide.topAnchor),
+            bodyContainer.leadingAnchor.constraint(equalTo: vScroll.frameLayoutGuide.leadingAnchor),
+            bodyContainer.trailingAnchor.constraint(equalTo: vScroll.frameLayoutGuide.trailingAnchor),
+            bodyContainer.bottomAnchor.constraint(equalTo: vScroll.contentLayoutGuide.bottomAnchor, constant: -16),
+        ])
+    }
+
+    private func sortedFunds() -> [MarketQuote] {
+        var list = funds
+        guard let sortCol, sortDir != 0 else { return list }
+        let meta = MarketStore.shared.fundWatchMeta
+        list.sort { a, b in
+            let lhs: Double? = {
+                switch sortCol {
+                case .nav: return perfCache[a.id]?.dayPct ?? a.changePercent
+                case .addRet:
+                    let nav = perfCache[a.id]?.nav ?? a.price
+                    if let m = meta[a.id], m.addedNav > 0, nav > 0 { return (nav - m.addedNav) / m.addedNav * 100 }
+                    return perfCache[a.id]?.dayPct ?? a.changePercent
+                default: return perfCache[a.id]?.periods[sortCol]
+                }
+            }()
+            let rhs: Double? = {
+                switch sortCol {
+                case .nav: return perfCache[b.id]?.dayPct ?? b.changePercent
+                case .addRet:
+                    let nav = perfCache[b.id]?.nav ?? b.price
+                    if let m = meta[b.id], m.addedNav > 0, nav > 0 { return (nav - m.addedNav) / m.addedNav * 100 }
+                    return perfCache[b.id]?.dayPct ?? b.changePercent
+                default: return perfCache[b.id]?.periods[sortCol]
+                }
+            }()
+            switch (lhs, rhs) {
+            case let (l?, r?): return sortDir == -1 ? l > r : l < r
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return false
+            }
+        }
+        return list
+    }
+
+    private func renderTable() {
+        headWrap.subviews.forEach { $0.removeFromSuperview() }
+        bodyContainer.subviews.forEach { $0.removeFromSuperview() }
+        syncedHScrolls.removeAll()
+        syncedShadows.removeAll()
+
+        let items = sortedFunds()
+        let leftColW: CGFloat = 190
+        let latestDateStr = items.compactMap { perfCache[$0.id]?.navDateShort }.first ?? {
+            let df = DateFormatter(); df.dateFormat = "MM-dd"; return df.string(from: Date())
+        }()
+
+        // 表头左：「[旋转图标] 退出横屏」（严格对齐图7）
+        let hLeft = UIView()
+        hLeft.translatesAutoresizingMaskIntoConstraints = false
+
+        let exitBtn = UIButton(type: .system)
+        var exitCfg = UIButton.Configuration.plain()
+        let rotImg = UIImage(systemName: "rectangle.landscape.rotate", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+            ?? UIImage(systemName: "rotate.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        exitCfg.image = rotImg
+        exitCfg.imagePadding = 6
+        exitCfg.baseForegroundColor = MarketTheme.primaryColor
+        exitCfg.attributedTitle = AttributedString("退出横屏", attributes: AttributeContainer([
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
+            .foregroundColor: UIColor.label,
+        ]))
+        exitCfg.contentInsets = .zero
+        exitBtn.configuration = exitCfg
+        exitBtn.translatesAutoresizingMaskIntoConstraints = false
+        exitBtn.addAction(UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        }, for: .touchUpInside)
+
+        hLeft.addSubview(exitBtn)
+        NSLayoutConstraint.activate([
+            exitBtn.leadingAnchor.constraint(equalTo: hLeft.leadingAnchor, constant: 14),
+            exitBtn.centerYAnchor.constraint(equalTo: hLeft.centerYAnchor),
+        ])
+
+        let hRightScroll = UIScrollView()
+        hRightScroll.showsHorizontalScrollIndicator = false
+        hRightScroll.alwaysBounceHorizontal = true
+        hRightScroll.delegate = self
+        hRightScroll.translatesAutoresizingMaskIntoConstraints = false
+        syncedHScrolls.append(hRightScroll)
+
+        let hCols = UIStackView()
+        hCols.axis = .horizontal; hCols.alignment = .center; hCols.spacing = 6
+        hCols.translatesAutoresizingMaskIntoConstraints = false
+        hRightScroll.addSubview(hCols)
+
+        enum LandCol {
+            case sort(MarketFundWatchlistViewController.SortColumn)
+            case maxDrawdown
+            case sharpe
+
+            var title: String {
+                switch self {
+                case let .sort(c): return c.title
+                case .maxDrawdown: return "最大回撤"
+                case .sharpe: return "夏普比率"
+                }
+            }
+
+            var width: CGFloat {
+                switch self {
+                case let .sort(c): return c.width
+                case .maxDrawdown, .sharpe: return 92
+                }
+            }
+        }
+
+        let landCols: [LandCol] = [
+            .sort(.nav), .maxDrawdown, .sharpe, .sort(.addRet),
+            .sort(.w1), .sort(.m1), .sort(.m3), .sort(.m6),
+            .sort(.ytd), .sort(.y1), .sort(.y2), .sort(.y3),
+            .sort(.y5), .sort(.sinceEstab),
+        ]
+
+        for lCol in landCols {
+            let subText: String? = {
+                switch lCol {
+                case .sort(.nav): return latestDateStr
+                case .sort(.addRet): return "添加时长"
+                case .maxDrawdown, .sharpe: return "ⓘ 同类排名"
+                default: return nil
+                }
+            }()
+            let dir: Int = {
+                if case let .sort(c) = lCol, sortCol == c { return sortDir }
+                return 0
+            }()
+            let ctrl = UIControl()
+            ctrl.translatesAutoresizingMaskIntoConstraints = false
+            ctrl.widthAnchor.constraint(equalToConstant: lCol.width).isActive = true
+
+            let tLbl = UILabel()
+            tLbl.text = lCol.title
+            tLbl.font = .systemFont(ofSize: 12, weight: dir != 0 ? .semibold : .regular)
+            tLbl.textColor = dir != 0 ? MarketTheme.primaryColor : .secondaryLabel
+            tLbl.textAlignment = .right
+            let txtSt = UIStackView(arrangedSubviews: [tLbl])
+            txtSt.axis = .vertical; txtSt.spacing = 1; txtSt.alignment = .trailing
+            if let subText {
+                let sLbl = UILabel(); sLbl.text = subText; sLbl.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular); sLbl.textColor = .tertiaryLabel
+                txtSt.addArrangedSubview(sLbl)
+            }
+            let tri = FundWatchSortTrianglesView(sortDir: dir)
+            tri.translatesAutoresizingMaskIntoConstraints = false
+            tri.widthAnchor.constraint(equalToConstant: 8).isActive = true
+            tri.heightAnchor.constraint(equalToConstant: 12).isActive = true
+            let r = UIStackView(arrangedSubviews: [UIView(), txtSt, tri])
+            r.axis = .horizontal; r.alignment = .center; r.spacing = 4
+            r.isUserInteractionEnabled = false
+            r.translatesAutoresizingMaskIntoConstraints = false
+            ctrl.addSubview(r)
+            NSLayoutConstraint.activate([
+                r.topAnchor.constraint(equalTo: ctrl.topAnchor, constant: 4),
+                r.bottomAnchor.constraint(equalTo: ctrl.bottomAnchor, constant: -4),
+                r.leadingAnchor.constraint(equalTo: ctrl.leadingAnchor),
+                r.trailingAnchor.constraint(equalTo: ctrl.trailingAnchor),
+            ])
+            if case let .sort(c) = lCol {
+                ctrl.addAction(UIAction { [weak self] _ in
+                    guard let self else { return }
+                    if self.sortCol != c { self.sortCol = c; self.sortDir = -1 }
+                    else if self.sortDir == -1 { self.sortDir = 1 }
+                    else { self.sortCol = nil; self.sortDir = 0 }
+                    self.renderTable()
+                }, for: .touchUpInside)
+            }
+            hCols.addArrangedSubview(ctrl)
+        }
+
+        let headShadow = WatchlistLeftEdgeShadowView()
+        headShadow.alpha = savedHScrollX > 2 ? 1.0 : 0.0
+        headShadow.translatesAutoresizingMaskIntoConstraints = false
+        syncedShadows.append(headShadow)
+
+        headWrap.addSubview(hLeft)
+        headWrap.addSubview(hRightScroll)
+        headWrap.addSubview(headShadow)
+        NSLayoutConstraint.activate([
+            hLeft.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            hLeft.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            hLeft.leadingAnchor.constraint(equalTo: headWrap.leadingAnchor),
+            hLeft.widthAnchor.constraint(equalToConstant: leftColW),
+
+            headShadow.leadingAnchor.constraint(equalTo: hLeft.trailingAnchor),
+            headShadow.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            headShadow.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            headShadow.widthAnchor.constraint(equalToConstant: 10),
+
+            hRightScroll.topAnchor.constraint(equalTo: headWrap.topAnchor),
+            hRightScroll.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor),
+            hRightScroll.leadingAnchor.constraint(equalTo: hLeft.trailingAnchor),
+            hRightScroll.trailingAnchor.constraint(equalTo: headWrap.trailingAnchor),
+
+            hCols.topAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.topAnchor),
+            hCols.bottomAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.bottomAnchor),
+            hCols.leadingAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.leadingAnchor),
+            hCols.trailingAnchor.constraint(equalTo: hRightScroll.contentLayoutGuide.trailingAnchor, constant: -14),
+            hCols.heightAnchor.constraint(equalTo: hRightScroll.frameLayoutGuide.heightAnchor),
+        ])
+        hRightScroll.contentOffset.x = savedHScrollX
+
+        let rowH: CGFloat = 76
+        let leftRows = UIStackView()
+        leftRows.axis = .vertical
+        leftRows.translatesAutoresizingMaskIntoConstraints = false
+
+        let rightBodyScroll = UIScrollView()
+        rightBodyScroll.showsHorizontalScrollIndicator = false
+        rightBodyScroll.alwaysBounceHorizontal = true
+        rightBodyScroll.delegate = self
+        rightBodyScroll.translatesAutoresizingMaskIntoConstraints = false
+        syncedHScrolls.append(rightBodyScroll)
+
+        let rightRows = UIStackView()
+        rightRows.axis = .vertical
+        rightRows.translatesAutoresizingMaskIntoConstraints = false
+        rightBodyScroll.addSubview(rightRows)
+
+        let metaMap = MarketStore.shared.fundWatchMeta
+        let holdingsMap = MarketStore.shared.holdings
+        for fund in items {
+            let perf = perfCache[fund.id]
+            let isHeld = (holdingsMap[fund.id]?.shares ?? 0) > 0
+            let lCell = UIControl()
+            lCell.translatesAutoresizingMaskIntoConstraints = false
+            lCell.heightAnchor.constraint(equalToConstant: rowH).isActive = true
+            let nLbl = UILabel(); nLbl.text = fund.name; nLbl.font = .systemFont(ofSize: 13.5, weight: .medium); nLbl.numberOfLines = 2; nLbl.lineBreakMode = .byTruncatingTail
+            let cRow = UIStackView(); cRow.axis = .horizontal; cRow.alignment = .center; cRow.spacing = 4
+            let cLbl = UILabel(); cLbl.text = fund.code; cLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular); cLbl.textColor = .secondaryLabel
+            cRow.addArrangedSubview(cLbl)
+            if isHeld {
+                let hTag = UILabel()
+                hTag.text = " 持有 "
+                hTag.font = .systemFont(ofSize: 10, weight: .medium)
+                hTag.textColor = MarketTheme.primaryColor
+                hTag.backgroundColor = MarketTheme.primaryColor.withAlphaComponent(0.10)
+                hTag.layer.cornerRadius = 3
+                hTag.clipsToBounds = true
+                cRow.addArrangedSubview(hTag)
+            }
+            cRow.addArrangedSubview(UIView())
+            let lSt = UIStackView(arrangedSubviews: [nLbl, cRow])
+            lSt.axis = .vertical; lSt.spacing = 3; lSt.isUserInteractionEnabled = false; lSt.translatesAutoresizingMaskIntoConstraints = false
+            lCell.addSubview(lSt)
+            let sep = UIView(); sep.backgroundColor = .separator.withAlphaComponent(0.2); sep.translatesAutoresizingMaskIntoConstraints = false
+            lCell.addSubview(sep)
+            NSLayoutConstraint.activate([
+                lSt.leadingAnchor.constraint(equalTo: lCell.leadingAnchor, constant: 14),
+                lSt.trailingAnchor.constraint(equalTo: lCell.trailingAnchor, constant: -8),
+                lSt.centerYAnchor.constraint(equalTo: lCell.centerYAnchor),
+                sep.leadingAnchor.constraint(equalTo: lCell.leadingAnchor, constant: 14),
+                sep.trailingAnchor.constraint(equalTo: lCell.trailingAnchor),
+                sep.bottomAnchor.constraint(equalTo: lCell.bottomAnchor),
+                sep.heightAnchor.constraint(equalToConstant: 0.5),
+            ])
+            lCell.addAction(UIAction { [weak self] _ in
+                self?.dismiss(animated: true) { self?.onSelectFund(fund) }
+            }, for: .touchUpInside)
+            leftRows.addArrangedSubview(lCell)
+
+            let rRow = UIControl()
+            rRow.translatesAutoresizingMaskIntoConstraints = false
+            rRow.heightAnchor.constraint(equalToConstant: rowH).isActive = true
+            let colsSt = UIStackView()
+            colsSt.axis = .horizontal; colsSt.alignment = .center; colsSt.spacing = 6
+            colsSt.isUserInteractionEnabled = false
+            colsSt.translatesAutoresizingMaskIntoConstraints = false
+
+            let liveNav = perf?.nav ?? fund.price
+            let liveDay = perf?.dayPct ?? fund.changePercent
+            let navSt = UIStackView(); navSt.axis = .vertical; navSt.spacing = 1.5; navSt.translatesAutoresizingMaskIntoConstraints = false
+            navSt.widthAnchor.constraint(equalToConstant: MarketFundWatchlistViewController.SortColumn.nav.width).isActive = true
+            let nv = UILabel(); nv.text = liveNav > 0 ? String(format: "%.4f", liveNav) : "--"; nv.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold); nv.textAlignment = .right
+            let dv = UILabel(); dv.text = liveNav > 0 ? MarketTheme.formatPercent(liveDay) : "--"; dv.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium); dv.textColor = liveNav > 0 ? MarketTheme.changeColor(for: liveDay) : .tertiaryLabel; dv.textAlignment = .right
+            let dt = UILabel(); dt.text = perf?.navDateShort ?? latestDateStr; dt.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular); dt.textColor = .tertiaryLabel; dt.textAlignment = .right
+            [nv, dv, dt].forEach { navSt.addArrangedSubview($0) }
+            colsSt.addArrangedSubview(navSt)
+
+            // 最大回撤 & 夏普比率列（对齐图7）
+            for _ in 0 ..< 2 {
+                let mSt = UIStackView(); mSt.axis = .vertical; mSt.spacing = 2; mSt.translatesAutoresizingMaskIntoConstraints = false
+                mSt.widthAnchor.constraint(equalToConstant: 92).isActive = true
+                let mv = UILabel(); mv.text = "--"; mv.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .regular); mv.textColor = .secondaryLabel; mv.textAlignment = .right
+                let mr = UILabel(); mr.text = "--/--"; mr.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular); mr.textColor = .tertiaryLabel; mr.textAlignment = .right
+                [mv, mr].forEach { mSt.addArrangedSubview($0) }
+                colsSt.addArrangedSubview(mSt)
+            }
+
+            let m = metaMap[fund.id]
+            let addRet = (m?.addedNav ?? 0) > 0 && liveNav > 0 ? (liveNav - m!.addedNav) / m!.addedNav * 100 : liveDay
+            let addDays = max(1, Calendar.current.dateComponents([.day], from: m?.addedAt ?? Date(), to: Date()).day ?? 1)
+            let addSt = UIStackView(); addSt.axis = .vertical; addSt.spacing = 1; addSt.translatesAutoresizingMaskIntoConstraints = false
+            addSt.widthAnchor.constraint(equalToConstant: MarketFundWatchlistViewController.SortColumn.addRet.width).isActive = true
+            let rv = UILabel(); rv.text = liveNav > 0 ? MarketTheme.formatPercent(addRet) : "--"; rv.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold); rv.textColor = liveNav > 0 ? MarketTheme.changeColor(for: addRet) : .tertiaryLabel; rv.textAlignment = .right
+            let dsv = UILabel(); dsv.text = "\(addDays)天"; dsv.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular); dsv.textColor = .secondaryLabel; dsv.textAlignment = .right
+            [rv, dsv].forEach { addSt.addArrangedSubview($0) }
+            colsSt.addArrangedSubview(addSt)
+
+            for col in MarketFundWatchlistViewController.SortColumn.allCases.dropFirst(2) {
+                let vl = UILabel()
+                vl.translatesAutoresizingMaskIntoConstraints = false
+                vl.widthAnchor.constraint(equalToConstant: col.width).isActive = true
+                vl.textAlignment = .right
+                if let val = perf?.periods[col] {
+                    vl.text = MarketTheme.formatPercent(val)
+                    vl.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+                    vl.textColor = MarketTheme.changeColor(for: val)
+                } else {
+                    vl.text = "--"
+                    vl.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+                    vl.textColor = .tertiaryLabel
+                }
+                colsSt.addArrangedSubview(vl)
+            }
+
+            let rSep = UIView(); rSep.backgroundColor = .separator.withAlphaComponent(0.2); rSep.translatesAutoresizingMaskIntoConstraints = false
+            rRow.addSubview(colsSt); rRow.addSubview(rSep)
+            NSLayoutConstraint.activate([
+                colsSt.leadingAnchor.constraint(equalTo: rRow.leadingAnchor),
+                colsSt.trailingAnchor.constraint(equalTo: rRow.trailingAnchor, constant: -14),
+                colsSt.centerYAnchor.constraint(equalTo: rRow.centerYAnchor),
+                rSep.leadingAnchor.constraint(equalTo: rRow.leadingAnchor),
+                rSep.trailingAnchor.constraint(equalTo: rRow.trailingAnchor, constant: -14),
+                rSep.bottomAnchor.constraint(equalTo: rRow.bottomAnchor),
+                rSep.heightAnchor.constraint(equalToConstant: 0.5),
+            ])
+            rRow.addAction(UIAction { [weak self] _ in
+                self?.dismiss(animated: true) { self?.onSelectFund(fund) }
+            }, for: .touchUpInside)
+            rightRows.addArrangedSubview(rRow)
+        }
+
+        let bodyShadow = WatchlistLeftEdgeShadowView()
+        bodyShadow.alpha = savedHScrollX > 2 ? 1.0 : 0.0
+        bodyShadow.translatesAutoresizingMaskIntoConstraints = false
+        syncedShadows.append(bodyShadow)
+
+        bodyContainer.addSubview(leftRows)
+        bodyContainer.addSubview(rightBodyScroll)
+        bodyContainer.addSubview(bodyShadow)
+        NSLayoutConstraint.activate([
+            leftRows.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            leftRows.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+            leftRows.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            leftRows.widthAnchor.constraint(equalToConstant: leftColW),
+
+            bodyShadow.leadingAnchor.constraint(equalTo: leftRows.trailingAnchor),
+            bodyShadow.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            bodyShadow.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+            bodyShadow.widthAnchor.constraint(equalToConstant: 10),
+
+            rightBodyScroll.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            rightBodyScroll.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+            rightBodyScroll.leadingAnchor.constraint(equalTo: leftRows.trailingAnchor),
+            rightBodyScroll.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+
+            rightRows.topAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.topAnchor),
+            rightRows.bottomAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.bottomAnchor),
+            rightRows.leadingAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.leadingAnchor),
+            rightRows.trailingAnchor.constraint(equalTo: rightBodyScroll.contentLayoutGuide.trailingAnchor),
+            rightRows.heightAnchor.constraint(equalTo: rightBodyScroll.frameLayoutGuide.heightAnchor),
+        ])
+        rightBodyScroll.contentOffset.x = savedHScrollX
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isSyncing, syncedHScrolls.contains(where: { $0 === scrollView }) else { return }
+        isSyncing = true
+        let x = scrollView.contentOffset.x
+        savedHScrollX = x
+        for s in syncedHScrolls where s !== scrollView { s.contentOffset.x = x }
+        let a: CGFloat = x > 2 ? 1.0 : 0.0
+        for sh in syncedShadows where sh.alpha != a { sh.alpha = a }
+        isSyncing = false
     }
 }
 

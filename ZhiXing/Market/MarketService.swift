@@ -4975,6 +4975,7 @@ final class MarketService {
                     ("科创", MarketQuote(id: "sh000688", code: "000688", name: "科创50", shortName: "科创50", kind: .index, region: .cnSH, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                     ("恒生", MarketQuote(id: "hkHSI", code: "HSI", name: "恒生指数", shortName: "恒生指数", kind: .index, region: .hk, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                     ("日经", MarketQuote(id: "em_100_N225", code: "N225", name: "日经225", shortName: "日经225", kind: .index, region: .jp, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
+                    ("富时100", MarketQuote(id: "em_100_FTSE", code: "FTSE", name: "伦敦富时100", shortName: "伦敦富时100", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                 ]
                 for (kw, qObj) in keywordMap where title.contains(kw) {
                     let fullSecName = (rawTrackingIdxName?.isEmpty == false) ? rawTrackingIdxName! : qObj.name
@@ -5070,8 +5071,13 @@ final class MarketService {
             var peerAvgMap: [String: Double] = [:]
             var trackingIndexMap: [String: Double] = [:]
             let trackingSym: String? = {
-                guard let c = rawIndexCode, c.count == 6 else { return nil }
-                return (c.hasPrefix("0") || c.hasPrefix("9")) ? "sh\(c)" : "sz\(c)"
+                if let c = rawIndexCode, c.count == 6 {
+                    return (c.hasPrefix("0") || c.hasPrefix("9")) ? "sh\(c)" : "sz\(c)"
+                }
+                if let sqId = sectorQuote?.id, !sqId.isEmpty {
+                    return sqId
+                }
+                return nil
             }()
 
             if let dwjz = bdNum("DWJZ"), dwjz > 0 {
@@ -5464,7 +5470,7 @@ final class MarketService {
             }
 
             // 真实交易确认日（区分 A 股 T+1/T+2 与 QDII T+2/T+3，自动跳过周末，按截止时间顺延）与真实买入/卖出费率
-            let isPurchaseSuspended = sgzt.contains("暂停申购")
+            let isPurchaseSuspended = sgzt.contains("暂停申购") || sgzt.contains("封闭") || sgzt.contains("场内")
             let isQDII = quote.name.uppercased().contains("QDII") || liveFundType.uppercased().contains("QDII")
             let cutoffHour = isQDII ? 14 : 15
 
@@ -5536,6 +5542,39 @@ final class MarketService {
                        let m = rx.firstMatch(in: html, range: NSRange(location: 0, length: nsHtml.length))
                     {
                         liveCompanyEstabDate = nsHtml.substring(with: m.range(at: 1))
+                    }
+                    // 统计去重后的主基金数量（仅统计已成立的开放式/货币等在管基金，排除未成立的新发基金，并循环剥离份额/币种后缀）
+                    let establishedSlice: String = {
+                        if let r = html.range(of: "<!--开放式基金 begin-->") {
+                            return String(html[r.lowerBound...])
+                        }
+                        return html
+                    }()
+                    let estNS = establishedSlice as NSString
+                    if let nameRx = try? NSRegularExpression(pattern: #"class="name"\s+title="([^"]+)""#) {
+                        let matches = nameRx.matches(in: establishedSlice, range: NSRange(location: 0, length: estNS.length))
+                        var uniqueFunds = Set<String>()
+                        let suffixPattern = #"(?:[\(（](?:前端|后端|人民币|美元现汇|美元现钞|美元|港元|欧元|[A-Za-z]类?)[\)）]|人民币|美元现汇|美元现钞|美元|港元|欧元|[A-Za-z]类|[A-Za-z])$"#
+                        for m in matches where m.numberOfRanges >= 2 {
+                            var nm = estNS.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            var prev = ""
+                            while nm != prev {
+                                prev = nm
+                                nm = nm.replacingOccurrences(of: suffixPattern, with: "", options: .regularExpression)
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            if !nm.isEmpty { uniqueFunds.insert(nm) }
+                        }
+                        if uniqueFunds.count > 0 {
+                            liveCompanyIntroText = "共管理\(uniqueFunds.count)只基金。"
+                        }
+                    }
+                    if liveCompanyIntroText.isEmpty,
+                       let rx = try? NSRegularExpression(pattern: #"基金数量:[\s\S]{0,120}?>(\d+)</a>只"#),
+                       let m = rx.firstMatch(in: html, range: NSRange(location: 0, length: nsHtml.length))
+                    {
+                        let cnt = nsHtml.substring(with: m.range(at: 1))
+                        liveCompanyIntroText = "共管理\(cnt)只基金。"
                     }
                 }.resume()
                 _ = cSem.wait(timeout: .now() + 3.0)
@@ -5793,6 +5832,7 @@ final class MarketService {
             if let v = zqPct, v > 0 { assets.append(FundAssetSlice(name: "债券", percent: v, color: cPurple)) }
             if let v = hbPct, v > 0 { assets.append(FundAssetSlice(name: "现金", percent: v, color: cCyan)) }
             if let v = qtPct, v > 0 { assets.append(FundAssetSlice(name: "其他", percent: v, color: cPurple)) }
+            assets.sort { $0.percent > $1.percent }
 
             // 2. 重仓基金 / ETF（ETF 联接基金或 FOF）
             var heldFunds: [FundHoldingFund] = []
@@ -6074,6 +6114,16 @@ final class MarketService {
                 secid = "1.\(symbol.dropFirst(2))"
             } else if symbol.hasPrefix("sz") {
                 secid = "0.\(symbol.dropFirst(2))"
+            } else if symbol.hasPrefix("em_") {
+                let parts = symbol.dropFirst(3).split(separator: "_", maxSplits: 1)
+                guard parts.count == 2 else { completion([:]); return }
+                secid = "\(parts[0]).\(parts[1])"
+            } else if symbol == "usNDX" {
+                secid = "100.NDX"
+            } else if symbol == "usINX" {
+                secid = "100.SPX"
+            } else if symbol == "hkHSI" {
+                secid = "100.HSI"
             } else {
                 completion([:])
                 return

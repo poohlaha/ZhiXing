@@ -3160,9 +3160,11 @@ final class MarketFundDetailViewController: UIViewController {
         }
         bottomWatchBtn.configuration = cfg
 
-        // 底部统一不展示「持仓」按钮，整条展示「买入 / 预约开放买入 / 暂停买入」（对齐图7）
+        // 底部统一不展示「持仓」按钮，区分「预约开放买入」（暂时暂停申购/限额为0，可订阅开放提醒）与「暂停买入」（封闭期/场内等彻底不可申购）
         bottomHoldBtn.isHidden = true
-        if bundle.isPurchaseSuspended {
+        let isPermanentSuspend = bundle.isPurchaseSuspended && bundle.dailyQuotaYuan == nil
+        let isQuotaReserve = (bundle.isPurchaseSuspended && bundle.dailyQuotaYuan != nil) || bundle.dailyQuotaYuan == 0
+        if isPermanentSuspend {
             bottomBuyBtn.isEnabled = false
             bottomBuyBtn.setTitle("暂停买入", for: .normal)
             bottomBuyBtn.setTitle("暂停买入", for: .disabled)
@@ -3172,14 +3174,14 @@ final class MarketFundDetailViewController: UIViewController {
         } else {
             bottomBuyBtn.isEnabled = true
             bottomBuyBtn.backgroundColor = MarketTheme.primaryColor
-            let isQuotaReserve = bundle.dailyQuotaYuan == 0
             bottomBuyBtn.setTitle(isQuotaReserve ? "预约开放买入" : "买入", for: .normal)
             bottomBuyBtn.titleLabel?.font = .systemFont(ofSize: isQuotaReserve ? 14.5 : 15.5, weight: .semibold)
         }
     }
 
     @objc private func openBuyChannelSheet() {
-        if bundle.dailyQuotaYuan == 0 {
+        let isQuotaReserve = (bundle.isPurchaseSuspended && bundle.dailyQuotaYuan != nil) || bundle.dailyQuotaYuan == 0
+        if isQuotaReserve {
             let sheet = FundQuotaRemindSheetViewController(fund: bundle.quote, quotaYuan: bundle.dailyQuotaYuan)
             sheet.modalPresentationStyle = .overFullScreen
             sheet.modalTransitionStyle = .crossDissolve

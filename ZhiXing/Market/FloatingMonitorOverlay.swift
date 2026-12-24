@@ -551,7 +551,7 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyBtn = UIButton(type: .system)
 
-    private static var cachedSparkPoints: [String: [Double]] = [:]
+    static var cachedSparkPoints: [String: [Double]] = [:]
     private var items: [FloatingMonitorItem] = []
     private var sparkPoints: [String: [Double]] = FloatingMonitorPopoverCard.cachedSparkPoints
 
