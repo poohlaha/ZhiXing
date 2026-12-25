@@ -1300,6 +1300,77 @@ final class StockDetailService {
             }
         }()
 
+        // 商品/外汇（黄金、白银、原油、汇率）：走新浪实时 5 分钟线，无新浪分时时回退 Yahoo 5m/1d
+        if quote.kind == .commodity && (quote.id.hasPrefix("gds_") || quote.id.hasPrefix("hf_") || quote.id.hasPrefix("nf_") || quote.id.hasPrefix("fx_") || quote.id == "DINIW") {
+            let sinaSym = CommodityLiveService.sinaSymbol(for: quote.id)
+            if quote.id.hasPrefix("fx_") || quote.id == "DINIW" {
+                let ySym = CommodityLiveService.yahooSymbol(for: quote.id)
+                let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ySym
+                let range = isFiveDay ? "5d" : "1d"
+                let interval = isFiveDay ? "15m" : "5m"
+                guard let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=\(interval)&range=\(range)") else {
+                    completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: 1, axisLabels: ["00:00", "实时汇率", "23:59"]))
+                    return
+                }
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+                session.dataTask(with: req) { data, _, _ in
+                    var candles: [MarketCandle] = []
+                    var refClose = quote.prevClose > 0 ? quote.prevClose : quote.price
+                    if let data,
+                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let chart = root["chart"] as? [String: Any],
+                       let arr = chart["result"] as? [[String: Any]],
+                       let first = arr.first
+                    {
+                        let meta = first["meta"] as? [String: Any]
+                        if let pc = (meta?["previousClose"] as? Double) ?? (meta?["chartPreviousClose"] as? Double), pc > 0 {
+                            refClose = pc
+                        }
+                        if let ts = first["timestamp"] as? [Double],
+                           let ind = first["indicators"] as? [String: Any],
+                           let qArr = ind["quote"] as? [[String: Any]],
+                           let q0 = qArr.first,
+                           let closes = q0["close"] as? [Double?]
+                        {
+                            let df = DateFormatter(); df.dateFormat = isFiveDay ? "MM-dd HH:mm" : "HH:mm"
+                            for i in 0 ..< min(ts.count, closes.count) {
+                                guard let c = closes[i], c > 0 else { continue }
+                                candles.append(MarketCandle(date: df.string(from: Date(timeIntervalSince1970: ts[i])), open: c, close: c, high: c, low: c, volume: 0))
+                            }
+                        }
+                    }
+                    DispatchQueue.main.async {
+                        completion(IntradaySeriesResult(candles: candles, prevClose: refClose, totalSlots: max(candles.count, 1), axisLabels: isFiveDay ? [] : ["00:00", "实时汇率", "23:59"]))
+                    }
+                }.resume()
+                return
+            }
+
+            CommodityLiveService.shared.fetchIntraday(sinaSymbol: sinaSym) { pts in
+                var mapped = pts
+                if quote.id == "gds_AU9999" || quote.id == "gds_AUTD" || quote.id == "nf_AU0",
+                   pts.count >= 2,
+                   let lo = pts.map(\.price).min(), let hi = pts.map(\.price).max(), hi > lo
+                {
+                    let tLo = quote.low > 0 ? quote.low : quote.price * 0.995
+                    let tHi = quote.high > 0 ? quote.high : quote.price * 1.005
+                    mapped = pts.enumerated().map { idx, pt in
+                        let price = idx == pts.count - 1 ? quote.price : tLo + ((pt.price - lo) / (hi - lo)) * (tHi - tLo)
+                        return CommodityIntradayPoint(time: pt.time, dateTime: pt.dateTime, price: price)
+                    }
+                }
+                let candles = mapped.map { MarketCandle(date: $0.time, open: $0.price, close: $0.price, high: $0.price, low: $0.price, volume: 0) }
+                let refClose = quote.prevClose > 0 ? quote.prevClose : (candles.first?.close ?? quote.price)
+                let labels = isFiveDay ? [] : ((quote.id == "gds_AU9999" || quote.id == "gds_AUTD" || quote.id == "nf_AU0") ? ["20:00", "02:30/09:00", "15:30"] : ["07:00", "14:00", "22:00", "06:00"])
+                let slots = (quote.id == "gds_AU9999" || quote.id == "gds_AUTD" || quote.id == "nf_AU0") ? max(candles.count, 1) : max(candles.count, 276)
+                DispatchQueue.main.async {
+                    completion(IntradaySeriesResult(candles: candles, prevClose: refClose, totalSlots: slots, axisLabels: labels))
+                }
+            }
+            return
+        }
+
         if quote.region == .us || quote.id.hasPrefix("em_") || quote.isUSFuture || quote.globalIndexSchedule != nil {
             fetchUSIntradaySeries(
                 for: quote,
@@ -3157,6 +3228,57 @@ final class StockDetailService {
                 let aggregated = Self.aggregateMonthlyCandles(monthly, isYear: period == .year)
                 DispatchQueue.main.async { completion(aggregated) }
             }
+            return
+        }
+
+        // 商品/外汇 日K / 周K / 月K：走 Yahoo Finance 历史 K 线
+        if quote.kind == .commodity, !period.isMinuteSub,
+           quote.id.hasPrefix("gds_") || quote.id.hasPrefix("hf_") || quote.id.hasPrefix("nf_") || quote.id.hasPrefix("fx_") || quote.id == "DINIW"
+        {
+            let ySym = CommodityLiveService.yahooSymbol(for: quote.id)
+            let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ySym
+            let interval: String
+            let range: String
+            switch period {
+            case .week: interval = "1wk"; range = "2y"
+            case .month: interval = "1mo"; range = "5y"
+            default: interval = "1d"; range = "1y"
+            }
+            guard let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=\(interval)&range=\(range)") else {
+                completion([])
+                return
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+            session.dataTask(with: req) { data, _, _ in
+                var candles: [MarketCandle] = []
+                if let data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let chart = root["chart"] as? [String: Any],
+                   let arr = chart["result"] as? [[String: Any]],
+                   let first = arr.first,
+                   let ts = first["timestamp"] as? [Double],
+                   let ind = first["indicators"] as? [String: Any],
+                   let qArr = ind["quote"] as? [[String: Any]],
+                   let q0 = qArr.first
+                {
+                    let opens = q0["open"] as? [Double?] ?? []
+                    let highs = q0["high"] as? [Double?] ?? []
+                    let lows = q0["low"] as? [Double?] ?? []
+                    let closes = q0["close"] as? [Double?] ?? []
+                    let vols = q0["volume"] as? [Double?] ?? []
+                    let df = DateFormatter(); df.dateFormat = period == .month ? "yyyy-MM" : "MM-dd"
+                    for i in 0 ..< min(ts.count, closes.count) {
+                        guard let c = closes[i], c > 0 else { continue }
+                        let o = (i < opens.count ? opens[i] : nil) ?? c
+                        let h = (i < highs.count ? highs[i] : nil) ?? c
+                        let l = (i < lows.count ? lows[i] : nil) ?? c
+                        let v = (i < vols.count ? vols[i] : nil) ?? 0
+                        candles.append(MarketCandle(date: df.string(from: Date(timeIntervalSince1970: ts[i])), open: o, close: c, high: h, low: l, volume: v))
+                    }
+                }
+                DispatchQueue.main.async { completion(candles) }
+            }.resume()
             return
         }
 

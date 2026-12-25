@@ -57,6 +57,11 @@ final class MarketHomeViewController: UIViewController {
     private var liveUSStocks: [(quote: MarketQuote, volumeText: String, etfText: String)] = MarketService.shared.usStockRanking(tabIndex: 0)
     private var liveCapQuotes: [MarketQuote] = []
     private var commodityQuotes: [MarketQuote] = MarketService.shared.hotCommoditiesCatalog
+    private var commodityLiveMap: [String: CommodityLiveQuote] = [:]
+    private var goldDomesticPoints: [CommodityIntradayPoint] = []
+    private var goldIntlPoints: [CommodityIntradayPoint] = []
+    private let goldHeroCard = GoldHeroCardView()
+    private var isFetchingCommodity = false
 
     private var liveRefreshTimer: Timer?
     private var liveTimerTickCount = 0
@@ -259,6 +264,9 @@ final class MarketHomeViewController: UIViewController {
             self.topTabsContainer.layoutIfNeeded()
         }
         renderAll()
+        if mode == .commodity {
+            fetchCommodityLiveData()
+        }
     }
 
     private func updateColorToggleIcon() {
@@ -669,6 +677,9 @@ final class MarketHomeViewController: UIViewController {
 
         let batchGroup = DispatchGroup()
 
+        // 0. 同步拉取新浪商品/黄金/原油/外汇实时行情
+        fetchCommodityLiveData()
+
         // 1. 腾讯批量拉取当前选中市场的所有大盘指数实时报价
         let allIndices = StockRegionTab.allCases.flatMap { indicesByRegion[$0.key] ?? [] }
         batchGroup.enter()
@@ -679,12 +690,12 @@ final class MarketHomeViewController: UIViewController {
             for r in StockRegionTab.allCases {
                 self.indicesByRegion[r.key] = (self.indicesByRegion[r.key] ?? []).map { map[$0.id] ?? $0 }
             }
-            if !showCenterHUD {
+            if !showCenterHUD, self.topMode == .stock {
                 let savedOffset = self.indexScrollView.contentOffset
                 self.renderRegionPills()
                 self.renderIndexStrip()
                 self.indexScrollView.setContentOffset(savedOffset, animated: false)
-                if self.selectedRegion == .cn, self.topMode == .stock {
+                if self.selectedRegion == .cn {
                     self.renderRegionBody()
                 }
             }
@@ -899,6 +910,7 @@ final class MarketHomeViewController: UIViewController {
     }
 
     private func renderIndexStrip() {
+        guard topMode == .stock else { return }
         let items = indicesByRegion[selectedRegion.key] ?? []
         let showGrid = (selectedRegion == .cn && cnIndicesExpanded)
 
@@ -2771,59 +2783,161 @@ final class MarketHomeViewController: UIViewController {
         return card
     }
 
-    // MARK: - 商品子页（对齐截图：3张干净白卡 + 商品板块 3×2 + 黄金·期货·外汇列表）
+    // MARK: - 商品子页（对齐图2/图3 黄金实时卡片 + 贵金属 / 能源原油 / 全球外汇）
+
+    private func fetchCommodityLiveData() {
+        guard !isFetchingCommodity else { return }
+        isFetchingCommodity = true
+
+        let g = DispatchGroup()
+        var latestMap: [String: CommodityLiveQuote] = [:]
+        var latestPts: [CommodityIntradayPoint] = []
+
+        g.enter()
+        CommodityLiveService.shared.fetchAllQuotes { map in
+            latestMap = map
+            g.leave()
+        }
+
+        g.enter()
+        CommodityLiveService.shared.fetchIntraday(sinaSymbol: "XAU") { pts in
+            latestPts = pts
+            g.leave()
+        }
+
+        g.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            self.isFetchingCommodity = false
+            if !latestMap.isEmpty {
+                self.commodityLiveMap = latestMap
+                self.commodityQuotes = [
+                    "gds_AU9999", "hf_XAU", "gds_AUTD", "nf_AU0", "hf_XAG", "nf_AG0",
+                    "hf_CL", "hf_OIL", "nf_SC0",
+                    "fx_susdcny", "fx_susdcnh", "DINIW", "fx_seurusd", "fx_sjpycny", "fx_shkdcny", "fx_sgbpcny",
+                ].compactMap { latestMap[$0]?.quote }
+            }
+            if !latestPts.isEmpty {
+                self.goldIntlPoints = latestPts
+                self.goldDomesticPoints = latestPts
+            }
+            self.goldHeroCard.update(
+                quotes: self.commodityLiveMap,
+                domesticPoints: self.goldDomesticPoints,
+                intlPoints: self.goldIntlPoints
+            )
+            if self.topMode == .commodity {
+                self.renderCommodityBody()
+            }
+        }
+    }
 
     private func renderCommodityBody() {
         commodityBodyStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        // 顶部 3 张宏观核心白卡
-        let top3 = UIStackView(); top3.axis = .horizontal; top3.distribution = .fillEqually; top3.spacing = 8
-        for q in [commodityQuotes[0], commodityQuotes[2], commodityQuotes[3]] {
-            let c = UIControl(); c.backgroundColor = MarketTheme.cardBackground; c.layer.cornerRadius = 14
-            let n = UILabel(); n.text = q.shortName; n.font = .systemFont(ofSize: 11.5); n.textColor = .secondaryLabel
-            let p = UILabel(); p.text = q.formattedPrice; p.font = .monospacedDigitSystemFont(ofSize: 16, weight: .heavy); p.textColor = MarketTheme.changeColor(for: q.changePercent)
-            let pct = UILabel(); pct.text = MarketTheme.formatPercent(q.changePercent); pct.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .bold); pct.textColor = MarketTheme.changeColor(for: q.changePercent)
-            let s = UIStackView(arrangedSubviews: [n, p, pct]); s.axis = .vertical; s.spacing = 3; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
-            c.addSubview(s); pin(s, in: c, inset: 10)
-            c.addAction(UIAction { [weak self] _ in self?.openStockDetail(q) }, for: .touchUpInside)
-            top3.addArrangedSubview(c)
+        // 1. 黄金实时卡片（收起态 3 奶油金小卡 / 展开态 国内金价·国际金价·门店金价 + 金色走势图）
+        goldHeroCard.onOpenDetail = { [weak self] q in
+            self?.openStockDetail(q)
         }
-        commodityBodyStack.addArrangedSubview(top3)
+        goldHeroCard.onRefreshRequested = { [weak self] in
+            self?.fetchCommodityLiveData()
+        }
+        goldHeroCard.update(
+            quotes: commodityLiveMap,
+            domesticPoints: goldDomesticPoints,
+            intlPoints: goldIntlPoints
+        )
+        commodityBodyStack.addArrangedSubview(goldHeroCard)
 
-        let secHead = makeSectionTitleRow("商品与外汇板块", "全球实时")
-        commodityBodyStack.addArrangedSubview(secHead)
+        // 若尚未拿到实时数据，触发一次拉取
+        if commodityLiveMap.isEmpty {
+            fetchCommodityLiveData()
+        }
 
-        let commSecs = MarketService.shared.sectors(for: .commodity)
-        let grid = UIStackView(); grid.axis = .vertical; grid.spacing = 8
-        for start in stride(from: 0, to: commSecs.count, by: 3) {
-            let row = UIStackView(); row.axis = .horizontal; row.distribution = .fillEqually; row.spacing = 8
-            for sec in commSecs[start ..< min(start + 3, commSecs.count)] {
-                let tile = UIControl()
-                tile.backgroundColor = MarketTheme.changeSoftBackground(for: sec.changePercent)
-                tile.layer.cornerRadius = 12
-                let n = UILabel(); n.text = sec.name; n.font = .systemFont(ofSize: 12.5, weight: .bold); n.textAlignment = .center
-                let p = UILabel(); p.text = MarketTheme.formatPercent(sec.changePercent); p.font = .monospacedDigitSystemFont(ofSize: 14, weight: .heavy); p.textColor = MarketTheme.changeColor(for: sec.changePercent); p.textAlignment = .center
-                let lead = UILabel(); lead.text = sec.leadStockName; lead.font = .systemFont(ofSize: 10.5); lead.textColor = .secondaryLabel; lead.textAlignment = .center
-                let s = UIStackView(arrangedSubviews: [n, p, lead]); s.axis = .vertical; s.spacing = 3; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
-                tile.addSubview(s); pin(s, in: tile, inset: 10)
-                tile.addAction(UIAction { [weak self] _ in self?.pushVC(MarketSectorDetailViewController(sector: sec)) }, for: .touchUpInside)
-                row.addArrangedSubview(tile)
+        let sections: [(id: String, title: String, sub: String, keys: [String])] = [
+            ("metals", "贵金属", "黄金 · 白银", ["gds_AU9999", "hf_XAU", "gds_AUTD", "nf_AU0", "hf_XAG", "nf_AG0"]),
+            ("energy", "能源原油", "国际 · 国内", ["hf_CL", "hf_OIL", "nf_SC0"]),
+            ("fx", "全球外汇", "实时汇率", ["fx_susdcny", "fx_susdcnh", "DINIW", "fx_seurusd", "fx_sjpycny", "fx_shkdcny", "fx_sgbpcny"]),
+        ]
+
+        for sec in sections {
+            let orderedKeys = CommodityOrderStore.shared.orderedKeys(section: sec.id, defaults: sec.keys)
+            let items = orderedKeys.compactMap { commodityLiveMap[$0] }
+            guard !items.isEmpty else { continue }
+
+            // 图6：标题字大一点、不用加粗、上方多空点，右侧「＋ 添加」入口
+            let headWrap = UIView()
+            let tLbl = UILabel()
+            tLbl.text = sec.title
+            tLbl.font = .systemFont(ofSize: 16.5, weight: .regular)
+            tLbl.textColor = .label
+
+            let addBtn = UIButton(type: .system)
+            var aCfg = UIButton.Configuration.plain()
+            aCfg.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+            aCfg.imagePadding = 3
+            aCfg.attributedTitle = AttributedString("添加", attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .regular),
+                .foregroundColor: MarketTheme.primaryColor,
+            ]))
+            aCfg.baseForegroundColor = MarketTheme.primaryColor
+            aCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 2)
+            addBtn.configuration = aCfg
+            addBtn.addAction(UIAction { [weak self] _ in
+                self?.presentCommodityAddPicker(sectionId: sec.id)
+            }, for: .touchUpInside)
+
+            let hRow = UIStackView(arrangedSubviews: [tLbl, UIView(), addBtn])
+            hRow.axis = .horizontal
+            hRow.alignment = .center
+            hRow.translatesAutoresizingMaskIntoConstraints = false
+            headWrap.addSubview(hRow)
+            NSLayoutConstraint.activate([
+                hRow.topAnchor.constraint(equalTo: headWrap.topAnchor, constant: 12),
+                hRow.bottomAnchor.constraint(equalTo: headWrap.bottomAnchor, constant: -2),
+                hRow.leadingAnchor.constraint(equalTo: headWrap.leadingAnchor, constant: 4),
+                hRow.trailingAnchor.constraint(equalTo: headWrap.trailingAnchor, constant: -4),
+            ])
+            commodityBodyStack.addArrangedSubview(headWrap)
+
+            let card = CommodityReorderableSectionCard(items: items)
+            card.onTapItem = { [weak self] item in self?.openStockDetail(item.quote) }
+            card.onOrderChanged = { newKeys in
+                CommodityOrderStore.shared.saveOrder(section: sec.id, keys: newKeys)
             }
-            grid.addArrangedSubview(row)
+            card.onDeleteItem = { key in
+                CommodityOrderStore.shared.deleteKey(section: sec.id, key: key)
+            }
+            commodityBodyStack.addArrangedSubview(card)
         }
-        commodityBodyStack.addArrangedSubview(grid)
 
-        commodityBodyStack.addArrangedSubview(makeSectionTitleRow("黄金 · 期货 · 外汇", "最新价 / 涨跌"))
-
-        let listCard = makeCard(); listCard.clipsToBounds = true
-        let listStack = UIStackView(); listStack.axis = .vertical; listStack.translatesAutoresizingMaskIntoConstraints = false
-        for (i, q) in commodityQuotes.enumerated() {
-            let r = MarketQuoteRowView(quote: q, subtitleOverride: "\(q.code) · \(q.statusText)", showDivider: i < commodityQuotes.count - 1)
-            r.onTap = { [weak self] in self?.openStockDetail(q) }
-            listStack.addArrangedSubview(r)
+        // 底部数据来源说明
+        if let sample = commodityLiveMap["gds_AU9999"] ?? commodityLiveMap["hf_XAU"] {
+            let foot = UILabel()
+            foot.text = "行情来源：新浪财经实时数据 · 更新于 \(sample.updateTimeText)"
+            foot.font = .systemFont(ofSize: 11)
+            foot.textColor = .tertiaryLabel
+            foot.textAlignment = .center
+            commodityBodyStack.addArrangedSubview(foot)
         }
-        listCard.addSubview(listStack); pin(listStack, in: listCard, inset: 0)
-        commodityBodyStack.addArrangedSubview(listCard)
+    }
+
+    private func presentCommodityAddPicker(sectionId: String) {
+        guard let meta = CommodityLiveService.sectionCatalog[sectionId] else { return }
+        let picker = CommodityAddPickerViewController(
+            sectionId: sectionId,
+            titleText: "添加\(meta.title)",
+            allKeys: meta.defaults + meta.extras,
+            quotesMap: commodityLiveMap
+        )
+        picker.onChanged = { [weak self] in
+            self?.renderCommodityBody()
+        }
+        let nav = UINavigationController(rootViewController: picker)
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
     }
 
     // MARK: - 通用 UI 构造与跳转

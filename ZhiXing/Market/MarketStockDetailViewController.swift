@@ -307,15 +307,16 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             dynamicTabView.selectSubTab(0)
         }
 
-        // 吸顶占位视图
-        stickyPlaceholder.backgroundColor = .clear
-        stickyPlaceholder.translatesAutoresizingMaskIntoConstraints = false
-        stickyPlaceholderHeight = stickyPlaceholder.heightAnchor.constraint(equalToConstant: stickyTabsView.preferredHeight)
+        // 商品/外汇详情页：隐藏相关板块及下方全部 Tab 卡片（图5）
+        let isCommodity = quote.kind == .commodity
+        stickyPlaceholder.isHidden = isCommodity
+        stickyPlaceholderHeight = stickyPlaceholder.heightAnchor.constraint(equalToConstant: isCommodity ? 0 : stickyTabsView.preferredHeight)
         stickyPlaceholderHeight.isActive = true
         contentStack.addArrangedSubview(stickyPlaceholder)
 
         // Tab 内容区（使用垂直 StackView，隐藏非激活 Tab 时高度自动收起无约束冲突）
         tabContainer.backgroundColor = Self.softTabContainerBg
+        tabContainer.isHidden = isCommodity
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(tabContainer)
 
@@ -336,6 +337,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         showTabPane(quote.isExchangeETF ? .dynamic : .capital)
 
         // 浮动吸顶双行 Tab（叠在 scrollView 之上）
+        stickyTabsView.isHidden = quote.kind == .commodity
         stickyTabsView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stickyTabsView)
         stickyTopConstraint = stickyTabsView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 0)
@@ -1080,8 +1082,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         chartAreaRow.spacing = 8
         stack.addArrangedSubview(chartAreaRow)
 
-        // 6. 相关板块横滑条（ETF 不显示相关板块）
-        if !quote.isExchangeETF {
+        // 6. 相关板块横滑条（ETF / 商品 / 外汇不显示相关板块）
+        if !quote.isExchangeETF && quote.kind != .commodity {
             let boardScroll = UIScrollView()
             boardScroll.showsHorizontalScrollIndicator = false
             boardScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
