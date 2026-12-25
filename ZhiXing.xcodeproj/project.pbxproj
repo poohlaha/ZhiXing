@@ -6,8 +6,37 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		E100000130C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E100000230C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E100000330C8E634006FDFF0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D8564A7330C8E633006FDFF0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E100001030C8E634006FDFF0;
+			remoteInfo = ZhiXingLiveActivityExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E100000430C8E634006FDFF0 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E100000130C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		D8564A7B30C8E633006FDFF0 /* ZhiXing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhiXing.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E100000230C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ZhiXingLiveActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -17,6 +46,13 @@
 				Info.plist,
 			);
 			target = D8564A7A30C8E633006FDFF0 /* ZhiXing */;
+		};
+		E100000530C8E634006FDFF0 /* Exceptions for "ZhiXingLiveActivity" folder in "ZhiXingLiveActivityExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = E100001030C8E634006FDFF0 /* ZhiXingLiveActivityExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -29,10 +65,25 @@
 			path = ZhiXing;
 			sourceTree = "<group>";
 		};
+		E100000630C8E634006FDFF0 /* ZhiXingLiveActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				E100000530C8E634006FDFF0 /* Exceptions for "ZhiXingLiveActivity" folder in "ZhiXingLiveActivityExtension" target */,
+			);
+			path = ZhiXingLiveActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		D8564A7830C8E633006FDFF0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E100000830C8E634006FDFF0 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -46,6 +97,7 @@
 			isa = PBXGroup;
 			children = (
 				D8564A7D30C8E633006FDFF0 /* ZhiXing */,
+				E100000630C8E634006FDFF0 /* ZhiXingLiveActivity */,
 				D8564A7C30C8E633006FDFF0 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,6 +106,7 @@
 			isa = PBXGroup;
 			children = (
 				D8564A7B30C8E633006FDFF0 /* ZhiXing.app */,
+				E100000230C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -68,10 +121,12 @@
 				D8564A7730C8E633006FDFF0 /* Sources */,
 				D8564A7830C8E633006FDFF0 /* Frameworks */,
 				D8564A7930C8E633006FDFF0 /* Resources */,
+				E100000430C8E634006FDFF0 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E100001430C8E634006FDFF0 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				D8564A7D30C8E633006FDFF0 /* ZhiXing */,
@@ -82,6 +137,28 @@
 			productName = ZhiXing;
 			productReference = D8564A7B30C8E633006FDFF0 /* ZhiXing.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E100001030C8E634006FDFF0 /* ZhiXingLiveActivityExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E100001330C8E634006FDFF0 /* Build configuration list for PBXNativeTarget "ZhiXingLiveActivityExtension" */;
+			buildPhases = (
+				E100000730C8E634006FDFF0 /* Sources */,
+				E100000830C8E634006FDFF0 /* Frameworks */,
+				E100000930C8E634006FDFF0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E100000630C8E634006FDFF0 /* ZhiXingLiveActivity */,
+			);
+			name = ZhiXingLiveActivityExtension;
+			packageProductDependencies = (
+			);
+			productName = ZhiXingLiveActivityExtension;
+			productReference = E100000230C8E634006FDFF0 /* ZhiXingLiveActivityExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -113,12 +190,20 @@
 			projectRoot = "";
 			targets = (
 				D8564A7A30C8E633006FDFF0 /* ZhiXing */,
+				E100001030C8E634006FDFF0 /* ZhiXingLiveActivityExtension */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		D8564A7930C8E633006FDFF0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E100000930C8E634006FDFF0 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -135,7 +220,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E100000730C8E634006FDFF0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E100001430C8E634006FDFF0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E100001030C8E634006FDFF0 /* ZhiXingLiveActivityExtension */;
+			targetProxy = E100000330C8E634006FDFF0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		D8564A8F30C8E634006FDFF0 /* Debug */ = {
@@ -143,10 +243,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = ZhiXing/ZhiXing.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = WXCUELC4PB;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ZhiXing/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "知行";
@@ -176,10 +277,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = ZhiXing/ZhiXing.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = WXCUELC4PB;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ZhiXing/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "知行";
@@ -323,6 +425,62 @@
 			};
 			name = Release;
 		};
+		E100001130C8E634006FDFF0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ZhiXingLiveActivity/ZhiXingLiveActivityExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ZhiXingLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "知行盯盘";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.ZhiXing.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E100001230C8E634006FDFF0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ZhiXingLiveActivity/ZhiXingLiveActivityExtension.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ZhiXingLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "知行盯盘";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.ZhiXing.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -340,6 +498,15 @@
 			buildConfigurations = (
 				D8564A8F30C8E634006FDFF0 /* Debug */,
 				D8564A9030C8E634006FDFF0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E100001330C8E634006FDFF0 /* Build configuration list for PBXNativeTarget "ZhiXingLiveActivityExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E100001130C8E634006FDFF0 /* Debug */,
+				E100001230C8E634006FDFF0 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

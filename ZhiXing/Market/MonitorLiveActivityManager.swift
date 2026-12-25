@@ -101,7 +101,7 @@ final class MonitorLiveActivityManager {
 
     /// 判断盯盘标的是否正处于交易开盘时段（已收盘/休市标的不会在灵动岛展示）
     private func isMarketCurrentlyOpen(for quote: MarketQuote) -> Bool {
-        if quote.isSuspendedNow { return false }
+        if quote.isSuspendedNow || quote.region.isMarketHoliday() { return false }
         if let st = quote.customStatusText, st.contains("已收盘") || st.contains("休市") || st.contains("停牌") {
             return false
         }
@@ -121,14 +121,28 @@ final class MonitorLiveActivityManager {
             return mins < 5 * 60 || mins >= 6 * 60
         }
 
-        // 海外大盘指数（含伦敦富时100、欧股、美股大盘指数等，按交易所本地时区精确判断，自动适配冬/夏令时）
+        // 海外大盘指数（含伦敦富时100、欧股、美股大盘指数、日经225等，按交易所本地时区精确判断，自动适配冬/夏令时及各国休市）
         if let sched = quote.globalIndexSchedule {
             var localCal = Calendar(identifier: .gregorian)
             localCal.timeZone = TimeZone(identifier: sched.tzIdentifier) ?? .current
-            let lc = localCal.dateComponents([.weekday, .hour, .minute], from: now)
+            let lc = localCal.dateComponents([.month, .day, .weekday, .hour, .minute], from: now)
+            let lm = lc.month ?? 1
+            let ld = lc.day ?? 1
+            let isJapan = quote.region == .jp || sched.tzIdentifier == "Asia/Tokyo"
+            // 元旦全球休市；欧美/港/韩圣诞节(12/25)与节礼日(12/26)休市，日本圣诞节正常开市
+            if lm == 1 && ld == 1 {
+                return false
+            }
+            if !isJapan && lm == 12 && (ld == 25 || ld == 26) {
+                return false
+            }
             let lwd = lc.weekday ?? 2
             guard lwd >= 2, lwd <= 6 else { return false }
             let lmins = (lc.hour ?? 0) * 60 + (lc.minute ?? 0)
+            // 日本东证午休 11:30~12:30 JST（北京时间 10:30~11:30）
+            if isJapan && lmins > 11 * 60 + 30 && lmins < 12 * 60 + 30 {
+                return false
+            }
             func parseHM(_ hm: String) -> Int {
                 let p = hm.split(separator: ":").compactMap { Int($0) }
                 return p.count == 2 ? p[0] * 60 + p[1] : 0
@@ -143,16 +157,14 @@ final class MonitorLiveActivityManager {
             let uc = usCal.dateComponents([.weekday, .hour, .minute], from: now)
             let uwd = uc.weekday ?? 2 // 1=Sun, 7=Sat
             let umins = (uc.hour ?? 0) * 60 + (uc.minute ?? 0)
-            if quote.kind == .index {
-                // 美股大盘指数（纳斯达克/道琼斯/标普500）无盘前盘后夜盘，仅美东 09:30~16:00 开盘
+            // 美股大盘指数（含标普100等权/纳斯达克/道琼斯/标普500）无盘前盘后夜盘，严格仅美东工作日 09:30~16:00 开盘
+            if quote.kind == .index || quote.kind == .fund || quote.name.contains("指数") || quote.name.contains("标普") || quote.name.contains("纳斯达克") || quote.name.contains("道琼斯") || quote.name.contains("等权") {
                 guard uwd >= 2, uwd <= 6 else { return false }
                 return umins >= 9 * 60 + 30 && umins <= 16 * 60
             }
-            // 美股个股：盘前/盘中/盘后（美东周一~周五 04:00~20:00）+ 夜盘（美东周日 20:00 ~ 周五 20:00）
-            if uwd == 7 { return false }
-            if uwd == 1 { return umins >= 20 * 60 }
-            if uwd == 6 { return umins <= 20 * 60 }
-            return true
+            // 美股个股：仅美东工作日盘前/盘中/盘后（04:00~20:00），避开休市时段显示收盘旧数据
+            guard uwd >= 2, uwd <= 6 else { return false }
+            return umins >= 4 * 60 && umins <= 20 * 60
         case .commodity:
             return true
         case .hk:
@@ -177,6 +189,8 @@ final class MonitorLiveActivityManager {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             let items = FloatingMonitorStore.shared.loadItems()
             let enabled = FloatingMonitorStore.shared.isEnabled
+            let showIsland = FloatingMonitorStore.shared.showInDynamicIsland
+            let showNotify = FloatingMonitorStore.shared.showInNotificationBar
             let openItems = items.filter { isMarketCurrentlyOpen(for: $0.quote) }
 
             let df = DateFormatter()
@@ -184,7 +198,7 @@ final class MonitorLiveActivityManager {
             let nowTime = df.string(from: Date())
             saveWidgetSnapshot(allItems: items, updatedTime: nowTime)
 
-            if !enabled || openItems.isEmpty {
+            if !enabled || (!showIsland && !showNotify) || openItems.isEmpty {
                 Task {
                     for activity in Activity<MonitorLiveActivityAttributes>.activities {
                         await activity.end(nil, dismissalPolicy: .immediate)
@@ -218,7 +232,9 @@ final class MonitorLiveActivityManager {
             let state = MonitorLiveActivityAttributes.ContentState(
                 items: topItems,
                 activeIndex: safeIdx,
-                updatedTime: nowTime
+                updatedTime: nowTime,
+                showInDynamicIsland: showIsland,
+                showInNotificationBar: showNotify
             )
             let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
 

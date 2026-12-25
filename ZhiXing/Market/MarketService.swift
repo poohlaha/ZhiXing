@@ -291,8 +291,13 @@ final class MarketService {
             }
         }
 
-        // 全球指数（英国富时100 FTSE、德国 DAX、法国 CAC40、日经225、韩国 KOSPI 等）同步拉取 Yahoo 5日日线修正新浪偶发隔日昨收偏差
-        let yahooGlobalIndices = eastMoneyItems.filter { $0.id.hasPrefix("em_100_") }
+        // 全球指数与美债收益率同步拉取 Yahoo 5日日线作为互备与昨收校准
+        let yahooGlobalIndices = eastMoneyItems.filter {
+            $0.id.hasPrefix("em_100_")
+                || $0.id.uppercased() == "EM_171_US10Y"
+                || $0.id.uppercased() == "EM_171_US30Y"
+                || $0.id.uppercased() == "EM_171_US5Y"
+        }
         for item in yahooGlobalIndices {
             let ySym = yahooSymbol(for: item)
             guard let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
@@ -1362,6 +1367,9 @@ final class MarketService {
             case "FCHI", "CAC": return "^FCHI"
             case "N225": return "^N225"
             case "KS11": return "^KS11"
+            case "US10Y": return "^TNX"
+            case "US30Y": return "^TYX"
+            case "US5Y": return "^FVX"
             default:
                 if upperCode.hasSuffix(".KS") || upperCode.hasSuffix(".KQ")
                     || upperCode.hasSuffix(".TW") || upperCode.hasSuffix(".TWO")

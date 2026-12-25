@@ -1311,6 +1311,7 @@ final class MarketHomeViewController: UIViewController {
     }
 
     private func intradayProgress(for region: MarketRegion) -> CGFloat {
+        if region.isMarketHoliday() { return 1.0 }
         let cal = Calendar(identifier: .gregorian)
         switch region {
         case .cnSH, .cnSZ:

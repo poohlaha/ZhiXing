@@ -35,6 +35,22 @@
             let items: [SnapshotItem]
             let activeIndex: Int
             let updatedTime: String
+            let showInDynamicIsland: Bool
+            let showInNotificationBar: Bool
+
+            init(
+                items: [SnapshotItem],
+                activeIndex: Int,
+                updatedTime: String,
+                showInDynamicIsland: Bool = true,
+                showInNotificationBar: Bool = true
+            ) {
+                self.items = items
+                self.activeIndex = activeIndex
+                self.updatedTime = updatedTime
+                self.showInDynamicIsland = showInDynamicIsland
+                self.showInNotificationBar = showInNotificationBar
+            }
         }
 
         let title: String

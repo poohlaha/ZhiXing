@@ -824,6 +824,12 @@ private final class FloatingMonitorCompactCell: UITableViewCell {
             subLbl.text = "\(q.formattedPrice)  0.00%"
             sparkView.isDashedPlaceholder = true
             sparkView.values = []
+        } else if sparkValues.count < 2 {
+            // 未开盘/盘前集合竞价暂无分时曲线时展示水平虚线占位，避免出现空白
+            subLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
+            subLbl.text = "\(q.formattedPrice)  \(MarketTheme.formatPercent(q.changePercent))"
+            sparkView.isDashedPlaceholder = true
+            sparkView.values = []
         } else {
             subLbl.textColor = MarketTheme.changeColor(for: q.changePercent)
             subLbl.text = "\(q.formattedPrice)  \(MarketTheme.formatPercent(q.changePercent))"
@@ -836,35 +842,89 @@ private final class FloatingMonitorCompactCell: UITableViewCell {
     }
 
     private static func computeProgressRatio(for q: MarketQuote, pointCount: Int) -> CGFloat {
-        guard pointCount > 0 else { return 1.0 }
-        let isInProgress: Bool = {
-            if let sched = q.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
-                var cal = Calendar(identifier: .gregorian)
-                cal.timeZone = tz
-                let comps = cal.dateComponents([.weekday, .hour, .minute], from: Date())
-                let wd = comps.weekday ?? 2
-                guard wd >= 2, wd <= 6 else { return false }
-                let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
-                let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
-                let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-                return m >= startMin && m < (startMin + sched.slots)
+        guard pointCount > 0, !q.region.isMarketHoliday() else { return 1.0 }
+        let now = Date()
+
+        // 1. 海外大盘指数（如英国富时100、欧股等）：按交易所本地时钟实际已交易分钟数计算占比（不依赖采样点数）
+        if let sched = q.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = tz
+            let comps = cal.dateComponents([.weekday, .hour, .minute], from: now)
+            let wd = comps.weekday ?? 2
+            guard wd >= 2, wd <= 6 else { return 1.0 }
+            let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
+            let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
+            let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            let totalMins = max(60, sched.slots)
+            guard m >= startMin, m < (startMin + totalMins) else { return 1.0 }
+            let elapsed: Int = {
+                if let lunch = q.globalIndexLunchBreak {
+                    if m >= lunch.startMin && m < lunch.endMin { return max(1, lunch.startMin - startMin) }
+                    if m >= lunch.endMin { return max(1, (m - startMin) - (lunch.endMin - lunch.startMin)) }
+                }
+                return max(1, m - startMin)
+            }()
+            let effectiveTotal: Int = {
+                if let lunch = q.globalIndexLunchBreak {
+                    return max(60, totalMins - (lunch.endMin - lunch.startMin))
+                }
+                return totalMins
+            }()
+            return max(0.05, min(1.0, CGFloat(elapsed) / CGFloat(effectiveTotal)))
+        }
+
+        // 2. 美股股指期货 / 外盘期货（23 小时交易制，06:00~次日 05:00 北京时间）：节假日/休盘返回 1.0 铺满
+        if q.isUSFuture || q.kind == .commodity || q.region == .commodity {
+            if MarketRegion.commodity.isMarketHoliday(now: now) || MarketRegion.us.isMarketHoliday(now: now) {
+                return 1.0
             }
-            return q.region.isIntradaySessionInProgress()
-        }()
-        guard isInProgress else { return 1.0 }
-        let totalSlots: CGFloat = {
-            if let sched = q.globalIndexSchedule {
-                let lunchSkip = q.globalIndexLunchBreak.map { max(0, $0.endMin - $0.startMin - 1) } ?? 0
-                return CGFloat(max(60, sched.slots + 1 - lunchSkip))
+            var bjCal = Calendar(identifier: .gregorian)
+            bjCal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let c = bjCal.dateComponents([.weekday, .hour, .minute], from: now)
+            let wd = c.weekday ?? 2
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            if wd == 1 || (wd == 7 && m >= 5 * 60) || (wd == 2 && m < 6 * 60) || (m >= 5 * 60 && m < 6 * 60) {
+                return 1.0
             }
-            switch q.region {
-            case .cnSH, .cnSZ, .fund: return 241
-            case .hk: return 331
-            case .us, .kr: return 391
-            case .jp: return 332
-            case .commodity: return 241
-            }
-        }()
-        return max(0.05, min(1.0, CGFloat(pointCount) / totalSlots))
+            let elapsed = m >= 6 * 60 ? (m - 6 * 60) : (m + 18 * 60)
+            return max(0.05, min(1.0, CGFloat(elapsed) / CGFloat(23 * 60)))
+        }
+
+        // 3. A股 / 港股 / 日股 / 韩股 / 美股：按实际已开盘时间占比计算（盘后/休市统一 1.0）
+        guard q.region.isIntradaySessionInProgress(now: now) else { return 1.0 }
+        var cal = Calendar(identifier: .gregorian)
+        switch q.region {
+        case .cnSH, .cnSZ, .fund:
+            cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+            let c = cal.dateComponents([.hour, .minute], from: now)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            let elapsed = m < 690 ? max(1, m - 570) : (m < 780 ? 120 : min(240, 120 + (m - 780)))
+            return max(0.05, min(1.0, CGFloat(elapsed) / 240.0))
+        case .hk:
+            cal.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+            let c = cal.dateComponents([.hour, .minute], from: now)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            let elapsed = m < 720 ? max(1, m - 570) : (m < 780 ? 150 : min(330, 150 + (m - 780)))
+            return max(0.05, min(1.0, CGFloat(elapsed) / 330.0))
+        case .jp:
+            cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+            let c = cal.dateComponents([.hour, .minute], from: now)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            let elapsed = m < 690 ? max(1, m - 540) : (m < 750 ? 150 : min(330, 150 + (m - 750)))
+            return max(0.05, min(1.0, CGFloat(elapsed) / 330.0))
+        case .kr:
+            cal.timeZone = TimeZone(identifier: "Asia/Seoul") ?? .current
+            let c = cal.dateComponents([.hour, .minute], from: now)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            return max(0.05, min(1.0, CGFloat(max(1, m - 540)) / 390.0))
+        case .us:
+            cal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+            let c = cal.dateComponents([.hour, .minute], from: now)
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            guard m >= 570, m < 960 else { return 1.0 }
+            return max(0.05, min(1.0, CGFloat(max(1, m - 570)) / 390.0))
+        case .commodity:
+            return 1.0
+        }
     }
 }

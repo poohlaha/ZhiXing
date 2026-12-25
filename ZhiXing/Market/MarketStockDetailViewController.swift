@@ -86,6 +86,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let adjustBadgeLbl = UILabel()
     private let mainChart = StockDetailMainChartView()
     private let chartSpinner = UIActivityIndicatorView(style: .medium)
+    private let chartEmptyLabel = UILabel()
     private let timeAxisView = UIView()
     private let timeAxisStack = UIStackView()
     private let crosshairTimePill = UILabel()
@@ -959,6 +960,14 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         chartSpinner.translatesAutoresizingMaskIntoConstraints = false
         mainChartHost.addSubview(chartSpinner)
 
+        chartEmptyLabel.text = "当前时段暂无成交"
+        chartEmptyLabel.font = .systemFont(ofSize: 13)
+        chartEmptyLabel.textColor = .tertiaryLabel
+        chartEmptyLabel.textAlignment = .center
+        chartEmptyLabel.isHidden = true
+        chartEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        mainChartHost.addSubview(chartEmptyLabel)
+
         orderBookToggleBtn.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)), for: .normal)
         orderBookToggleBtn.tintColor = .secondaryLabel
         orderBookToggleBtn.backgroundColor = MarketTheme.softFill
@@ -977,6 +986,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
             chartSpinner.centerXAnchor.constraint(equalTo: mainChartHost.centerXAnchor),
             chartSpinner.centerYAnchor.constraint(equalTo: mainChartHost.centerYAnchor),
+
+            chartEmptyLabel.centerXAnchor.constraint(equalTo: mainChartHost.centerXAnchor),
+            chartEmptyLabel.centerYAnchor.constraint(equalTo: mainChartHost.centerYAnchor),
 
             orderBookToggleBtn.trailingAnchor.constraint(equalTo: mainChartHost.trailingAnchor),
             orderBookToggleBtn.centerYAnchor.constraint(equalTo: mainChartHost.centerYAnchor),
@@ -2524,12 +2536,18 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     private func updateWatchButton() {
         let watched = MarketStore.shared.isWatched(quote.id)
-        watchBtn.setTitle(watched ? "✓ 已在自选" : "＋ 加入自选", for: .normal)
+        watchBtn.setTitle(watched ? "✓ 已自选" : "自选", for: .normal)
     }
 
     @objc private func toggleWatch() {
-        MarketStore.shared.toggleWatch(quote)
-        updateWatchButton()
+        if MarketStore.shared.isWatched(quote.id) {
+            MarketStore.shared.toggleWatch(quote)
+            updateWatchButton()
+        } else {
+            let sheet = MarketAddToGroupSheetViewController(quotes: [quote])
+            sheet.modalPresentationStyle = .overFullScreen
+            present(sheet, animated: false)
+        }
     }
 
     @objc private func manualRefresh() {
@@ -2658,6 +2676,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         subChart.candles = []
         legendLbl.text = ""
         subValLbl.text = "--"
+        chartEmptyLabel.isHidden = true
         chartSpinner.startAnimating()
 
         if reqPeriod.isIntraday {
@@ -2666,6 +2685,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
                 guard let self, self.currentPeriod == reqPeriod else { return }
                 self.chartSpinner.stopAnimating()
                 self.currentCandles = res.candles
+                let effectiveEmptySession = self.quote.supportsUSExtendedSessions
+                    && (self.selectedUSSession == .preMarket || self.selectedUSSession == .postMarket || self.selectedUSSession == .overnight)
+                self.chartEmptyLabel.isHidden = !(res.candles.isEmpty && reqPeriod == .min && effectiveEmptySession)
                 self.mainChart.intradayTotalSlots = res.totalSlots
                 self.mainChart.showLiveDot = res.isLiveSession
                 self.subChart.intradayTotalSlots = res.totalSlots

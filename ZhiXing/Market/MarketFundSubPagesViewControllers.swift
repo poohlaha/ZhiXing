@@ -7434,7 +7434,11 @@ final class FundCompareResultViewController: UIViewController {
 
     /// 指标科普底部弹窗（严格对齐图2/图4~图10：知行投资者教育「金融支道」顶栏 + 右上浅曲线剪影 + 大标题 + 主题色底线 + 清晰段落）
     private func presentMetricInfoAlert(title: String, message: String) {
-        let overlay = UIControl(frame: view.bounds)
+        Self.presentMetricInfoSheet(on: view, title: title, message: message)
+    }
+
+    static func presentMetricInfoSheet(on host: UIView, title: String, message: String) {
+        let overlay = UIControl(frame: host.bounds)
         overlay.backgroundColor = UIColor.black.withAlphaComponent(0.42)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         overlay.alpha = 0
@@ -7525,7 +7529,7 @@ final class FundCompareResultViewController: UIViewController {
         sheet.addSubview(accentLine)
         sheet.addSubview(mLbl)
         overlay.addSubview(sheet)
-        view.addSubview(overlay)
+        host.addSubview(overlay)
 
         NSLayoutConstraint.activate([
             sheet.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),

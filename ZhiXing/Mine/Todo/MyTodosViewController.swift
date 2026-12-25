@@ -55,7 +55,11 @@ final class MyTodosViewController: UIViewController {
 
     // MARK: - 分段筛选
 
-    private let filterSegmentedControl = UISegmentedControl(items: ["全部", "未完成", "已完成"])
+    private let filterBarContainer = UIView()
+    private let filterIndicatorView = UIView()
+    private var filterButtons: [UIButton] = []
+    private var filterIndicatorLeading: NSLayoutConstraint?
+    private let filterTitles = ["全部", "未完成", "已完成"]
 
     // MARK: - 空状态
 
@@ -81,7 +85,7 @@ final class MyTodosViewController: UIViewController {
         setupEmptyStateView()
         setupObservers()
 
-        filterSegmentedControl.selectedSegmentIndex = currentFilter.rawValue
+        updateFilterTabSelection(index: currentFilter.rawValue, animated: false)
         reloadAllData()
     }
 
@@ -488,10 +492,71 @@ final class MyTodosViewController: UIViewController {
     }
 
     private func setupFilterSegment() {
-        filterSegmentedControl.addTarget(self, action: #selector(filterSegmentChanged), for: .valueChanged)
-        filterSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
-        filterSegmentedControl.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        headerStackView.addArrangedSubview(filterSegmentedControl)
+        filterBarContainer.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.08)
+        filterBarContainer.layer.cornerRadius = 12
+        filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
+        filterBarContainer.heightAnchor.constraint(equalToConstant: 40).isActive = true
+
+        filterIndicatorView.backgroundColor = .white
+        filterIndicatorView.layer.cornerRadius = 9
+        filterIndicatorView.layer.shadowColor = AppTheme.primaryColor.cgColor
+        filterIndicatorView.layer.shadowOpacity = 0.10
+        filterIndicatorView.layer.shadowRadius = 4
+        filterIndicatorView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        filterIndicatorView.translatesAutoresizingMaskIntoConstraints = false
+        filterBarContainer.addSubview(filterIndicatorView)
+
+        let btnStack = UIStackView()
+        btnStack.axis = .horizontal
+        btnStack.distribution = .fillEqually
+        btnStack.translatesAutoresizingMaskIntoConstraints = false
+        filterButtons = filterTitles.enumerated().map { idx, title in
+            let btn = UIButton(type: .system)
+            btn.tag = idx
+            btn.setTitle(title, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            btn.addTarget(self, action: #selector(filterTabTapped(_:)), for: .touchUpInside)
+            return btn
+        }
+        filterButtons.forEach { btnStack.addArrangedSubview($0) }
+        filterBarContainer.addSubview(btnStack)
+
+        let leading = filterIndicatorView.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor, constant: 3)
+        filterIndicatorLeading = leading
+        NSLayoutConstraint.activate([
+            filterIndicatorView.topAnchor.constraint(equalTo: filterBarContainer.topAnchor, constant: 3),
+            filterIndicatorView.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor, constant: -3),
+            leading,
+            filterIndicatorView.widthAnchor.constraint(equalTo: filterBarContainer.widthAnchor, multiplier: 1.0 / 3.0, constant: -2),
+
+            btnStack.topAnchor.constraint(equalTo: filterBarContainer.topAnchor),
+            btnStack.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor),
+            btnStack.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor, constant: 3),
+            btnStack.trailingAnchor.constraint(equalTo: filterBarContainer.trailingAnchor, constant: -3),
+        ])
+
+        headerStackView.addArrangedSubview(filterBarContainer)
+    }
+
+    private func updateFilterTabSelection(index: Int, animated: Bool) {
+        for (i, btn) in filterButtons.enumerated() {
+            let active = (i == index)
+            btn.setTitleColor(active ? AppTheme.primaryColor : .secondaryLabel, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: active ? .semibold : .medium)
+        }
+        let apply = {
+            let totalW = self.filterBarContainer.bounds.width
+            if totalW > 0 {
+                let segW = (totalW - 6) / 3.0
+                self.filterIndicatorLeading?.constant = 3 + segW * CGFloat(index)
+                self.filterBarContainer.layoutIfNeeded()
+            }
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut], animations: apply)
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
     }
 
     private func setupEmptyStateView() {
@@ -912,7 +977,7 @@ final class MyTodosViewController: UIViewController {
     @objc private func pendingStatTapped() {
         selectedDate = nil
         currentFilter = .pending
-        filterSegmentedControl.selectedSegmentIndex = HomeTodoFilter.pending.rawValue
+        updateFilterTabSelection(index: HomeTodoFilter.pending.rawValue, animated: true)
         reloadAllData()
     }
 
@@ -920,14 +985,14 @@ final class MyTodosViewController: UIViewController {
         displayAnchorDate = Date()
         selectedDate = Date()
         currentFilter = .all
-        filterSegmentedControl.selectedSegmentIndex = HomeTodoFilter.all.rawValue
+        updateFilterTabSelection(index: HomeTodoFilter.all.rawValue, animated: true)
         reloadAllData()
     }
 
     @objc private func overdueStatTapped() {
         selectedDate = nil
         currentFilter = .pending
-        filterSegmentedControl.selectedSegmentIndex = HomeTodoFilter.pending.rawValue
+        updateFilterTabSelection(index: HomeTodoFilter.pending.rawValue, animated: true)
         reloadAllData()
     }
 
@@ -1010,8 +1075,10 @@ final class MyTodosViewController: UIViewController {
         reloadAllData()
     }
 
-    @objc private func filterSegmentChanged() {
-        currentFilter = HomeTodoFilter(rawValue: filterSegmentedControl.selectedSegmentIndex) ?? .all
+    @objc private func filterTabTapped(_ sender: UIButton) {
+        let idx = sender.tag
+        currentFilter = HomeTodoFilter(rawValue: idx) ?? .all
+        updateFilterTabSelection(index: idx, animated: true)
         reloadAllData()
     }
 

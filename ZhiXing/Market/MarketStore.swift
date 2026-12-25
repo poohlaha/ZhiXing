@@ -332,13 +332,17 @@ final class MarketStore {
 
     func recordFundBrowse(_ quote: MarketQuote) {
         recordRecentFund(id: quote.id)
+        let now = Date()
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.dateFormat = "yyyy-MM-dd EEE"
-        let dateStr = fmt.string(from: Date())
+        let dateStr = fmt.string(from: now)
+        let timeFmt = DateFormatter()
+        timeFmt.dateFormat = "HH:mm"
+        let timeStr = timeFmt.string(from: now)
         var list = fundBrowseRecords
         list.removeAll { $0.id == quote.id && $0.dateString == dateStr }
-        list.insert(FundBrowseRecord(id: quote.id, code: quote.code, name: quote.name, dateString: dateStr), at: 0)
+        list.insert(FundBrowseRecord(id: quote.id, code: quote.code, name: quote.name, dateString: dateStr, timeString: timeStr), at: 0)
         fundBrowseRecords = list
     }
 
@@ -690,6 +694,34 @@ final class MarketStore {
         stockGroups = list
     }
 
+    /// 批量更新股票所属分组（单次写入 + 单次刷新通知，且绝不误删自选）
+    func updateStockGroupsMembership(quotes: [MarketQuote], selectedGroupIds: Set<String>) {
+        guard !quotes.isEmpty else { return }
+        var list = stockGroups
+        var changed = false
+        for q in quotes {
+            if !isWatched(q.id) {
+                toggleWatch(q)
+            }
+        }
+        for i in list.indices where list[i].id != "all" && !list[i].isSystem {
+            let shouldInclude = selectedGroupIds.contains(list[i].id)
+            for q in quotes {
+                let exists = list[i].stockIds.contains(q.id)
+                if shouldInclude, !exists {
+                    list[i].stockIds.insert(q.id, at: 0)
+                    changed = true
+                } else if !shouldInclude, exists {
+                    list[i].stockIds.removeAll { $0 == q.id }
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            stockGroups = list
+        }
+    }
+
     func removeStockFromAllGroups(id: String) {
         var list = stockGroups
         for i in list.indices where !list[i].isSystem {
@@ -900,6 +932,7 @@ struct FundBrowseRecord: Codable, Equatable {
     let code: String
     let name: String
     let dateString: String
+    var timeString: String?
 }
 
 struct FundWatchMeta: Codable, Equatable {

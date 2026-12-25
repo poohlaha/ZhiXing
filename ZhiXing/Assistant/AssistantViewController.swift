@@ -5,6 +5,7 @@
 //  Created by Smile on 2026/12/10.
 //
 
+import Photos
 import UIKit
 import WebKit
 
@@ -147,6 +148,53 @@ final class AssistantViewController: UIViewController {
 
     private func setupWebView() {
         let configuration = WKWebViewConfiguration()
+
+        // 允许 AI 助手语音输入/实时通话与内联媒体播放
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+
+        // 注入 blob:/data: 下载拦截脚本（兼容 ChatGPT 等生成的图片一键保存到相册）
+        let contentController = WKUserContentController()
+        contentController.add(self, name: "zhixingDownload")
+        let downloadInterceptJS = """
+        (function() {
+          if (window.__zhixingDownloadHooked) return;
+          window.__zhixingDownloadHooked = true;
+          function sendBase64(url, filename) {
+            try {
+              if (url.startsWith('data:')) {
+                window.webkit.messageHandlers.zhixingDownload.postMessage({ dataURL: url, filename: filename || 'image.png' });
+                return true;
+              }
+              if (url.startsWith('blob:')) {
+                fetch(url).then(r => r.blob()).then(blob => {
+                  var reader = new FileReader();
+                  reader.onloadend = function() {
+                    window.webkit.messageHandlers.zhixingDownload.postMessage({ dataURL: reader.result, filename: filename || 'image.png' });
+                  };
+                  reader.readAsDataURL(blob);
+                }).catch(function(){});
+                return true;
+              }
+            } catch (e) {}
+            return false;
+          }
+          document.addEventListener('click', function(e) {
+            var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+            if (!a) return;
+            var href = a.getAttribute('href') || '';
+            if (href.startsWith('blob:') || href.startsWith('data:')) {
+              if (sendBase64(href, a.getAttribute('download'))) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }
+          }, true);
+        })();
+        """
+        let userScript = WKUserScript(source: downloadInterceptJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        contentController.addUserScript(userScript)
+        configuration.userContentController = contentController
 
         // 使用系统默认网站数据存储
         configuration.websiteDataStore = .default()
@@ -811,16 +859,175 @@ final class AssistantViewController: UIViewController {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "zhixingDownload")
         webView?.removeObserver(self, forKeyPath: "estimatedProgress")
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
     }
+
+    // MARK: - 图片/文件下载保存
+
+    private func showToast(_ text: String) {
+        DispatchQueue.main.async {
+            let lbl = UILabel()
+            lbl.text = "  \(text)  "
+            lbl.font = .systemFont(ofSize: 13.5, weight: .medium)
+            lbl.textColor = .white
+            lbl.backgroundColor = UIColor.black.withAlphaComponent(0.78)
+            lbl.layer.cornerRadius = 16
+            lbl.clipsToBounds = true
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            self.view.addSubview(lbl)
+            NSLayoutConstraint.activate([
+                lbl.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+                lbl.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor, constant: -36),
+                lbl.heightAnchor.constraint(equalToConstant: 32),
+            ])
+            lbl.alpha = 0
+            UIView.animate(withDuration: 0.2, animations: { lbl.alpha = 1 }) { _ in
+                UIView.animate(withDuration: 0.25, delay: 1.6, options: [], animations: { lbl.alpha = 0 }) { _ in
+                    lbl.removeFromSuperview()
+                }
+            }
+        }
+    }
+
+    private func saveImageToPhotos(_ image: UIImage) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                self?.showToast("请在系统设置中允许访问相册")
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { success, _ in
+                self?.showToast(success ? "图片已保存到相册" : "保存失败，请重试")
+            }
+        }
+    }
+
+    private func handleDownloadedFile(at fileURL: URL) {
+        let ext = fileURL.pathExtension.lowercased()
+        if ["png", "jpg", "jpeg", "webp", "gif", "heic"].contains(ext),
+           let data = try? Data(contentsOf: fileURL),
+           let img = UIImage(data: data)
+        {
+            saveImageToPhotos(img)
+            return
+        }
+        DispatchQueue.main.async {
+            let av = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let pop = av.popoverPresentationController {
+                pop.sourceView = self.view
+                pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)
+            }
+            self.present(av, animated: true)
+        }
+    }
+}
+
+// MARK: - WKScriptMessageHandler
+
+extension AssistantViewController: WKScriptMessageHandler {
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "zhixingDownload",
+              let body = message.body as? [String: Any],
+              let dataURL = body["dataURL"] as? String,
+              let commaRange = dataURL.range(of: ",")
+        else { return }
+        let base64Str = String(dataURL[commaRange.upperBound...])
+        guard let data = Data(base64Encoded: base64Str, options: .ignoreUnknownCharacters) else {
+            showToast("无法解析图片数据")
+            return
+        }
+        if let img = UIImage(data: data) {
+            saveImageToPhotos(img)
+        } else {
+            let filename = (body["filename"] as? String) ?? "download.bin"
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            if (try? data.write(to: dest, options: .atomic)) != nil {
+                handleDownloadedFile(at: dest)
+            } else {
+                showToast("保存文件失败")
+            }
+        }
+    }
+}
+
+// MARK: - WKDownloadDelegate
+
+extension AssistantViewController: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let safeName = suggestedFilename.isEmpty ? (response.suggestedFilename ?? "image.png") : suggestedFilename
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)_\(safeName)")
+        try? FileManager.default.removeItem(at: dest)
+        Self.lastDownloadURLByObject[ObjectIdentifier(download)] = dest
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        if let url = download.originalRequest?.url {
+            _ = url
+        }
+        // 实际文件已由 lastDownloadURL 保存
+        if let dest = Self.lastDownloadURLByObject[ObjectIdentifier(download)] {
+            Self.lastDownloadURLByObject.removeValue(forKey: ObjectIdentifier(download))
+            handleDownloadedFile(at: dest)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError _: Error, resumeData _: Data?) {
+        Self.lastDownloadURLByObject.removeValue(forKey: ObjectIdentifier(download))
+        showToast("下载失败，请重试")
+    }
+
+    private static var lastDownloadURLByObject: [ObjectIdentifier: URL] = [:]
+    private static var transientRetryCounts: [ObjectIdentifier: Int] = [:]
 }
 
 // MARK: - WKNavigationDelegate
 
 extension AssistantViewController: WKNavigationDelegate {
+    func webView(
+        _: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disp = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
+           disp.contains("attachment")
+        {
+            decisionHandler(.download)
+            return
+        }
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_: WKWebView, navigationAction _: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_: WKWebView, navigationResponse _: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
     func webView(
         _: WKWebView,
         didStartProvisionalNavigation _: WKNavigation!
@@ -840,6 +1047,7 @@ extension AssistantViewController: WKNavigationDelegate {
         _: WKWebView,
         didFinish _: WKNavigation!
     ) {
+        Self.transientRetryCounts[ObjectIdentifier(self)] = 0
         loadingOverlayView.stopAnimating(animated: true)
         errorContainerView.isHidden = true
         webView.isHidden = false
@@ -871,6 +1079,23 @@ extension AssistantViewController: WKNavigationDelegate {
             return
         }
 
+        // TLS/瞬时网络抖动自动重试 1 次，避免偶尔误弹连接失败页
+        let isTransient = nsError.domain == NSURLErrorDomain && (
+            nsError.code == NSURLErrorSecureConnectionFailed
+                || nsError.code == NSURLErrorNetworkConnectionLost
+                || nsError.code == NSURLErrorTimedOut
+        )
+        let key = ObjectIdentifier(self)
+        let retryCount = Self.transientRetryCounts[key] ?? 0
+        if isTransient, retryCount < 1, let url = webView.url ?? selectedModel.flatMap({ URL(string: $0.url) }) {
+            Self.transientRetryCounts[key] = retryCount + 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.webView.load(URLRequest(url: url))
+            }
+            return
+        }
+
         print("AI 网站加载失败：\(error.localizedDescription)")
         showLoadError(message: error.localizedDescription)
     }
@@ -879,6 +1104,17 @@ extension AssistantViewController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension AssistantViewController: WKUIDelegate {
+    /// 支持 AI 助手网页端语音输入与麦克风/摄像头权限请求，防止真机崩溃或无响应
+    func webView(
+        _: WKWebView,
+        requestMediaCapturePermissionFor _: WKSecurityOrigin,
+        initiatedByFrame _: WKFrameInfo,
+        type _: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.grant)
+    }
+
     /// 支持网页打开新窗口的请求
     func webView(
         _ webView: WKWebView,

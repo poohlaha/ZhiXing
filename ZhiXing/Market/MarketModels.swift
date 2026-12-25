@@ -294,8 +294,62 @@ enum MarketRegion: String, Codable {
         }
     }
 
+    /// 判断当前日期是否为该市场固定法定休市日（如圣诞节、元旦、国庆等）
+    func isMarketHoliday(now: Date = Date()) -> Bool {
+        let cal = Calendar(identifier: .gregorian)
+        let tzId: String = {
+            switch self {
+            case .cnSH, .cnSZ, .fund: return "Asia/Shanghai"
+            case .hk: return "Asia/Hong_Kong"
+            case .us: return "America/New_York"
+            case .jp: return "Asia/Tokyo"
+            case .kr: return "Asia/Seoul"
+            case .commodity: return "America/New_York"
+            }
+        }()
+        let tz = TimeZone(identifier: tzId) ?? .current
+        let c = cal.dateComponents(in: tz, from: now)
+        let m = c.month ?? 1
+        let d = c.day ?? 1
+        if m == 1 && d == 1 { return true } // 元旦全球休市
+        switch self {
+        case .kr:
+            // 韩国：元旦、三一节(3/1)、儿童节(5/5)、显忠日(6/6)、光复节(8/15)、开天节(10/3)、韩文节(10/9)、圣诞节(12/25)、年底休市(12/31)
+            return (m == 3 && d == 1) || (m == 5 && d == 5) || (m == 6 && d == 6)
+                || (m == 8 && d == 15) || (m == 10 && (d == 3 || d == 9))
+                || (m == 12 && (d == 25 || d == 31))
+        case .hk:
+            // 港股：劳动节(5/1)、回归纪念日(7/1)、国庆(10/1)、圣诞(12/25~26)
+            return (m == 5 && d == 1) || (m == 7 && d == 1) || (m == 10 && d == 1)
+                || (m == 12 && (d == 25 || d == 26))
+        case .us, .commodity:
+            // 美股/CME 期货：独立日(7/4)、圣诞节(12/25)、平安夜提前休市后(美东12/24 13:00后)
+            let hmMin = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            if (m == 7 && d == 4) || (m == 12 && d == 25) || (m == 12 && d == 24 && hmMin >= 13 * 60) {
+                return true
+            }
+            if self == .commodity {
+                var bjCal = Calendar(identifier: .gregorian)
+                bjCal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+                let bc = bjCal.dateComponents([.month, .day], from: now)
+                if (bc.month == 12 && bc.day == 25) || (bc.month == 1 && bc.day == 1) {
+                    return true
+                }
+            }
+            return false
+        case .jp:
+            // 日股：新年(1/1~1/3, 12/31)、建国纪念日(2/11)、天皇诞生日(2/23)、宪法纪念日(5/3~5/5)（注：圣诞节 12/25 日本正常开盘）
+            return (m == 1 && d <= 3) || (m == 12 && d == 31)
+                || (m == 2 && (d == 11 || d == 23)) || (m == 5 && d >= 3 && d <= 5)
+        case .cnSH, .cnSZ, .fund:
+            // A股：劳动节(5/1)、国庆(10/1~10/3)
+            return (m == 5 && d == 1) || (m == 10 && d >= 1 && d <= 3)
+        }
+    }
+
     /// 当日是否仍处于盘中交易日时段（含午间休市，仅收盘后返回 false），用于控制分时图横轴按全天槽位比例绘制，避免午休时把上午半天拉满整条曲线
     func isIntradaySessionInProgress(now: Date = Date()) -> Bool {
+        if isMarketHoliday(now: now) { return false }
         let cal = Calendar(identifier: .gregorian)
         switch self {
         case .cnSH, .cnSZ:
@@ -341,7 +395,7 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             let md = String(format: "%02d-%02d", comps.month ?? 1, comps.day ?? 1)
-            if weekday == 1 || weekday == 7 { return "休市 \(md)" }
+            if weekday == 1 || weekday == 7 || isMarketHoliday(now: now) { return "休市 \(md)" }
             if (mins >= 570 && mins <= 690) || (mins >= 780 && mins < 897) {
                 return String(format: "交易中 %@ %02d:%02d", md, comps.hour ?? 9, comps.minute ?? 30)
             }
@@ -362,7 +416,7 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             let md = String(format: "%02d-%02d", comps.month ?? 1, comps.day ?? 1)
-            if weekday == 1 || weekday == 7 { return "休市 \(md)" }
+            if weekday == 1 || weekday == 7 || isMarketHoliday(now: now) { return "休市 \(md)" }
             if (mins >= 570 && mins <= 720) || (mins >= 780 && mins < 960) {
                 return String(format: "交易中 %@ %02d:%02d", md, comps.hour ?? 9, comps.minute ?? 30)
             }
@@ -383,6 +437,7 @@ enum MarketRegion: String, Codable {
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
             let hm = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+            if isMarketHoliday(now: now) { return "休市 美东" }
             if weekday == 7 || (weekday == 1 && mins < 1200) { return "已收盘 美东16:00" }
             if mins >= 570 && mins <= 960 { return "盘中 \(hm) 美东" }
             if mins >= 240 && mins < 570 { return "盘前 \(hm) 美东" }
@@ -395,7 +450,7 @@ enum MarketRegion: String, Codable {
             let comps = cal.dateComponents(in: tz, from: now)
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if weekday == 1 || weekday == 7 { return "休市" }
+            if weekday == 1 || weekday == 7 || isMarketHoliday(now: now) { return "休市 东京" }
             if (mins >= 540 && mins <= 690) || (mins >= 750 && mins < 930) { return "交易中 东京" }
             if mins > 690 && mins < 750 { return "午间休市 东京" }
             if mins < 540 { return "待开盘 东京" }
@@ -407,7 +462,7 @@ enum MarketRegion: String, Codable {
             let comps = cal.dateComponents(in: tz, from: now)
             let weekday = comps.weekday ?? 2
             let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if weekday == 1 || weekday == 7 { return "休市" }
+            if weekday == 1 || weekday == 7 || isMarketHoliday(now: now) { return "休市 首尔" }
             if mins >= 540 && mins <= 930 { return "交易中 首尔" }
             if mins < 540 { return "待开盘 首尔" }
             return "已收盘 首尔15:30"
@@ -1222,7 +1277,7 @@ enum USMarketSession: String, CaseIterable {
     }
 
     static func currentLiveSession(now: Date = Date()) -> USMarketSession {
-        if isWeekend(now: now) { return .regular }
+        if isWeekend(now: now) || MarketRegion.us.isMarketHoliday(now: now) { return .all }
         let mins = currentETMinutes(now: now)
         if mins >= 240, mins < 570 { return .preMarket }
         if mins >= 570, mins <= 960 { return .regular }

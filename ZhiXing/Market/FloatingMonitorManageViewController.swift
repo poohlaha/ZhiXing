@@ -13,6 +13,8 @@ final class FloatingMonitorManageViewController: UIViewController {
     private let headerRowView = UIView()
     private let emptyContainer = UIStackView()
     private let enabledSwitch = UISwitch()
+    private let islandSwitch = UISwitch()
+    private let notifyBarSwitch = UISwitch()
     private var rippleButtons: [(FloatingMonitorRippleStyle, UIButton)] = []
     private var items: [FloatingMonitorItem] = []
 
@@ -61,6 +63,36 @@ final class FloatingMonitorManageViewController: UIViewController {
         switchRow.axis = .horizontal
         switchRow.alignment = .center
 
+        let islandSep = UIView()
+        islandSep.backgroundColor = UIColor.separator.withAlphaComponent(0.22)
+        islandSep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
+
+        let islandTitle = UILabel()
+        islandTitle.text = "在灵动岛上显示"
+        islandTitle.font = .systemFont(ofSize: 14.5, weight: .medium)
+        islandTitle.textColor = .label
+        islandSwitch.isOn = FloatingMonitorStore.shared.showInDynamicIsland
+        islandSwitch.onTintColor = MarketTheme.primaryColor
+        islandSwitch.addTarget(self, action: #selector(handleToggleIsland(_:)), for: .valueChanged)
+        let islandRow = UIStackView(arrangedSubviews: [islandTitle, UIView(), islandSwitch])
+        islandRow.axis = .horizontal
+        islandRow.alignment = .center
+
+        let notifySep = UIView()
+        notifySep.backgroundColor = UIColor.separator.withAlphaComponent(0.22)
+        notifySep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
+
+        let notifyTitle = UILabel()
+        notifyTitle.text = "在通知栏显示"
+        notifyTitle.font = .systemFont(ofSize: 14.5, weight: .medium)
+        notifyTitle.textColor = .label
+        notifyBarSwitch.isOn = FloatingMonitorStore.shared.showInNotificationBar
+        notifyBarSwitch.onTintColor = MarketTheme.primaryColor
+        notifyBarSwitch.addTarget(self, action: #selector(handleToggleNotifyBar(_:)), for: .valueChanged)
+        let notifyRow = UIStackView(arrangedSubviews: [notifyTitle, UIView(), notifyBarSwitch])
+        notifyRow.axis = .horizontal
+        notifyRow.alignment = .center
+
         let prefSep = UIView()
         prefSep.backgroundColor = UIColor.separator.withAlphaComponent(0.22)
         prefSep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
@@ -90,7 +122,7 @@ final class FloatingMonitorManageViewController: UIViewController {
         }
         refreshRippleSelectionUI()
 
-        let prefStack = UIStackView(arrangedSubviews: [switchRow, prefSep, rippleTitle, rippleStack])
+        let prefStack = UIStackView(arrangedSubviews: [switchRow, islandSep, islandRow, notifySep, notifyRow, prefSep, rippleTitle, rippleStack])
         prefStack.axis = .vertical
         prefStack.spacing = 10
         prefStack.translatesAutoresizingMaskIntoConstraints = false
@@ -216,6 +248,14 @@ final class FloatingMonitorManageViewController: UIViewController {
         FloatingMonitorStore.shared.isEnabled = sender.isOn
     }
 
+    @objc private func handleToggleIsland(_ sender: UISwitch) {
+        FloatingMonitorStore.shared.showInDynamicIsland = sender.isOn
+    }
+
+    @objc private func handleToggleNotifyBar(_ sender: UISwitch) {
+        FloatingMonitorStore.shared.showInNotificationBar = sender.isOn
+    }
+
     private func refreshRippleSelectionUI() {
         let active = FloatingMonitorStore.shared.rippleStyle
         for (style, btn) in rippleButtons {
@@ -227,6 +267,8 @@ final class FloatingMonitorManageViewController: UIViewController {
 
     @objc private func reloadData() {
         enabledSwitch.isOn = FloatingMonitorStore.shared.isEnabled
+        islandSwitch.isOn = FloatingMonitorStore.shared.showInDynamicIsland
+        notifyBarSwitch.isOn = FloatingMonitorStore.shared.showInNotificationBar
         refreshRippleSelectionUI()
         items = FloatingMonitorStore.shared.loadItems()
         let isEmpty = items.isEmpty
@@ -428,7 +470,7 @@ private final class FloatingMonitorSearchPickerViewController: UIViewController,
             return
         }
         MarketService.shared.search(keyword: q) { [weak self] found in
-            self?.results = found
+            self?.results = found.filter { $0.kind != .fund && !$0.id.hasPrefix("fund_") }
             self?.tableView.reloadData()
         }
     }

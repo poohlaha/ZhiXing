@@ -191,8 +191,10 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
         let baseRef = prevClose > 0 ? prevClose : (validVisible.first?.open ?? (minP + maxP) / 2)
 
         if period.isIntraday {
-            let minSpan = max(0.001, baseRef * 0.001)
-            let maxDiff = max(abs(maxP - baseRef), abs(baseRef - minP), minSpan)
+            let rawDiff = max(abs(maxP - baseRef), abs(baseRef - minP))
+            let minSpan = rawDiff > 0 ? max(0.0001, baseRef * 0.00015) : max(0.001, baseRef * 0.001)
+            let paddedDiff = rawDiff > 0 ? rawDiff * 1.12 : minSpan
+            let maxDiff = max(paddedDiff, minSpan)
             maxP = baseRef + maxDiff
             minP = baseRef - maxDiff
         } else {

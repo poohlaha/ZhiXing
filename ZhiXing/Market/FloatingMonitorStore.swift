@@ -51,6 +51,8 @@ final class FloatingMonitorStore {
     private static let posYKey = "ZhiXing.FloatingMonitor.posY.v1"
     private static let enabledKey = "ZhiXing.FloatingMonitor.enabled.v1"
     private static let rippleStyleKey = "ZhiXing.FloatingMonitor.rippleStyle.v1"
+    private static let showInIslandKey = "ZhiXing.FloatingMonitor.showInDynamicIsland.v1"
+    private static let showInNotifyBarKey = "ZhiXing.FloatingMonitor.showInNotificationBar.v1"
 
     private init() {}
 
@@ -64,6 +66,34 @@ final class FloatingMonitorStore {
         }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.enabledKey)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+
+    /// 是否在灵动岛上显示（默认开启）
+    var showInDynamicIsland: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.showInIslandKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.showInIslandKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.showInIslandKey)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+
+    /// 是否在通知栏/锁屏实时活动显示（默认开启）
+    var showInNotificationBar: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.showInNotifyBarKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.showInNotifyBarKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.showInNotifyBarKey)
             NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         }
     }

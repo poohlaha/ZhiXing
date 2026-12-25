@@ -204,6 +204,9 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
         let isFirstFour = selectedIndex < 4
         let isRoot: Bool = {
             if let nav = selectedViewController as? UINavigationController {
+                if let tc = nav.transitionCoordinator, tc.isInteractive {
+                    return false
+                }
                 return nav.viewControllers.count <= 1
             }
             return true

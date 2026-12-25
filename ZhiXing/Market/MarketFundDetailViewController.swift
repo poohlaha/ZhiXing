@@ -1056,6 +1056,83 @@ final class MarketFundDetailViewController: UIViewController {
             vStack.addArrangedSubview(metricsWrap)
         }
 
+        // 实时涨跌估算（基于持仓/跟踪指数实时行情加权计算，始终展示）
+        let estWrap = UIView()
+        let estSep = UIView()
+        estSep.backgroundColor = UIColor.separator.withAlphaComponent(0.18)
+        estSep.translatesAutoresizingMaskIntoConstraints = false
+        let estTitle = UILabel()
+        estTitle.text = "涨跌估算"
+        estTitle.font = .systemFont(ofSize: 13, weight: .regular)
+        estTitle.textColor = .secondaryLabel
+        let estInfoBtn = UIButton(type: .system)
+        estInfoBtn.setImage(UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular)), for: .normal)
+        estInfoBtn.tintColor = .tertiaryLabel
+        estInfoBtn.translatesAutoresizingMaskIntoConstraints = false
+        estInfoBtn.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        estInfoBtn.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        estInfoBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            FundCompareResultViewController.presentMetricInfoSheet(
+                on: self.view,
+                title: "涨跌估算",
+                message: "主动或持仓型基金：依据最新披露的前十大重仓股权重与实时涨跌幅加权计算，即 ∑(股票涨跌 × 权重) / ∑权重。\n\n指数或 QDII 基金：优先取跟踪指数实时涨跌幅；海外 QDII 人民币份额会进一步叠加对应外汇汇率涨跌：(1 + 指数涨跌) × (1 + 汇率涨跌) - 1。\n\n估算结果仅供参考，实际收益请以基金公司官方公布的净值为准。"
+            )
+        }, for: .touchUpInside)
+        let estTitleWrap = UIStackView(arrangedSubviews: [estTitle, estInfoBtn])
+        estTitleWrap.axis = .horizontal
+        estTitleWrap.alignment = .center
+        estTitleWrap.spacing = 2
+        let estPctLbl = UILabel()
+        estPctLbl.text = "--"
+        estPctLbl.textColor = .tertiaryLabel
+        estPctLbl.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        let estNavLbl = UILabel()
+        estNavLbl.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        estNavLbl.textColor = .secondaryLabel
+        let estTimeLbl = UILabel()
+        estTimeLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        estTimeLbl.textColor = .tertiaryLabel
+        let estRow = UIStackView(arrangedSubviews: [estTitleWrap, estPctLbl, estNavLbl, UIView(), estTimeLbl])
+        estRow.axis = .horizontal
+        estRow.alignment = .center
+        estRow.spacing = 8
+        estRow.translatesAutoresizingMaskIntoConstraints = false
+        estWrap.addSubview(estSep)
+        estWrap.addSubview(estRow)
+        NSLayoutConstraint.activate([
+            estSep.topAnchor.constraint(equalTo: estWrap.topAnchor),
+            estSep.leadingAnchor.constraint(equalTo: estWrap.leadingAnchor, constant: 14),
+            estSep.trailingAnchor.constraint(equalTo: estWrap.trailingAnchor, constant: -14),
+            estSep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+            estRow.topAnchor.constraint(equalTo: estSep.bottomAnchor, constant: 11),
+            estRow.leadingAnchor.constraint(equalTo: estWrap.leadingAnchor, constant: 14),
+            estRow.trailingAnchor.constraint(equalTo: estWrap.trailingAnchor, constant: -14),
+            estRow.bottomAnchor.constraint(equalTo: estWrap.bottomAnchor, constant: -11),
+        ])
+        vStack.addArrangedSubview(estWrap)
+
+        let fundCodeDigits = bundle.quote.code.filter(\.isNumber)
+        if fundCodeDigits.count == 6 {
+            MarketFundWatchlistViewController.fetchRealTimeFundEstimate(code: fundCodeDigits, name: bundle.quote.name, nav: bundle.quote.price) { estPct, estNav, estTime in
+                DispatchQueue.main.async {
+                    if let estPct {
+                        estPctLbl.text = MarketTheme.formatPercent(estPct)
+                        estPctLbl.textColor = MarketTheme.changeColor(for: estPct)
+                        estNavLbl.text = estNav.map { String(format: "(%.4f)", $0) } ?? ""
+                        estTimeLbl.text = estTime ?? ""
+                    } else if let sq = self.bundle.relatedSectorQuote, sq.price > 0 || sq.changePercent != 0 {
+                        let pct = sq.changePercent
+                        let nav = self.bundle.quote.price > 0 ? self.bundle.quote.price * (1.0 + pct / 100.0) : 0
+                        estPctLbl.text = MarketTheme.formatPercent(pct)
+                        estPctLbl.textColor = MarketTheme.changeColor(for: pct)
+                        estNavLbl.text = nav > 0 ? String(format: "(%.4f)", nav) : ""
+                        estTimeLbl.text = estTime ?? ""
+                    }
+                }
+            }
+        }
+
         // 若有关联板块，合入同一卡片底部并用非通栏细线分隔（对齐图2）
         if let sectorName = bundle.relatedSectorName, let sectorQuote = bundle.relatedSectorQuote {
             let secCtrl = UIControl()
@@ -1751,8 +1828,25 @@ final class MarketFundDetailViewController: UIViewController {
         } else {
             active = currentRenderedSeries.last ?? bundle.perfSeries.last ?? FundPerfPoint(date: "", fundReturn: 0, peerReturn: 0, benchmarkReturn: 0)
         }
-        perfMainValLbl.text = MarketTheme.formatPercent(active.fundReturn)
-        perfMainValLbl.textColor = MarketTheme.changeColor(for: active.fundReturn)
+        let displayedFundReturn: Double = {
+            if point != nil { return active.fundReturn }
+            let cleanKey = selectedPeriod.components(separatedBy: "(").first ?? selectedPeriod
+            switch cleanKey {
+            case "成立来", "成立以来":
+                return bundle.sinceInceptionPct
+            case "今年来", "今年以来":
+                return bundle.yearToDatePct
+            case "近1月", "近3月", "近6月", "近1年", "近3年":
+                if let r = bundle.perfRows.first(where: { $0.period == cleanKey })?.changePct {
+                    return r
+                }
+                return active.fundReturn
+            default:
+                return active.fundReturn
+            }
+        }()
+        perfMainValLbl.text = MarketTheme.formatPercent(displayedFundReturn)
+        perfMainValLbl.textColor = MarketTheme.changeColor(for: displayedFundReturn)
         perfPeerValLbl.text = MarketTheme.formatPercent(active.peerReturn)
         perfPeerValLbl.textColor = MarketTheme.changeColor(for: active.peerReturn)
         perfBenchValLbl.text = MarketTheme.formatPercent(active.benchmarkReturn)
@@ -2238,9 +2332,7 @@ final class MarketFundDetailViewController: UIViewController {
         idxBox.backgroundColor = Self.softCardBg
         idxBox.layer.cornerRadius = 10
         let idxLbl = UILabel(); idxLbl.text = idxName; idxLbl.font = .systemFont(ofSize: 15.5, weight: .medium); idxLbl.textColor = .label; idxLbl.lineBreakMode = .byTruncatingTail
-        let sameLbl = UILabel(); sameLbl.text = "同指数基金 ›"; sameLbl.font = .systemFont(ofSize: 12.5); sameLbl.textColor = .tertiaryLabel
-        sameLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let idxRow = UIStackView(arrangedSubviews: [idxLbl, UIView(), sameLbl])
+        let idxRow = UIStackView(arrangedSubviews: [idxLbl, UIView()])
         idxRow.axis = .horizontal; idxRow.alignment = .center; idxRow.spacing = 8; idxRow.translatesAutoresizingMaskIntoConstraints = false
         idxBox.addSubview(idxRow)
         pin(idxRow, in: idxBox, inset: 14)
@@ -2877,7 +2969,8 @@ final class MarketFundDetailViewController: UIViewController {
                 .paragraphStyle: bioPara,
             ]
         )
-        bio.numberOfLines = 0
+        bio.numberOfLines = 2
+        bio.lineBreakMode = .byTruncatingTail
 
         let box1 = makeManagerMetricTile(
             sub: "从业\(mgr.experienceText)",
@@ -3152,10 +3245,10 @@ final class MarketFundDetailViewController: UIViewController {
         cfg.imagePlacement = .top
         cfg.imagePadding = 3
         cfg.contentInsets = .zero
-        cfg.baseForegroundColor = watched ? MarketTheme.primaryColor : .label
+        cfg.baseForegroundColor = .secondaryLabel
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 10.5, weight: .medium)
+            out.font = .systemFont(ofSize: 10.5, weight: .regular)
             return out
         }
         bottomWatchBtn.configuration = cfg

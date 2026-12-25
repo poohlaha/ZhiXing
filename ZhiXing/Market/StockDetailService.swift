@@ -1273,6 +1273,7 @@ final class StockDetailService {
         completion: @escaping (IntradaySeriesResult) -> Void
     ) {
         let slotsPerDay: Int = {
+            if quote.id.hasPrefix("em_171_") { return 1441 }
             if quote.code.uppercased().hasSuffix(".TW") { return 271 }
             switch quote.region {
             case .hk: return 331
@@ -1283,6 +1284,7 @@ final class StockDetailService {
 
         let defaultLabels: [String] = {
             if isFiveDay { return [] }
+            if quote.id.hasPrefix("em_171_") { return ["07:00", "北京时间", "06:59"] }
             if quote.supportsUSExtendedSessions { return usSession.axisLabels }
             if let sched = quote.globalIndexSchedule {
                 return [sched.startHM, sched.tzLabel, sched.endHM]
@@ -1397,14 +1399,22 @@ final class StockDetailService {
                                 ))
                             }
                         }
+                        let isHKHalfDayClosed = !isFiveDay && quote.region == .hk && !quote.region.isTradingNow() && allCandles.count >= 60 && allCandles.count < 240
                         let totalSlots = isFiveDay
                             ? max(allCandles.count, daySlotCount * max(1, selectedDays.count))
-                            : max(allCandles.count, slotsPerDay)
+                            : (isHKHalfDayClosed ? allCandles.count : max(allCandles.count, slotsPerDay))
+                        let resolvedLabels: [String] = {
+                            if isFiveDay { return dateLabels }
+                            if isHKHalfDayClosed {
+                                return ["09:30", "半日市", allCandles.last?.date ?? "12:00"]
+                            }
+                            return defaultLabels
+                        }()
                         let result = IntradaySeriesResult(
                             candles: allCandles,
                             prevClose: refPrevClose,
                             totalSlots: totalSlots,
-                            axisLabels: isFiveDay ? dateLabels : defaultLabels,
+                            axisLabels: resolvedLabels,
                             isLiveSession: !isFiveDay && quote.region.isTradingNow() && !quote.isSuspendedNow
                         )
                         DispatchQueue.main.async { completion(result) }
@@ -1767,6 +1777,94 @@ final class StockDetailService {
                 }
             }
             self.tryEastMoneyUSExtended(secIDs: secIDs, index: index + 1, completion: completion)
+        }.resume()
+    }
+
+    /// 新浪外盘期货日K / 周K / 月K（NQ / ES / YM，国内 5G 直连）
+    private func fetchSinaGlobalFuturesKLine(
+        for quote: MarketQuote,
+        period: StockDetailChartPeriod,
+        completion: @escaping ([MarketCandle]) -> Void
+    ) {
+        let upper = quote.code.uppercased()
+        let sinaSym: String
+        if upper.hasPrefix("NQ") { sinaSym = "NQ" }
+        else if upper.hasPrefix("ES") { sinaSym = "ES" }
+        else if upper.hasPrefix("YM") { sinaSym = "YM" }
+        else {
+            fetchEastMoneyKLineFallback(for: quote, period: period, adjust: .none, completion: completion)
+            return
+        }
+        guard let url = URL(string: "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_f=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=\(sinaSym)") else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://finance.sina.com.cn/", forHTTPHeaderField: "Referer")
+        session.zxDataTask(with: req) { [weak self] data, _, _ in
+            guard let data,
+                  let text = String(data: data, encoding: .utf8),
+                  let start = text.firstIndex(of: "["),
+                  let end = text.lastIndex(of: "]"),
+                  start < end,
+                  let jsonData = String(text[start ... end]).data(using: .utf8),
+                  let arr = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]]
+            else {
+                self?.fetchEastMoneyKLineFallback(for: quote, period: period, adjust: .none, completion: completion)
+                return
+            }
+            let daily: [MarketCandle] = arr.compactMap { row in
+                guard let d = row["date"] as? String,
+                      let o = Double("\(row["open"] ?? "")"),
+                      let h = Double("\(row["high"] ?? "")"),
+                      let l = Double("\(row["low"] ?? "")"),
+                      let c = Double("\(row["close"] ?? "")"),
+                      c > 0
+                else { return nil }
+                let v = Double("\(row["volume"] ?? "0")") ?? 0
+                return MarketCandle(date: d, open: o, close: c, high: h, low: l, volume: v)
+            }
+            guard !daily.isEmpty else {
+                self?.fetchEastMoneyKLineFallback(for: quote, period: period, adjust: .none, completion: completion)
+                return
+            }
+            let result: [MarketCandle]
+            if period == .week || period == .month {
+                let cal = Calendar(identifier: .gregorian)
+                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+                var buckets: [(key: String, candle: MarketCandle)] = []
+                for item in daily {
+                    let key: String
+                    if period == .month {
+                        key = String(item.date.prefix(7))
+                    } else if let dt = df.date(from: item.date) {
+                        let y = cal.component(.yearForWeekOfYear, from: dt)
+                        let w = cal.component(.weekOfYear, from: dt)
+                        key = String(format: "%04d-W%02d", y, w)
+                    } else {
+                        key = item.date
+                    }
+                    if let lastIdx = buckets.lastIndex(where: { $0.key == key }) {
+                        var cur = buckets[lastIdx].candle
+                        cur = MarketCandle(
+                            date: item.date,
+                            open: cur.open,
+                            close: item.close,
+                            high: max(cur.high, item.high),
+                            low: min(cur.low, item.low),
+                            volume: cur.volume + item.volume
+                        )
+                        buckets[lastIdx].candle = cur
+                    } else {
+                        buckets.append((key, item))
+                    }
+                }
+                result = buckets.map(\.candle)
+            } else {
+                result = Array(daily.suffix(240))
+            }
+            DispatchQueue.main.async { completion(result) }
         }.resume()
     }
 
@@ -2136,7 +2234,7 @@ final class StockDetailService {
             DispatchQueue.main.async { completion(nil) }
             return
         }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4.0)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
         req.setValue("https://m.stock.naver.com/", forHTTPHeaderField: "Referer")
         session.zxDataTask(with: req) { data, _, _ in
@@ -2332,6 +2430,7 @@ final class StockDetailService {
                 }
                 let prevDayStartTS = currentDayStartTS - 86400
 
+                var prevFutureOvernight: [Int: MarketCandle] = [:]
                 var prevFuturePre: [Int: MarketCandle] = [:]
                 var prevFutureReg: [Int: MarketCandle] = [:]
                 var prevFuturePost: [Int: MarketCandle] = [:]
@@ -2384,7 +2483,9 @@ final class StockDetailService {
                             }
                         } else if ts >= prevDayStartTS {
                             let dSlot = (ts - prevDayStartTS) / 60
-                            if dSlot >= 480, dSlot < 810 {
+                            if dSlot >= 0, dSlot < 480 {
+                                prevFutureOvernight[dSlot] = candle
+                            } else if dSlot >= 480, dSlot < 810 {
                                 prevFuturePre[dSlot - 480] = candle
                             } else if dSlot >= 810, dSlot < 1200 {
                                 prevFutureReg[dSlot - 810] = candle
@@ -2396,15 +2497,20 @@ final class StockDetailService {
                         // 美股按美东墙钟时间（自动适配冬令时 EST / 夏令时 EDT）直接落入盘前/盘中/盘后槽位
                         let comps = etCal.dateComponents([.hour, .minute], from: dt)
                         let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-                        if latestValidYMD.isEmpty || ymdFmt.string(from: dt) == latestValidYMD {
+                        let curYMD = ymdFmt.string(from: dt)
+                        let isEarlyCloseDate = curYMD.hasSuffix("-12-24") || curYMD.hasSuffix("-07-03")
+                        if latestValidYMD.isEmpty || curYMD == latestValidYMD {
                             if mins >= 240, mins < 570 {
                                 preMap[mins - 240] = candle
                             } else if mins >= 570, mins < 960 {
-                                regMap[mins - 570] = candle
-                            } else if mins >= 960, mins < 1200 {
+                                // 提前休市日（如平安夜 13:00 收盘）禁止 13:00 后杂点污染盘中，保证右侧平直拉至 16:00
+                                if !(isEarlyCloseDate && mins >= 780) {
+                                    regMap[mins - 570] = candle
+                                }
+                            } else if mins >= 960, mins < 1200, !(isEarlyCloseDate && mins >= 1020) {
                                 postMap[mins - 960] = candle
                             }
-                        } else if mins >= 960, mins < 1200 {
+                        } else if mins >= 960, mins < 1200, !(isEarlyCloseDate && mins >= 1020) {
                             prevPostMap[mins - 960] = candle
                         }
                     } else if regStart > 0, ts >= regStart, ts <= regEnd {
@@ -2415,6 +2521,7 @@ final class StockDetailService {
                 }
 
                 if isFuture {
+                    if futureOvernightMap.isEmpty { futureOvernightMap = prevFutureOvernight }
                     if futurePreMap.isEmpty { futurePreMap = prevFuturePre }
                     if futureRegMap.isEmpty { futureRegMap = prevFutureReg }
                     if futurePostMap.isEmpty { futurePostMap = prevFuturePost }
@@ -2456,9 +2563,9 @@ final class StockDetailService {
                 }
             }
 
-            // 3. 外盘股指期货（NQ00Y / ES00Y / YM00Y）在 Yahoo 超时时，用新浪 24h 真实期货分时补齐所有美东时段
+            // 3. 外盘股指期货（NQ00Y / ES00Y / YM00Y）在任一时段缺失时（含休市日回看前一交易日），用新浪 24h 真实期货分时补齐所有美东时段
             if !isFiveDay, isFuture,
-               futureOvernightMap.isEmpty, futurePreMap.isEmpty, futureRegMap.isEmpty, futurePostMap.isEmpty,
+               futureOvernightMap.isEmpty || futurePreMap.isEmpty || futureRegMap.isEmpty || futurePostMap.isEmpty,
                !sinaFuturePts.isEmpty
             {
                 let etTZ = TimeZone(identifier: "America/New_York") ?? .current
@@ -2476,26 +2583,36 @@ final class StockDetailService {
                 if curETHour < 20 { currentDayStartTS -= 86400 }
                 let prevDayStartTS = currentDayStartTS - 86400
                 if let sp = sinaFuturePrevClose, sp > 0, prevClose <= 0 { prevClose = sp }
+                var prevFOvernight: [Int: MarketCandle] = [:]
                 var prevFPre: [Int: MarketCandle] = [:]
                 var prevFReg: [Int: MarketCandle] = [:]
                 var prevFPost: [Int: MarketCandle] = [:]
                 for pt in sinaFuturePts {
                     let hm = hmFmt.string(from: Date(timeIntervalSince1970: TimeInterval(pt.ts)))
                     let c = MarketCandle(date: hm, open: pt.price, close: pt.price, high: pt.price, low: pt.price, volume: 0)
+                    // 仅当新点与同段基准无跨日跳空异常（< 1.0%）时写入，避免新浪/Yahoo 跨日混拼出垂直尖刺
+                    func safeWrite(_ map: inout [Int: MarketCandle], slot: Int, candle: MarketCandle) {
+                        if let existing = map[slot], existing.close > 0, abs(candle.close - existing.close) / existing.close > 0.008 {
+                            return
+                        }
+                        map[slot] = candle
+                    }
                     if pt.ts >= currentDayStartTS {
                         let dSlot = (pt.ts - currentDayStartTS) / 60
                         if dSlot >= 0, dSlot < 480 {
-                            futureOvernightMap[dSlot] = c
+                            safeWrite(&futureOvernightMap, slot: dSlot, candle: c)
                         } else if dSlot >= 480, dSlot < 810 {
-                            futurePreMap[dSlot - 480] = c
+                            safeWrite(&futurePreMap, slot: dSlot - 480, candle: c)
                         } else if dSlot >= 810, dSlot < 1200 {
-                            futureRegMap[dSlot - 810] = c
+                            safeWrite(&futureRegMap, slot: dSlot - 810, candle: c)
                         } else if dSlot >= 1200, dSlot < 1440 {
-                            futurePostMap[dSlot - 1200] = c
+                            safeWrite(&futurePostMap, slot: dSlot - 1200, candle: c)
                         }
                     } else if pt.ts >= prevDayStartTS {
                         let dSlot = (pt.ts - prevDayStartTS) / 60
-                        if dSlot >= 480, dSlot < 810 {
+                        if dSlot >= 0, dSlot < 480 {
+                            prevFOvernight[dSlot] = c
+                        } else if dSlot >= 480, dSlot < 810 {
                             prevFPre[dSlot - 480] = c
                         } else if dSlot >= 810, dSlot < 1200 {
                             prevFReg[dSlot - 810] = c
@@ -2504,6 +2621,7 @@ final class StockDetailService {
                         }
                     }
                 }
+                if futureOvernightMap.isEmpty { futureOvernightMap = prevFOvernight }
                 if futurePreMap.isEmpty { futurePreMap = prevFPre }
                 if futureRegMap.isEmpty { futureRegMap = prevFReg }
                 if futurePostMap.isEmpty { futurePostMap = prevFPost }
@@ -2628,14 +2746,15 @@ final class StockDetailService {
 
                 case .preMarket:
                     // 盘前进行中（04:00~09:30）取上一交易日正股收盘 regCloseRef；盘中/盘后/夜盘/周末回看当日已完成盘前，取开盘前昨收 prevClose
-                    let preRef: Double = (!isWeekend && liveSession == .preMarket)
+                    let isClosedHoliday = isWeekend || MarketRegion.us.isMarketHoliday()
+                    let preRef: Double = (!isClosedHoliday && liveSession == .preMarket)
                         ? regCloseRef
                         : (prevClose > 0 ? prevClose : quote.prevClose)
                     let latestPre = (preSource.keys.max() ?? 0) + 1
-                    let wallPre = (!isWeekend && liveSession == .preMarket)
+                    let wallPre = (!isClosedHoliday && liveSession == .preMarket)
                         ? min(330, max(1, etMinutesNow - 240 + 1))
                         : 330
-                    let endSlot = min(wallPre, max(1, latestPre))
+                    let endSlot = isClosedHoliday ? 330 : min(wallPre, max(1, latestPre))
                     chosenCandles = self.buildAlignedSessionCandles(
                         pointsBySlot: preSource,
                         totalSlots: 330,
@@ -2647,11 +2766,13 @@ final class StockDetailService {
                     slots = 330
 
                 case .postMarket:
+                    let isClosedHoliday = isWeekend || MarketRegion.us.isMarketHoliday()
                     let latestPost = (postSource.keys.max() ?? 0) + 1
-                    let wallPost = (!isWeekend && liveSession == .postMarket)
+                    let wallPost = (!isClosedHoliday && liveSession == .postMarket)
                         ? min(240, max(1, etMinutesNow - 960 + 1))
                         : 240
-                    let endSlot = min(wallPost, max(1, latestPost))
+                    // 提前休市或休市日将盘后曲线平直延续至 20:00，避免右侧空白
+                    let endSlot = isClosedHoliday ? 240 : min(wallPost, max(1, latestPost))
                     chosenCandles = self.buildAlignedSessionCandles(
                         pointsBySlot: postSource,
                         totalSlots: 240,
@@ -2664,7 +2785,8 @@ final class StockDetailService {
 
                 case .all:
                     // 美股 24h 全部分时：20:00(夜盘) -> 04:00(盘前) -> 09:30(盘中) -> 16:00(盘后) -> 20:00
-                    if !isWeekend, liveSession == .overnight {
+                    let isClosedHoliday = isWeekend || MarketRegion.us.isMarketHoliday()
+                    if !isClosedHoliday, liveSession == .overnight {
                         if !isFuture, !robinhoodOvernightBars.isEmpty {
                             // 24h 共 288 个 5 分钟槽位，按真实夜盘进度绘制在最左侧并附带真实成交量
                             chosenCandles = robinhoodOvernightBars
@@ -2696,7 +2818,7 @@ final class StockDetailService {
                         for (k, v) in regSource { combined[810 + k] = v }
                         for (k, v) in postSource { combined[1200 + k] = v }
                         let endSlot: Int = {
-                            if isWeekend { return 1440 }
+                            if isClosedHoliday { return 1440 }
                             switch liveSession {
                             case .preMarket: return min(810, 480 + max(1, etMinutesNow - 240 + 1))
                             case .regular: return min(1200, 810 + max(1, etMinutesNow - 570 + 1))
@@ -2715,19 +2837,23 @@ final class StockDetailService {
                     }
 
                 default:
+                    let isClosedHoliday = isWeekend || MarketRegion.us.isMarketHoliday()
                     let latestReg = (regSource.keys.max() ?? 0) + 1
-                    let wallReg = (!isWeekend && liveSession == .regular)
+                    let wallReg = (!isClosedHoliday && liveSession == .regular)
                         ? min(390, max(1, etMinutesNow - 570 + 1))
                         : 390
-                    let endSlot = min(wallReg, max(1, latestReg))
+                    // 提前休市或休市日将右侧平直延续至 16:00，避免半截空白
+                    let endSlot = isClosedHoliday ? 390 : min(wallReg, max(1, latestReg))
+                    // 盘中基准价优先对齐头部 quote.prevClose，确保 0.00% 虚线与十字线涨跌幅一致
+                    let alignedPrev = quote.prevClose > 0 ? quote.prevClose : prevClose
                     chosenCandles = self.buildAlignedSessionCandles(
                         pointsBySlot: regSource,
                         totalSlots: 390,
                         endSlot: endSlot,
                         startMinuteOfDay: 570,
-                        seedPrice: prevClose
+                        seedPrice: alignedPrev
                     )
-                    refClose = prevClose
+                    refClose = alignedPrev
                     slots = 390
                 }
             }
@@ -3031,6 +3157,12 @@ final class StockDetailService {
                 let aggregated = Self.aggregateMonthlyCandles(monthly, isYear: period == .year)
                 DispatchQueue.main.async { completion(aggregated) }
             }
+            return
+        }
+
+        // 美股股指期货 / 外盘期货（NQ/ES/YM）：日K/周K/月K 直连新浪全球期货接口，自动聚合周K/月K，避免东财 103.NQ00Y 断连
+        if quote.isUSFuture, !period.isMinuteSub {
+            fetchSinaGlobalFuturesKLine(for: quote, period: period, completion: completion)
             return
         }
 

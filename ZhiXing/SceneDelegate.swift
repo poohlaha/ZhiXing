@@ -225,14 +225,52 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// 场景变为活跃状态时调用
-    func sceneDidBecomeActive(_: UIScene) {}
+    private var privacyBlurView: UIView?
 
-    /// 场景即将失去活跃状态时调用
-    func sceneWillResignActive(_: UIScene) {}
+    private func removePrivacyBlur() {
+        guard let blur = privacyBlurView else { return }
+        privacyBlurView = nil
+        blur.removeFromSuperview()
+    }
+
+    /// 场景变为活跃状态时调用
+    func sceneDidBecomeActive(_: UIScene) {
+        removePrivacyBlur()
+    }
+
+    /// 场景即将失去活跃状态时调用（仿支付宝多任务高斯模糊遮罩，不泛白）
+    func sceneWillResignActive(_: UIScene) {
+        guard privacyBlurView == nil, let window else { return }
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+        let snapshot = renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        let imgView = UIImageView(frame: window.bounds)
+        imgView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imgView.contentMode = .scaleAspectFill
+        if let ciInput = CIImage(image: snapshot),
+           let filter = CIFilter(name: "CIGaussianBlur")
+        {
+            filter.setValue(ciInput.clampedToExtent(), forKey: kCIInputImageKey)
+            filter.setValue(18.0, forKey: kCIInputRadiusKey)
+            let context = CIContext(options: [.useSoftwareRenderer: false])
+            if let output = filter.outputImage,
+               let cg = context.createCGImage(output, from: ciInput.extent)
+            {
+                imgView.image = UIImage(cgImage: cg)
+            } else {
+                imgView.image = snapshot
+            }
+        } else {
+            imgView.image = snapshot
+        }
+        window.addSubview(imgView)
+        privacyBlurView = imgView
+    }
 
     /// App 即将进入前台时调用
     func sceneWillEnterForeground(_: UIScene) {
+        removePrivacyBlur()
         guard AuthSessionManager.shared.shouldRequireBiometricAfterBackground(),
               let rootViewController = window?.rootViewController,
               !(rootViewController is LoginViewController),

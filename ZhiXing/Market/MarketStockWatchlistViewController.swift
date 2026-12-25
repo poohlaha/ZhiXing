@@ -1836,6 +1836,22 @@ final class MarketStockWatchlistViewController: UIViewController {
                 } else {
                     spark.progressRatio = 1.0
                 }
+            } else if q.region == .us, !q.region.isMarketHoliday() {
+                // 美股按当前美东实时盘段（盘前 04:00~09:30 / 盘中 09:30~16:00 / 盘后 16:00~20:00）真实已过时间计算进度，与详情页对齐
+                var etCal = Calendar(identifier: .gregorian)
+                etCal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+                let ec = etCal.dateComponents([.weekday, .hour, .minute], from: Date())
+                let ewd = ec.weekday ?? 2
+                let em = (ec.hour ?? 0) * 60 + (ec.minute ?? 0)
+                if ewd >= 2, ewd <= 6, em >= 240, em < 570 {
+                    spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 240 + 1) / 330.0))
+                } else if ewd >= 2, ewd <= 6, em >= 570, em < 960 {
+                    spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 570 + 1) / 390.0))
+                } else if ewd >= 2, ewd <= 6, em >= 960, em < 1200 {
+                    spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 960 + 1) / 240.0))
+                } else {
+                    spark.progressRatio = 1.0
+                }
             } else if q.region.isIntradaySessionInProgress(), !pts.isEmpty {
                 let totalSlots: CGFloat = {
                     switch q.region {
@@ -3540,8 +3556,8 @@ final class MarketAddToGroupSheetViewController: UIViewController {
         let confirmBtn = UIButton(type: .system)
         confirmBtn.setTitle("确定", for: .normal)
         confirmBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        confirmBtn.setTitleColor(.systemBackground, for: .normal)
-        confirmBtn.backgroundColor = .label
+        confirmBtn.setTitleColor(.white, for: .normal)
+        confirmBtn.backgroundColor = MarketTheme.primaryColor
         confirmBtn.layer.cornerRadius = 24
         confirmBtn.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -3668,18 +3684,7 @@ final class MarketAddToGroupSheetViewController: UIViewController {
     }
 
     @objc private func confirmTapped() {
-        let editableGroups = MarketStore.shared.stockGroups.filter { $0.id != "all" }
-        for g in editableGroups {
-            if selectedCustomGroupIds.contains(g.id) {
-                for q in quotes {
-                    MarketStore.shared.addStock(q, toGroupId: g.id)
-                }
-            } else {
-                for q in quotes {
-                    MarketStore.shared.removeStock(id: q.id, fromGroupId: g.id)
-                }
-            }
-        }
+        MarketStore.shared.updateStockGroupsMembership(quotes: quotes, selectedGroupIds: selectedCustomGroupIds)
         dismissSheet()
     }
 
