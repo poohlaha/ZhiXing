@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZhiXing 整体磨砂透镜玻璃 UI 预览（全页面 + 弹框 + 浮层）</title>
+  <style>
+    :root {
+      --glass-bg: rgba(255, 255, 255, 0.12);
+      --glass-bg-strong: rgba(255, 255, 255, 0.18);
+      --glass-border: rgba(255, 255, 255, 0.28);
+      --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+      --lens-glow: radial-gradient(circle at 30% 25%, #ffffff 0%, #dbeafe 58%, #93c5fd 100%);
+      --text-main: #f8fafc;
+      --text-muted: rgba(226, 232, 240, 0.72);
+      --accent-up: #34d399;
+      --accent-down: #fb7185;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 28px 20px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+      color: var(--text-main);
+      background:
+        radial-gradient(circle at 12% 14%, rgba(59, 130, 246, 0.45) 0%, transparent 40%),
+        radial-gradient(circle at 86% 22%, rgba(99, 102, 241, 0.35) 0%, transparent 45%),
+        radial-gradient(circle at 50% 92%, rgba(14, 165, 233, 0.22) 0%, transparent 55%),
+        #070b14;
+    }
+
+    .page-header {
+      max-width: 1320px;
+      margin: 0 auto 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 18px 22px;
+      border-radius: 24px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-highlight), 0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .page-header h1 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: 0.2px;
+    }
+
+    .page-header p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .btn {
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg-strong);
+      color: var(--text-main);
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+      backdrop-filter: blur(14px);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); background: rgba(255, 255, 255, 0.24); }
+    .btn.primary {
+      color: #0f172a;
+      font-weight: 600;
+      background: var(--lens-glow);
+      border-color: rgba(255, 255, 255, 0.85);
+    }
+
+    .grid {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 24px;
+    }
+
+    .frame-card {
+      border-radius: 36px;
+      padding: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+
+    .frame-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 8px 12px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .phone {
+      height: 680px;
+      border-radius: 30px;
+      padding: 14px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(79, 124, 255, 0.55), transparent 48%),
+        radial-gradient(circle at 85% 65%, rgba(45, 212, 191, 0.22), transparent 52%),
+        linear-gradient(160deg, #0f1c3f 0%, #090e1c 100%);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px) saturate(155%);
+      -webkit-backdrop-filter: blur(20px) saturate(155%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-highlight), 0 10px 26px rgba(0, 0, 0, 0.25);
+    }
+
+    .nav {
+      border-radius: 20px;
+      padding: 11px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .pill {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .kpi-box {
+      border-radius: 20px;
+      padding: 12px 14px;
+    }
+
+    .label { font-size: 11px; color: var(--text-muted); }
+    .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .up { color: var(--accent-up); }
+    .down { color: var(--accent-down); }
+
+    .section {
+      border-radius: 22px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .row {
+      border-radius: 16px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .dock-wrap {
+      margin-top: auto;
+      display: flex;
+      justify-content: center;
+    }
+
+    .dock {
+      border-radius: 999px;
+      padding: 6px 10px;
+      display: flex;
+      gap: 6px;
+    }
+
+    .tab {
+      width: 54px;
+      height: 44px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .tab.active {
+      color: #0f172a;
+      font-weight: 700;
+      background: var(--lens-glow);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 8px 20px rgba(147, 197, 253, 0.45);
+    }
+
+    /* 弹框与浮层预览 */
+    .scrim {
+      position: relative;
+      border-radius: 24px;
+      padding: 16px;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-card {
+      border-radius: 24px;
+      padding: 16px;
+    }
+
+    .modal-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .action-btn {
+      padding: 10px;
+      border-radius: 14px;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .action-btn.primary {
+      color: #0f172a;
+      background: var(--lens-glow);
+      border-color: rgba(255, 255, 255, 0.9);
+    }
+
+    .sheet {
+      border-radius: 26px 26px 18px 18px;
+      padding: 14px;
+    }
+
+    .grabber {
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.35);
+      margin: 0 auto 10px;
+    }
+
+    .float-win {
+      border-radius: 20px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .input-mock {
+      border-radius: 16px;
+      padding: 12px 14px;
+      font-size: 13px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .live-island {
+      border-radius: 999px;
+      padding: 10px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      background: rgba(8, 13, 26, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    /* 交互式全屏弹框 */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: none;
+      place-items: center;
+      padding: 20px;
+      background: rgba(2, 6, 23, 0.65);
+      backdrop-filter: blur(10px);
+      z-index: 50;
+    }
+    .overlay.open { display: grid; }
+    .overlay-box {
+      width: min(420px, 100%);
+      border-radius: 28px;
+      padding: 22px;
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <div>
+      <h1>ZhiXing（知行）整体玻璃 UI 设计预览</h1>
+      <p>覆盖 Home / Market / Mine / Login / 弹框 / Sheet / 悬浮窗 / Live Activity，参考磨砂透镜（Liquid Glass）规范</p>
+    </div>
+    <div class="toolbar">
+      <button class="btn" id="toggleToneBtn">切换：冷蓝透镜 / 极简冰霜</button>
+      <button class="btn primary" id="openModalBtn">体验交互弹框</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- 1. Home -->
+    <section class="frame-card">
+      <div class="frame-title"><span>01 · Home（翻页时钟 & 消息中心）</span><span>ZhiXing/Home</span></div>
+      <div class="phone">
+        <div class="glass nav"><span>首页 · 知行</span><span class="pill">消息 3</span></div>
+        <div class="glass section" style="align-items:center;padding:20px 14px;">
+          <div class="label">HomeFlipClockCardView</div>
+          <div style="font-size:38px;font-weight:700;letter-spacing:2px;margin:6px 0;">01:58</div>
+          <div class="pill">专注与节奏 · 玻璃分层</div>
+        </div>
+        <div class="glass section">
+          <div class="label">MessageCenterViewController</div>
+          <div class="row"><span>行情预警已触发</span><span class="up">刚刚</span></div>
+          <div class="row"><span>今日待办提醒</span><span class="pill">查看</span></div>
+        </div>
+        <div class="dock-wrap">
+          <div class="glass dock">
+            <div class="tab active">首页</div>
+            <div class="tab">行情</div>
+            <div class="tab">我的</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Market -->
+    <section class="frame-card">
+      <div class="frame-title"><span>02 · Market（自选 / 详情 / 看板）</span><span>ZhiXing/Market</span></div>
+      <div class="phone">
+        <div class="glass nav"><span>Market · 观察</span><span class="pill">自选管理</span></div>
+        <div class="kpi-row">
+          <div class="glass kpi-box"><div class="label">QQQ</div><div class="val up">+1.24%</div></div>
+          <div class="glass kpi-box"><div class="label">NVDA</div><div class="val up">+2.08%</div></div>
+        </div>
+        <div class="glass section">
+          <div class="label">MarketStockDetail / FundWatchlist</div>
+          <div class="row"><span>CommodityHub</span><span class="up">524.80</span></div>
+          <div class="row"><span>MarketOverview</span><span class="down">-0.31%</span></div>
+          <div class="row"><span>StockDetailSheets</span><span class="pill">分时</span></div>
+        </div>
+        <div class="dock-wrap">
+          <div class="glass dock">
+            <div class="tab">首页</div>
+            <div class="tab active">行情</div>
+            <div class="tab">我的</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Mine & Login -->
+    <section class="frame-card">
+      <div class="frame-title"><span>03 · Mine & Login（个人中心 / 登录）</span><span>ZhiXing/Mine · Login</span></div>
+      <div class="phone">
+        <div class="glass nav"><span>个人中心</span><span class="pill">设置</span></div>
+        <div class="glass section">
+          <div class="row"><span>Todo / 效率清单</span><span class="pill">4 项</span></div>
+          <div class="row"><span>Weather / QRCode / Website</span><span class="pill">已同步</span></div>
+          <div class="row"><span>SplitScreen / 主题偏好</span><span class="pill">Glass</span></div>
+        </div>
+        <div class="glass section">
+          <div class="label">LoginViewController 玻璃表单</div>
+          <div class="input-mock">账号 / Apple ID</div>
+          <div class="action-btn primary">进入知行</div>
+        </div>
+        <div class="dock-wrap">
+          <div class="glass dock">
+            <div class="tab">首页</div>
+            <div class="tab">行情</div>
+            <div class="tab active">我的</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Modals, Sheets, Float & Live Activity -->
+    <section class="frame-card">
+      <div class="frame-title"><span>04 · 弹框 / Sheet / 悬浮窗 / LiveActivity</span><span>Base/Float · LiveActivity</span></div>
+      <div class="phone">
+        <div class="live-island">
+          <span>Monitor Live Activity</span>
+          <span class="up">● 监控中</span>
+        </div>
+
+        <div class="scrim">
+          <div class="glass modal-card">
+            <div style="font-weight:700;font-size:15px;">确认切换玻璃主题？</div>
+            <div class="label" style="margin-top:6px;">全量替换 TabBar、导航、卡片与弹框材质，支持降级回退。</div>
+            <div class="modal-actions">
+              <div class="action-btn">取消</div>
+              <div class="action-btn primary">确认应用</div>
+            </div>
+          </div>
+
+          <div class="glass sheet">
+            <div class="grabber"></div>
+            <div class="label">Bottom Sheet · 筛选与操作</div>
+            <div class="row"><span>仅显示自选</span><span class="up">开启</span></div>
+            <div class="row"><span>高对比降级</span><span class="pill">自动</span></div>
+          </div>
+        </div>
+
+        <div class="glass float-win">
+          <div>
+            <div style="font-size:13px;font-weight:600;">FloatingMonitorOverlay</div>
+            <div class="label">FloatingWebWindow 拖拽浮层</div>
+          </div>
+          <span class="pill">置顶</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="overlay" id="overlay">
+    <div class="glass overlay-box">
+      <h3 style="margin:0 0 8px;">交互弹框预览（Glass Alert）</h3>
+      <p style="margin:0 0 16px;font-size:13px;color:var(--text-muted);line-height:1.6;">
+        该弹框展示中心模态窗在毛玻璃遮罩下的边框高光、透镜主按钮与对比度。确认方案后即可在仓库中拆解 PR 落地。
+      </p>
+      <div class="modal-actions">
+        <button class="btn" id="closeModalBtn">关闭</button>
+        <button class="btn primary" id="confirmModalBtn">同意此方案</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const toneBtn = document.getElementById('toggleToneBtn');
+    const overlay = document.getElementById('overlay');
+    let frostMode = false;
+
+    toneBtn.addEventListener('click', () => {
+      frostMode = !frostMode;
+      const root = document.documentElement;
+      if (frostMode) {
+        root.style.setProperty('--glass-bg', 'rgba(241, 245, 249, 0.16)');
+        root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.42)');
+        root.style.setProperty('--lens-glow', 'radial-gradient(circle at 30% 25%, #ffffff 0%, #f1f5f9 65%, #cbd5e1 100%)');
+      } else {
+        root.style.setProperty('--glass-bg', 'rgba(255, 255, 255, 0.12)');
+        root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.28)');
+        root.style.setProperty('--lens-glow', 'radial-gradient(circle at 30% 25%, #ffffff 0%, #dbeafe 58%, #93c5fd 100%)');
+      }
+    });
+
+    document.getElementById('openModalBtn').addEventListener('click', () => overlay.classList.add('open'));
+    document.getElementById('closeModalBtn').addEventListener('click', () => overlay.classList.remove('open'));
+    document.getElementById('confirmModalBtn').addEventListener('click', () => overlay.classList.remove('open'));
+  </script>
+</body>
+</html>
