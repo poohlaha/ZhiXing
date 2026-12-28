@@ -441,6 +441,7 @@ final class GoldIntradayChartView: UIView {
     private var scrubIndex: Int?
 
     private var points: [CommodityIntradayPoint] = []
+    private var totalSlots: Int = 0
     private var decimals = 2
     private var axisTexts: [String] = ["20:00", "02:30/09:00", "15:30"]
     private var lastPlotRect = CGRect.zero
@@ -535,8 +536,9 @@ final class GoldIntradayChartView: UIView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(points: [CommodityIntradayPoint], decimals: Int, axisTexts: [String]) {
+    func configure(points: [CommodityIntradayPoint], totalSlots: Int = 0, decimals: Int, axisTexts: [String]) {
         self.points = points
+        self.totalSlots = totalSlots
         self.decimals = decimals
         self.axisTexts = axisTexts
 
@@ -555,13 +557,23 @@ final class GoldIntradayChartView: UIView {
         setNeedsLayout()
     }
 
+    private func effectiveDenom() -> CGFloat {
+        let slotCount = max(totalSlots, points.count)
+        return CGFloat(max(slotCount - 1, 1))
+    }
+
+    private func xPosition(forIndex idx: Int) -> CGFloat {
+        lastPlotRect.minX + CGFloat(idx) / effectiveDenom() * lastPlotRect.width
+    }
+
     @objc private func handleScrub(_ gr: UILongPressGestureRecognizer) {
         guard points.count >= 2, lastPlotRect.width > 1 else { return }
         switch gr.state {
         case .began, .changed:
             let x = gr.location(in: self).x
             let ratio = min(max((x - lastPlotRect.minX) / lastPlotRect.width, 0), 1)
-            let idx = min(max(Int(round(ratio * CGFloat(points.count - 1))), 0), points.count - 1)
+            let targetSlot = ratio * effectiveDenom()
+            let idx = min(max(Int(round(targetSlot)), 0), points.count - 1)
             scrubIndex = idx
             updateCrosshair()
             onScrub?(points[idx])
@@ -582,7 +594,7 @@ final class GoldIntradayChartView: UIView {
             return
         }
         let pt = points[idx]
-        let x = lastPlotRect.minX + CGFloat(idx) / CGFloat(points.count - 1) * lastPlotRect.width
+        let x = xPosition(forIndex: idx)
         let y = lastPlotRect.minY + CGFloat((lastMaxV - pt.price) / lastFullSpan) * lastPlotRect.height
 
         let path = UIBezierPath()
@@ -691,11 +703,12 @@ final class GoldIntradayChartView: UIView {
         let fillPath = UIBezierPath()
         var hiIdx = 0, loIdx = 0
         var lastPt = CGPoint.zero
+        var lastLocalX: CGFloat = 0
 
         for (i, pt) in points.enumerated() {
             if pt.price > points[hiIdx].price { hiIdx = i }
             if pt.price < points[loIdx].price { loIdx = i }
-            let x = plotRect.minX + CGFloat(i) / CGFloat(points.count - 1) * plotRect.width
+            let x = xPosition(forIndex: i)
             let y = plotRect.minY + CGFloat((maxV - pt.price) / fullSpan) * plotRect.height
             let p = CGPoint(x: x, y: y)
             let localP = CGPoint(x: x - plotRect.minX, y: y - plotRect.minY)
@@ -708,8 +721,9 @@ final class GoldIntradayChartView: UIView {
                 fillPath.addLine(to: localP)
             }
             lastPt = p
+            lastLocalX = localP.x
         }
-        fillPath.addLine(to: CGPoint(x: plotRect.width, y: plotRect.height))
+        fillPath.addLine(to: CGPoint(x: lastLocalX, y: plotRect.height))
         fillPath.close()
 
         lineLayer.path = linePath.cgPath
@@ -718,13 +732,13 @@ final class GoldIntradayChartView: UIView {
         endHalo.frame = CGRect(x: lastPt.x - 6, y: lastPt.y - 6, width: 12, height: 12)
         endDot.frame = CGRect(x: lastPt.x - 3, y: lastPt.y - 3, width: 6, height: 6)
 
-        let hiX = plotRect.minX + CGFloat(hiIdx) / CGFloat(points.count - 1) * plotRect.width
+        let hiX = xPosition(forIndex: hiIdx)
         let hiY = plotRect.minY + CGFloat((maxV - points[hiIdx].price) / fullSpan) * plotRect.height
         highTag.text = String(format: " %.\(decimals)f ", points[hiIdx].price)
         let hiW = highTag.intrinsicContentSize.width + 6
         highTag.frame = CGRect(x: min(max(hiX - hiW / 2, plotRect.minX), plotRect.maxX - hiW), y: max(2, hiY - 21), width: hiW, height: 17)
 
-        let loX = plotRect.minX + CGFloat(loIdx) / CGFloat(points.count - 1) * plotRect.width
+        let loX = xPosition(forIndex: loIdx)
         let loY = plotRect.minY + CGFloat((maxV - points[loIdx].price) / fullSpan) * plotRect.height
         lowTag.text = String(format: " %.\(decimals)f ", points[loIdx].price)
         let loW = lowTag.intrinsicContentSize.width + 6
@@ -817,6 +831,31 @@ final class GoldHeroCardView: UIView {
         if !domesticPoints.isEmpty { self.domesticPoints = domesticPoints }
         if !intlPoints.isEmpty { self.intlPoints = intlPoints }
         render()
+    }
+
+    /// 根据上金所 AU9999 交易时段进度（夜盘 20:00–02:30 + 日盘 09:00–15:30，共 780 分钟）计算 X 轴总槽位
+    private static func domesticExpectedSlots(pointCount: Int) -> Int {
+        guard pointCount >= 2 else { return 156 }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let now = Date()
+        let wd = cal.component(.weekday, from: now)
+        if wd == 1 || wd == 7 { return pointCount }
+        let mins = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
+        let elapsed: Double
+        if mins >= 1200 {
+            elapsed = Double(mins - 1200)
+        } else if mins <= 150 {
+            elapsed = Double(240 + mins)
+        } else if mins < 540 {
+            elapsed = 390
+        } else if mins <= 930 {
+            elapsed = Double(390 + (mins - 540))
+        } else {
+            elapsed = 780
+        }
+        let frac = min(max(elapsed / 780.0, 0.05), 1.0)
+        return max(pointCount, Int(round(Double(pointCount) / frac)))
     }
 
     private func storeGoldItems(tab: Int) -> [(name: String, price: Double)] {
@@ -1110,7 +1149,7 @@ final class GoldHeroCardView: UIView {
         rootStack.addArrangedSubview(pRow)
 
         let chart = GoldIntradayChartView()
-        chart.heightAnchor.constraint(equalToConstant: 168).isActive = true
+        chart.heightAnchor.constraint(equalToConstant: 228).isActive = true
         var pts = isDomestic ? domesticPoints : intlPoints
         if isDomestic, let au = item?.quote, pts.count >= 2,
            let lo = pts.map(\.price).min(), let hi = pts.map(\.price).max(), hi > lo
@@ -1125,8 +1164,16 @@ final class GoldHeroCardView: UIView {
                 return CommodityIntradayPoint(time: pt.time, dateTime: pt.dateTime, price: targetLo + ratio * (targetHi - targetLo))
             }
         }
+        // 国际 07:00→06:00 共 23h = 276 根 5 分钟线；国内 20:00→02:30 + 09:00→15:30 共 13h = 156 根
+        let totalSlots: Int
+        if isDomestic {
+            totalSlots = Self.domesticExpectedSlots(pointCount: pts.count)
+        } else {
+            totalSlots = 276
+        }
         chart.configure(
             points: pts,
+            totalSlots: totalSlots,
             decimals: 2,
             axisTexts: isDomestic ? ["20:00", "02:30/09:00", "15:30"] : ["07:00", "14:00", "22:00", "06:00"]
         )

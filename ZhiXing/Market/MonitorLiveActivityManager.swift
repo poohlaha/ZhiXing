@@ -113,15 +113,8 @@ final class MonitorLiveActivityManager {
         let wd = comps.weekday ?? 2 // 1=Sun, 7=Sat
         let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
 
-        if quote.isUSFuture || quote.kind == .commodity || quote.region == .commodity {
-            // 美股股指期货 / 外盘期货（23 小时交易制）：周一 06:00 ~ 周六 05:00（每日 05:00~06:00 休盘 1 小时）
-            if wd == 1 { return false }
-            if wd == 7 { return mins < 5 * 60 }
-            if wd == 2 { return mins >= 6 * 60 }
-            return mins < 5 * 60 || mins >= 6 * 60
-        }
-
-        // 海外大盘指数（含伦敦富时100、欧股、美股大盘指数、日经225等，按交易所本地时区精确判断，自动适配冬/夏令时及各国休市）
+        // 海外大盘指数（含伦敦富时100、欧股、美股大盘指数、日经225等）优先按交易所本地时区精确判断，
+        // 避免 region == .commodity 的富时100/欧洲指数被误当成 23 小时外盘期货
         if let sched = quote.globalIndexSchedule {
             var localCal = Calendar(identifier: .gregorian)
             localCal.timeZone = TimeZone(identifier: sched.tzIdentifier) ?? .current
@@ -148,6 +141,14 @@ final class MonitorLiveActivityManager {
                 return p.count == 2 ? p[0] * 60 + p[1] : 0
             }
             return lmins >= parseHM(sched.startHM) && lmins <= parseHM(sched.endHM)
+        }
+
+        if quote.isUSFuture || quote.kind == .commodity || quote.region == .commodity {
+            // 美股股指期货 / 外盘期货（23 小时交易制）：周一 06:00 ~ 周六 05:00（每日 05:00~06:00 休盘 1 小时）
+            if wd == 1 { return false }
+            if wd == 7 { return mins < 5 * 60 }
+            if wd == 2 { return mins >= 6 * 60 }
+            return mins < 5 * 60 || mins >= 6 * 60
         }
 
         switch quote.region {

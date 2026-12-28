@@ -31,7 +31,7 @@ private final class FloatingWindowContainerView: UIView {
 }
 
 /// 底部 Tab 控制器
-final class MainTabBarController: UITabBarController, UITabBarControllerDelegate {
+final class MainTabBarController: UITabBarController, UITabBarControllerDelegate, UIGestureRecognizerDelegate {
     /// 全局网页小窗容器
     private let floatingWindowContainer = FloatingWindowContainerView()
 
@@ -399,6 +399,169 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
         floatingPanelDimmingView.addGestureRecognizer(dimmingTap)
 
         floatingPanelContainer.isHidden = true
+
+        // 左侧边缘向右跟手滑动，慢慢拉出阅读窗口面板（仅在 Tab 根页面生效，不影响二级页返回手势）
+        let edgePan = UIScreenEdgePanGestureRecognizer(
+            target: self,
+            action: #selector(handleReadingWindowEdgePan(_:))
+        )
+        edgePan.edges = .left
+        view.addGestureRecognizer(edgePan)
+
+        // 阅读窗口展开后，任意位置从右向左跟手滑动，慢慢收起面板（不拦截垂直滚动）
+        let closePan = UIPanGestureRecognizer(
+            target: self,
+            action: #selector(handleReadingWindowClosePan(_:))
+        )
+        closePan.delegate = self
+        view.addGestureRecognizer(closePan)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              !(gestureRecognizer is UIScreenEdgePanGestureRecognizer)
+        else {
+            return true
+        }
+        guard isFloatingPanelVisible else { return false }
+        let v = pan.velocity(in: view)
+        return v.x < 0 && abs(v.x) > abs(v.y) * 1.15
+    }
+
+    @objc private func handleReadingWindowClosePan(_ gr: UIPanGestureRecognizer) {
+        guard isFloatingPanelVisible,
+              let rightPreview = floatingPanelRightPreviewContainer
+        else { return }
+        let panelWidth = floatingPanelContainer.bounds.width
+        let visiblePanelWidth = max(0, panelWidth - floatingPanelOverlapWidth)
+        guard visiblePanelWidth > 0 else { return }
+
+        switch gr.state {
+        case .changed:
+            let tx = min(0, gr.translation(in: view).x)
+            let progress = min(max(1.0 + tx / visiblePanelWidth, 0), 1)
+            floatingPanelDimmingView.alpha = progress
+            floatingPanelContainer.transform = CGAffineTransform(translationX: -panelWidth * (1 - progress), y: 0)
+            rightPreview.layer.cornerRadius = 20 * progress
+            rightPreview.transform = CGAffineTransform(translationX: visiblePanelWidth * progress, y: 0)
+
+        case .ended, .cancelled, .failed:
+            let tx = min(0, gr.translation(in: view).x)
+            let progress = min(max(1.0 + tx / visiblePanelWidth, 0), 1)
+            let vx = gr.velocity(in: view).x
+            let shouldClose = progress < 0.72 || vx < -420
+            if shouldClose {
+                isFloatingPanelVisible = false
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseIn], animations: {
+                    self.setNeedsStatusBarAppearanceUpdate()
+                    self.floatingPanelDimmingView.alpha = 0
+                    self.floatingPanelContainer.transform = CGAffineTransform(translationX: -panelWidth, y: 0)
+                    rightPreview.layer.cornerRadius = 0
+                    rightPreview.transform = .identity
+                }) { _ in
+                    rightPreview.removeFromSuperview()
+                    if self.floatingPanelRightPreviewContainer === rightPreview {
+                        self.floatingPanelRightPreviewContainer = nil
+                    }
+                    self.floatingPanelContainer.isHidden = true
+                    self.floatingPanelDimmingView.isHidden = true
+                }
+            } else {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut]) {
+                    self.floatingPanelDimmingView.alpha = 1
+                    self.floatingPanelContainer.transform = .identity
+                    rightPreview.layer.cornerRadius = 20
+                    rightPreview.transform = CGAffineTransform(translationX: visiblePanelWidth, y: 0)
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    @objc private func handleReadingWindowEdgePan(_ gr: UIScreenEdgePanGestureRecognizer) {
+        if let nav = selectedViewController as? UINavigationController, nav.viewControllers.count > 1 {
+            return
+        }
+        view.layoutIfNeeded()
+        configureFloatingPanelPosition()
+        let panelWidth = floatingPanelContainer.bounds.width
+        let visiblePanelWidth = max(0, panelWidth - floatingPanelOverlapWidth)
+        guard visiblePanelWidth > 0 else { return }
+
+        switch gr.state {
+        case .began:
+            guard !isFloatingPanelVisible else { return }
+            let pageSnapshot = view.snapshotView(afterScreenUpdates: false)
+            floatingPanelOriginalController = selectedViewController
+
+            floatingPanelRightPreviewContainer?.removeFromSuperview()
+            let rightPreview = UIView(frame: view.bounds)
+            rightPreview.backgroundColor = .systemBackground
+            rightPreview.layer.cornerRadius = 0
+            rightPreview.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+            rightPreview.clipsToBounds = true
+            if let pageSnapshot {
+                pageSnapshot.frame = rightPreview.bounds
+                pageSnapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                rightPreview.addSubview(pageSnapshot)
+            }
+            floatingPanelDimmingView.removeFromSuperview()
+            floatingPanelDimmingView.translatesAutoresizingMaskIntoConstraints = true
+            floatingPanelDimmingView.frame = rightPreview.bounds
+            floatingPanelDimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            floatingPanelDimmingView.isHidden = false
+            floatingPanelDimmingView.alpha = 0
+            rightPreview.addSubview(floatingPanelDimmingView)
+            floatingPanelRightPreviewContainer = rightPreview
+
+            floatingPanelContainer.isHidden = false
+            view.addSubview(rightPreview)
+            bringOverlayViewsToFront()
+
+        case .changed:
+            guard let rightPreview = floatingPanelRightPreviewContainer, !isFloatingPanelVisible else { return }
+            let tx = max(0, gr.translation(in: view).x)
+            let progress = min(tx / visiblePanelWidth, 1.0)
+            floatingPanelDimmingView.alpha = progress
+            floatingPanelContainer.transform = CGAffineTransform(translationX: -panelWidth + panelWidth * progress, y: 0)
+            rightPreview.layer.cornerRadius = 20 * progress
+            rightPreview.transform = CGAffineTransform(translationX: visiblePanelWidth * progress, y: 0)
+
+        case .ended, .cancelled, .failed:
+            guard let rightPreview = floatingPanelRightPreviewContainer, !isFloatingPanelVisible else { return }
+            let tx = max(0, gr.translation(in: view).x)
+            let vx = gr.velocity(in: view).x
+            let shouldOpen = (tx / visiblePanelWidth) > 0.35 || vx > 420
+            if shouldOpen {
+                isFloatingPanelVisible = true
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
+                    self.setNeedsStatusBarAppearanceUpdate()
+                    self.floatingPanelDimmingView.alpha = 1
+                    self.floatingPanelContainer.transform = .identity
+                    rightPreview.layer.cornerRadius = 20
+                    rightPreview.transform = CGAffineTransform(translationX: visiblePanelWidth, y: 0)
+                }
+            } else {
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseIn], animations: {
+                    self.floatingPanelDimmingView.alpha = 0
+                    self.floatingPanelContainer.transform = CGAffineTransform(translationX: -panelWidth, y: 0)
+                    rightPreview.layer.cornerRadius = 0
+                    rightPreview.transform = .identity
+                }) { _ in
+                    rightPreview.removeFromSuperview()
+                    if self.floatingPanelRightPreviewContainer === rightPreview {
+                        self.floatingPanelRightPreviewContainer = nil
+                    }
+                    self.floatingPanelContainer.isHidden = true
+                    self.floatingPanelDimmingView.isHidden = true
+                }
+            }
+
+        default:
+            break
+        }
     }
 
     /// 点击蒙层收起面板

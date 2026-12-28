@@ -444,13 +444,18 @@ struct MonitorLiveActivityWidget: Widget {
             } minimal: {
                 if showIsland {
                     if let active {
-                        let compactPct = active.changeText
-                            .replacingOccurrences(of: "%", with: "")
-                        Text(compactPct)
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(changeColor(for: active))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                        VStack(spacing: 0.5) {
+                            Text(String(shortName(active.name).prefix(2)))
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.9))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                            Text(active.changeText)
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(changeColor(for: active))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                        }
                     } else {
                         Image(systemName: "waveform.path.ecg")
                             .font(.system(size: 12, weight: .semibold))
