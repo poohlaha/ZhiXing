@@ -540,6 +540,7 @@ final class MarketStockWatchlistViewController: UIViewController {
 
         groupScrollView.showsHorizontalScrollIndicator = false
         groupScrollView.alwaysBounceHorizontal = true
+        groupScrollView.delegate = self
         groupScrollView.translatesAutoresizingMaskIntoConstraints = false
         groupBar.addSubview(groupScrollView)
 
@@ -1315,6 +1316,9 @@ final class MarketStockWatchlistViewController: UIViewController {
                         line.widthAnchor.constraint(equalToConstant: 22),
                         line.heightAnchor.constraint(equalToConstant: 3),
                     ])
+                    if !closeOverlay {
+                        TopNavMotion.animateRebuiltUnderline(line, in: self.groupTabsStack, key: "stock_watchlist_group")
+                    }
                 }
                 return container
             }
@@ -1327,6 +1331,7 @@ final class MarketStockWatchlistViewController: UIViewController {
                     self.groupScrollView.layoutIfNeeded()
                     let targetRect = tabItem.convert(tabItem.bounds, to: self.groupScrollView).insetBy(dx: -16, dy: 0)
                     self.groupScrollView.scrollRectToVisible(targetRect, animated: false)
+                    TopNavMotion.applyEdgeFade(to: self.groupScrollView, fadeWidth: 26)
                 }
             }
         }
@@ -1833,6 +1838,19 @@ final class MarketStockWatchlistViewController: UIViewController {
                 let curMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
                 if wd >= 2, wd <= 6, curMin >= startMin, curMin < startMin + sched.slots {
                     spark.progressRatio = max(0.05, min(1.0, CGFloat(curMin - startMin + 1) / CGFloat(sched.slots)))
+                } else {
+                    spark.progressRatio = 1.0
+                }
+            } else if q.isUSFuture {
+                // 股指期货（NQ00Y/ES00Y/YM00Y）：按美东夜盘 20:00–04:00 实时进度计算，与详情页曲线比例对齐（图3/图4）
+                var etCal = Calendar(identifier: .gregorian)
+                etCal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+                let ec = etCal.dateComponents([.hour, .minute], from: Date())
+                let em = (ec.hour ?? 0) * 60 + (ec.minute ?? 0)
+                if em >= 1200 {
+                    spark.progressRatio = max(0.08, min(1.0, CGFloat(em - 1200 + 1) / 480.0))
+                } else if em < 240 {
+                    spark.progressRatio = max(0.08, min(1.0, CGFloat(em + 240 + 1) / 480.0))
                 } else {
                     spark.progressRatio = 1.0
                 }
@@ -2774,6 +2792,10 @@ extension MarketStockWatchlistViewController: UIScrollViewDelegate, UIGestureRec
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === groupScrollView {
+            TopNavMotion.applyEdgeFade(to: groupScrollView, fadeWidth: 26)
+            return
+        }
         if scrollView === listScrollView {
             if pullRefreshHeader.state != .refreshing {
                 let pullDistance = max(0, -scrollView.contentOffset.y)

@@ -708,7 +708,7 @@ final class StockAHPremiumDropdownView: UIView {
     private let avgLegendLbl = UILabel()
     private let rangeBtn = UIButton(type: .system)
     private let chartView = StockAHRatioChartCanvas()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let spinner = SkeletonPresets.chartArea(height: 148)
     private let dateLeftLbl = UILabel()
     private let dateMidLbl = UILabel()
     private let dateRightLbl = UILabel()
@@ -799,13 +799,14 @@ final class StockAHPremiumDropdownView: UIView {
         stack.addArrangedSubview(legRow)
 
         chartView.heightAnchor.constraint(equalToConstant: 148).isActive = true
-        spinner.color = MarketTheme.primaryColor
-        spinner.hidesWhenStopped = true
+        spinner.isHidden = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         chartView.addSubview(spinner)
         NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: chartView.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: chartView.centerYAnchor),
+            spinner.topAnchor.constraint(equalTo: chartView.topAnchor),
+            spinner.leadingAnchor.constraint(equalTo: chartView.leadingAnchor),
+            spinner.trailingAnchor.constraint(equalTo: chartView.trailingAnchor),
+            spinner.bottomAnchor.constraint(equalTo: chartView.bottomAnchor),
         ])
         stack.addArrangedSubview(chartView)
 
@@ -866,14 +867,17 @@ final class StockAHPremiumDropdownView: UIView {
     func setLoading(_ loading: Bool) {
         if loading {
             chartView.points = []
-            spinner.startAnimating()
+            spinner.isHidden = false
+            spinner.startShimmer()
         } else {
-            spinner.stopAnimating()
+            spinner.stopShimmer()
+            spinner.isHidden = true
         }
     }
 
     func updatePoints(_ pts: [(date: String, ratioPct: Double)]) {
-        spinner.stopAnimating()
+        spinner.stopShimmer()
+        spinner.isHidden = true
         chartView.points = pts
         if let first = pts.first, let last = pts.last {
             dateLeftLbl.text = first.date
@@ -1330,12 +1334,17 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func selectTab(_ idx: Int) {
+        let fromFrame = tabIndicator.frame
         selectedTab = idx
         pankouScroll.isHidden = (idx != 0)
         tickContainer.isHidden = (idx != 1)
         indicatorCenterX.isActive = false
         indicatorCenterX = tabIndicator.centerXAnchor.constraint(equalTo: idx == 0 ? pankouTabBtn.centerXAnchor : tickTabBtn.centerXAnchor)
         indicatorCenterX.isActive = true
+        view.layoutIfNeeded()
+        if fromFrame.width > 0 {
+            TopNavMotion.animateElasticUnderline(tabIndicator, from: fromFrame, to: tabIndicator.frame)
+        }
         updateTabStyles()
     }
 

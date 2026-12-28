@@ -65,7 +65,7 @@ final class WeatherViewController: UIViewController {
 
     private let atmosphereView = WeatherAtmosphereView()
     private let scrollView = UIScrollView()
-    private let refreshControl = UIRefreshControl()
+    private let refreshControl = WaterDropRefreshControl()
     private let contentStackView = UIStackView()
 
     // MARK: - 滚动吸顶简版头部（截图 2 同款）

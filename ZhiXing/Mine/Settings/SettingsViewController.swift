@@ -87,6 +87,8 @@ final class SettingsViewController: UIViewController {
             ("皮肤中心", "paintpalette"),
             ("主题色", "swatchpalette"),
             ("悬浮盯盘", "waveform.path.ecg"),
+            ("首页卡片", "rectangle.grid.1x2"),
+            ("动效与交互", "sparkles"),
             ("通用设置", "gearshape"),
         ]
 
@@ -218,6 +220,20 @@ final class SettingsViewController: UIViewController {
             let monitorVC = FloatingMonitorManageViewController()
             navigationController?.pushViewController(
                 monitorVC,
+                animated: true
+            )
+
+        case "首页卡片":
+            let cardsVC = HomeCardManageViewController()
+            navigationController?.pushViewController(
+                cardsVC,
+                animated: true
+            )
+
+        case "动效与交互":
+            let styleVC = InteractionStyleSettingsViewController()
+            navigationController?.pushViewController(
+                styleVC,
                 animated: true
             )
 

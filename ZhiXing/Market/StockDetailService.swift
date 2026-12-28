@@ -1426,6 +1426,8 @@ final class StockDetailService {
                             let parts = line.components(separatedBy: " ")
                             guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { continue }
                             let hhmm = parts[0]
+                            // 过滤 A股/ETF 15:00 之后的盘后定价交易（如 15:06–15:18 恒定收盘价记录，避免图1尾部拖出平直线）
+                            if quote.region == .cnSH || quote.region == .cnSZ, hhmm > "1500" { continue }
                             let hm = hhmm.count == 4 ? "\(hhmm.prefix(2)):\(hhmm.suffix(2))" : hhmm
                             let label = isFiveDay ? "\(shortDate) \(hm)" : hm
                             let cumVol = parts.count >= 3 ? (Double(parts[2]) ?? prevCumVol) : prevCumVol

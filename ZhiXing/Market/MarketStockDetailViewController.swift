@@ -85,7 +85,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let legendLbl = UILabel()
     private let adjustBadgeLbl = UILabel()
     private let mainChart = StockDetailMainChartView()
-    private let chartSpinner = UIActivityIndicatorView(style: .medium)
+    private let chartSpinner = SkeletonPresets.chartArea(height: 210)
     private let chartEmptyLabel = UILabel()
     private let timeAxisView = UIView()
     private let timeAxisStack = UIStackView()
@@ -957,8 +957,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         mainChart.translatesAutoresizingMaskIntoConstraints = false
         mainChartHost.addSubview(mainChart)
 
-        chartSpinner.color = MarketTheme.primaryColor
-        chartSpinner.hidesWhenStopped = true
+        chartSpinner.isHidden = true
         chartSpinner.translatesAutoresizingMaskIntoConstraints = false
         mainChartHost.addSubview(chartSpinner)
 
@@ -986,8 +985,10 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             mainChart.trailingAnchor.constraint(equalTo: mainChartHost.trailingAnchor),
             mainChart.bottomAnchor.constraint(equalTo: mainChartHost.bottomAnchor),
 
-            chartSpinner.centerXAnchor.constraint(equalTo: mainChartHost.centerXAnchor),
-            chartSpinner.centerYAnchor.constraint(equalTo: mainChartHost.centerYAnchor),
+            chartSpinner.topAnchor.constraint(equalTo: mainChartHost.topAnchor),
+            chartSpinner.leadingAnchor.constraint(equalTo: mainChartHost.leadingAnchor),
+            chartSpinner.trailingAnchor.constraint(equalTo: mainChartHost.trailingAnchor),
+            chartSpinner.bottomAnchor.constraint(equalTo: mainChartHost.bottomAnchor),
 
             chartEmptyLabel.centerXAnchor.constraint(equalTo: mainChartHost.centerXAnchor),
             chartEmptyLabel.centerYAnchor.constraint(equalTo: mainChartHost.centerYAnchor),
@@ -2679,13 +2680,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         legendLbl.text = ""
         subValLbl.text = "--"
         chartEmptyLabel.isHidden = true
-        chartSpinner.startAnimating()
+        chartSpinner.isHidden = false
+        chartSpinner.startShimmer()
 
         if reqPeriod.isIntraday {
             loadUSExtendedQuoteIfNeeded()
             StockDetailService.shared.fetchIntradaySeries(for: quote, isFiveDay: reqPeriod == .fiveDay, usSession: selectedUSSession) { [weak self] res in
                 guard let self, self.currentPeriod == reqPeriod else { return }
-                self.chartSpinner.stopAnimating()
+                self.chartSpinner.stopShimmer()
+                self.chartSpinner.isHidden = true
                 self.currentCandles = res.candles
                 let effectiveEmptySession = self.quote.supportsUSExtendedSessions
                     && (self.selectedUSSession == .preMarket || self.selectedUSSession == .postMarket || self.selectedUSSession == .overnight)
@@ -2712,7 +2715,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         } else {
             StockDetailService.shared.fetchChartCandles(for: quote, period: reqPeriod, adjust: chartSettings.adjustType) { [weak self] candles in
                 guard let self, self.currentPeriod == reqPeriod else { return }
-                self.chartSpinner.stopAnimating()
+                self.chartSpinner.stopShimmer()
+                self.chartSpinner.isHidden = true
                 self.currentCandles = candles
                 self.subChart.isIntradayMin = false
                 self.mainChart.prevClose = self.quote.prevClose

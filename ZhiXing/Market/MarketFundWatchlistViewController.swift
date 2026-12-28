@@ -112,7 +112,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
     private let groupScrollView = UIScrollView()
     private let groupStack = UIStackView()
     private let listScrollView = UIScrollView()
-    private let refreshControl = UIRefreshControl()
+    private let refreshControl = WaterDropRefreshControl()
     private let listStack = UIStackView()
 
     // 遮罩 + 股市行情/债市晴雨下拉面板
@@ -353,6 +353,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
         groupScrollView.showsHorizontalScrollIndicator = false
         groupScrollView.alwaysBounceHorizontal = true
+        groupScrollView.delegate = self
         groupScrollView.translatesAutoresizingMaskIntoConstraints = false
         mainCard.addSubview(groupScrollView)
 
@@ -1040,6 +1041,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                     line.widthAnchor.constraint(equalToConstant: 24),
                     line.heightAnchor.constraint(equalToConstant: 2.5),
                 ])
+                TopNavMotion.animateRebuiltUnderline(line, in: mktTabsStack, key: "fund_mkt_tabs")
             }
             mktTabsStack.addArrangedSubview(wrap)
         }
@@ -1144,6 +1146,11 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                 self?.renderFundTable()
             }, for: .touchUpInside)
             groupStack.addArrangedSubview(b)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.groupScrollView.bounds.width > 0 else { return }
+            self.groupScrollView.layoutIfNeeded()
+            TopNavMotion.applyEdgeFade(to: self.groupScrollView, fadeWidth: 26)
         }
     }
 
@@ -1622,6 +1629,10 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === groupScrollView {
+            TopNavMotion.applyEdgeFade(to: groupScrollView, fadeWidth: 26)
+            return
+        }
         guard !isSyncingH, syncedHScrolls.contains(where: { $0 === scrollView }) else { return }
         isSyncingH = true
         let x = scrollView.contentOffset.x
@@ -3551,6 +3562,7 @@ final class MarketFundDynamicsViewController: UIViewController {
                     bar.widthAnchor.constraint(equalToConstant: 26),
                     bar.heightAnchor.constraint(equalToConstant: 2.5),
                 ])
+                TopNavMotion.animateRebuiltUnderline(bar, in: tabsStack, key: "fund_dynamic_tabs")
             }
             tabsStack.addArrangedSubview(wrap)
         }
@@ -3628,12 +3640,18 @@ final class MarketFundDynamicsViewController: UIViewController {
         let records = includeBrowse ? MarketStore.shared.fundBrowseRecords : []
 
         if majorNotices.isEmpty, records.isEmpty {
-            let empty = UILabel()
-            empty.text = includeBrowse ? "暂无动态数据哦" : "正在拉取最新基金公告..."
-            empty.font = .systemFont(ofSize: 13)
-            empty.textColor = .secondaryLabel
-            empty.textAlignment = .center
-            contentStack.addArrangedSubview(empty)
+            if includeBrowse {
+                let empty = UILabel()
+                empty.text = "暂无动态数据哦"
+                empty.font = .systemFont(ofSize: 13)
+                empty.textColor = .secondaryLabel
+                empty.textAlignment = .center
+                contentStack.addArrangedSubview(empty)
+            } else {
+                for skCard in SkeletonPresets.fundDynamicCards(count: 3) {
+                    contentStack.addArrangedSubview(skCard)
+                }
+            }
             return
         }
 
@@ -4315,6 +4333,7 @@ final class MarketFundHoldingAlertViewController: UIViewController {
                     bar.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
                     bar.heightAnchor.constraint(equalToConstant: 2.5),
                 ])
+                TopNavMotion.animateRebuiltUnderline(bar, in: tabsStack, key: "holding_alert_tabs")
             }
             tabsStack.addArrangedSubview(wrap)
         }
@@ -4622,6 +4641,7 @@ final class MarketFundWatchlistAlertViewController: UIViewController {
                     bar.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
                     bar.heightAnchor.constraint(equalToConstant: 2.5),
                 ])
+                TopNavMotion.animateRebuiltUnderline(bar, in: tabsStack, key: "watch_alert_tabs")
             }
             tabsStack.addArrangedSubview(wrap)
         }

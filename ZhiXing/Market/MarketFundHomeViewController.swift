@@ -10,7 +10,7 @@ import UIKit
 /// 「基金」独立 Tab 主页面（顶部「基金」+ 自选/搜索/红绿切换，含快捷工具、3×2 基金主题板块、热门基金实时净值估值列表，点击直达完整支付宝级基金详情页）
 final class MarketFundHomeViewController: UIViewController {
     private let scrollView = UIScrollView()
-    private let refreshControl = UIRefreshControl()
+    private let refreshControl = WaterDropRefreshControl()
     private let contentStack = UIStackView()
 
     private let colorToggleButton = UIButton(type: .system)

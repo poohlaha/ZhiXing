@@ -340,9 +340,9 @@ struct MonitorLiveActivityWidget: Widget {
                         Text("知行 · 实时盯盘")
                             .font(.system(size: 13, weight: .semibold))
                         Spacer()
-                        Text(context.state.updatedTime)
+                        Text(context.isStale ? "\(context.state.updatedTime) · 后台暂未更新" : context.state.updatedTime)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(context.isStale ? .orange : .secondary)
                     }
                     ForEach(context.state.items) { item in
                         Link(destination: quoteURL(for: item.id)) {
@@ -387,9 +387,9 @@ struct MonitorLiveActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if showIsland {
-                        Text(context.state.updatedTime)
+                        Text(context.isStale ? "\(context.state.updatedTime) · 后台暂未更新" : context.state.updatedTime)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(context.isStale ? .orange : .secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {

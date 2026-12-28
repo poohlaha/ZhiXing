@@ -14,6 +14,7 @@ final class WebLoadingView: UIView {
     private let baseLabel = UILabel()
     private let shimmerLabel = UILabel()
     private let shimmerMaskLayer = CAGradientLayer()
+    private let customLoadingView = LoadingStyleAnimationView()
 
     private var isAnimating = false
 
@@ -43,12 +44,21 @@ final class WebLoadingView: UIView {
         addSubview(baseLabel)
         addSubview(shimmerLabel)
 
+        customLoadingView.translatesAutoresizingMaskIntoConstraints = false
+        customLoadingView.isHidden = true
+        addSubview(customLoadingView)
+
         NSLayoutConstraint.activate([
             baseLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             baseLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -24),
 
             shimmerLabel.centerXAnchor.constraint(equalTo: baseLabel.centerXAnchor),
             shimmerLabel.centerYAnchor.constraint(equalTo: baseLabel.centerYAnchor),
+
+            customLoadingView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            customLoadingView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20),
+            customLoadingView.widthAnchor.constraint(equalToConstant: 180),
+            customLoadingView.heightAnchor.constraint(equalToConstant: 140),
         ])
 
         // 从左向右扫光遮罩
@@ -116,14 +126,29 @@ final class WebLoadingView: UIView {
 
     // MARK: - 动画控制
 
-    /// 显示居中品牌文字并启动从左向右的扫光动画
+    /// 显示居中加载动效（根据「设置 → 动效与交互 → 页面加载效果」实时切换）
     func startAnimating(text: String = AppConfig.appName) {
+        let style = AppInteractionStyleManager.shared.loadingStyle
         updateBrandText(text)
         updateColors()
 
         isHidden = false
         alpha = 1
 
+        let useBrand = (style == .brandShimmer)
+        baseLabel.isHidden = !useBrand
+        shimmerLabel.isHidden = !useBrand
+        customLoadingView.isHidden = useBrand
+
+        if !useBrand {
+            shimmerMaskLayer.removeAllAnimations()
+            customLoadingView.configure(style: style)
+            customLoadingView.start()
+            isAnimating = true
+            return
+        }
+
+        customLoadingView.stop()
         layoutIfNeeded()
         shimmerMaskLayer.frame = shimmerLabel.bounds
 
@@ -151,9 +176,11 @@ final class WebLoadingView: UIView {
         }
 
         isAnimating = false
+        customLoadingView.stop()
 
         let cleanup = {
             self.shimmerMaskLayer.removeAllAnimations()
+            self.customLoadingView.stop()
             self.isHidden = true
             self.alpha = 0
         }

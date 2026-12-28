@@ -68,7 +68,7 @@ final class MarketHomeViewController: UIViewController {
     private var lastWasTrading = false
     private var isFetchingLive = false
     private var lastFetchDate: Date?
-    private let centerLoadingHUD = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let centerLoadingHUD = SkeletonPresets.marketHomePage()
     private let centerLoadingSpinner = UIActivityIndicatorView(style: .medium)
 
     // 顶栏控件
@@ -258,10 +258,13 @@ final class MarketHomeViewController: UIViewController {
 
     private func switchTopMode(_ mode: TopMode) {
         guard topMode != mode else { return }
+        let fromFrame = topUnderline.frame
         topMode = mode
-        UIView.animate(withDuration: 0.2) {
-            self.updateTopTabsVisual()
-            self.topTabsContainer.layoutIfNeeded()
+        updateTopTabsVisual()
+        topTabsContainer.layoutIfNeeded()
+        let toFrame = topUnderline.frame
+        if fromFrame.width > 0, toFrame.width > 0, abs(fromFrame.midX - toFrame.midX) > 1 {
+            TopNavMotion.animateElasticUnderline(topUnderline, from: fromFrame, to: toFrame, duration: 0.36)
         }
         renderAll()
         if mode == .commodity {
@@ -466,45 +469,29 @@ final class MarketHomeViewController: UIViewController {
     // MARK: - 实时数据拉取 & 交易时段自动轮询
 
     private func setupCenterLoadingHUD() {
-        centerLoadingHUD.layer.cornerRadius = 14
-        centerLoadingHUD.clipsToBounds = true
         centerLoadingHUD.alpha = 0
         centerLoadingHUD.isUserInteractionEnabled = false
         centerLoadingHUD.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(centerLoadingHUD)
 
-        centerLoadingSpinner.color = .secondaryLabel
-        let lbl = UILabel()
-        lbl.text = "数据更新中…"
-        lbl.font = .systemFont(ofSize: 13, weight: .medium)
-        lbl.textColor = .secondaryLabel
-
-        let stack = UIStackView(arrangedSubviews: [centerLoadingSpinner, lbl])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        centerLoadingHUD.contentView.addSubview(stack)
-
         NSLayoutConstraint.activate([
-            centerLoadingHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            centerLoadingHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            stack.topAnchor.constraint(equalTo: centerLoadingHUD.contentView.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: centerLoadingHUD.contentView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: centerLoadingHUD.contentView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: centerLoadingHUD.contentView.bottomAnchor, constant: -12),
+            centerLoadingHUD.topAnchor.constraint(equalTo: regionPillsBar.bottomAnchor, constant: 4),
+            centerLoadingHUD.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            centerLoadingHUD.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            centerLoadingHUD.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
         ])
     }
 
     private func setCenterHUDVisible(_ visible: Bool) {
         if visible {
-            centerLoadingSpinner.startAnimating()
-            UIView.animate(withDuration: 0.18) { self.centerLoadingHUD.alpha = 1 }
+            centerLoadingHUD.isHidden = false
+            view.bringSubviewToFront(centerLoadingHUD)
+            UIView.animate(withDuration: 0.15) { self.centerLoadingHUD.alpha = 1 }
         } else {
             UIView.animate(withDuration: 0.22) {
                 self.centerLoadingHUD.alpha = 0
             } completion: { _ in
-                self.centerLoadingSpinner.stopAnimating()
+                self.centerLoadingHUD.isHidden = true
             }
         }
     }
@@ -2834,6 +2821,13 @@ final class MarketHomeViewController: UIViewController {
     private func renderCommodityBody() {
         commodityBodyStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
+        // 首次加载且无实时数据时展示扫光骨架屏
+        if commodityLiveMap.isEmpty {
+            commodityBodyStack.addArrangedSubview(SkeletonPresets.commodityPage())
+            fetchCommodityLiveData()
+            return
+        }
+
         // 1. 黄金实时卡片（收起态 3 奶油金小卡 / 展开态 国内金价·国际金价·门店金价 + 金色走势图）
         goldHeroCard.onOpenDetail = { [weak self] q in
             self?.openStockDetail(q)
@@ -2847,11 +2841,6 @@ final class MarketHomeViewController: UIViewController {
             intlPoints: goldIntlPoints
         )
         commodityBodyStack.addArrangedSubview(goldHeroCard)
-
-        // 若尚未拿到实时数据，触发一次拉取
-        if commodityLiveMap.isEmpty {
-            fetchCommodityLiveData()
-        }
 
         let sections: [(id: String, title: String, sub: String, keys: [String])] = [
             ("metals", "贵金属", "黄金 · 白银", ["gds_AU9999", "hf_XAU", "gds_AUTD", "nf_AU0", "hf_XAG", "nf_AG0"]),
@@ -3169,14 +3158,16 @@ final class MarketDotsRefreshHeaderView: UIView {
     }
 
     private var dots: [UIView] = []
+    private let dotsStack = UIStackView()
     private let titleLabel = UILabel()
+    private let vStack = UIStackView()
+    private let dropView = WaterDropShapeView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = false
 
-        let dotsStack = UIStackView()
         dotsStack.axis = .horizontal
         dotsStack.alignment = .center
         dotsStack.spacing = 6
@@ -3199,19 +3190,48 @@ final class MarketDotsRefreshHeaderView: UIView {
         titleLabel.textColor = .secondaryLabel
         titleLabel.textAlignment = .center
 
-        let vStack = UIStackView(arrangedSubviews: [dotsStack, titleLabel])
+        vStack.addArrangedSubview(dotsStack)
+        vStack.addArrangedSubview(titleLabel)
         vStack.axis = .vertical
         vStack.alignment = .center
         vStack.spacing = 10
         vStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(vStack)
 
+        dropView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dropView)
+
         NSLayoutConstraint.activate([
             vStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             vStack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+
+            dropView.topAnchor.constraint(equalTo: topAnchor),
+            dropView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dropView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dropView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
         alpha = 0
+        applyRefreshStyle()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyRefreshStyle),
+            name: .appInteractionStyleDidChange,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func applyRefreshStyle() {
+        let useCustom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
+        vStack.isHidden = useCustom
+        dropView.isHidden = !useCustom
+        if !useCustom {
+            dropView.reset()
+        }
     }
 
     @available(*, unavailable)
@@ -3220,26 +3240,41 @@ final class MarketDotsRefreshHeaderView: UIView {
     func updatePullProgress(_ rawProgress: CGFloat) {
         guard state != .refreshing else { return }
         let p = max(0, min(1, rawProgress))
-        alpha = p
-        let scale = 0.72 + 0.28 * p
-        for dot in dots {
-            dot.transform = CGAffineTransform(scaleX: scale, y: scale)
+        if AppInteractionStyleManager.shared.refreshStyle.usesCustomShape {
+            alpha = p > 0.02 ? 1 : 0
+            dropView.setPullProgress(p)
+        } else {
+            alpha = p
+            let scale = 0.72 + 0.28 * p
+            for dot in dots {
+                dot.transform = CGAffineTransform(scaleX: scale, y: scale)
+            }
         }
     }
 
     private func updateForState() {
+        let useCustom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
         switch state {
         case .idle:
             stopBounceAnimation()
             titleLabel.text = "下拉刷新"
+            if useCustom { dropView.reset() }
         case .ready:
             stopBounceAnimation()
             alpha = 1
             titleLabel.text = "松开刷新"
+            if useCustom {
+                dropView.setPullProgress(1.0)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         case .refreshing:
             alpha = 1
             titleLabel.text = "正在刷新"
-            startBounceAnimation()
+            if useCustom {
+                dropView.startRefreshingAnimation()
+            } else {
+                startBounceAnimation()
+            }
         }
     }
 

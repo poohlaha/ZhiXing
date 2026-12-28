@@ -1312,12 +1312,14 @@ final class FundHistoryFullViewController: UIViewController, UITableViewDataSour
     }
 
     @objc private func tabTapped(_ sender: UIButton) {
+        let fromFrame = indicatorBar.frame
         selectedTab = sender.tag
         indicatorCenterX?.isActive = false
         let next = indicatorBar.centerXAnchor.constraint(equalTo: sender.centerXAnchor)
         indicatorCenterX = next
         next.isActive = true
-        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        view.layoutIfNeeded()
+        TopNavMotion.animateElasticUnderline(indicatorBar, from: fromFrame, to: indicatorBar.frame)
         renderTab()
     }
 
@@ -1676,13 +1678,7 @@ final class FundHoldingsFullViewController: UIViewController {
 
     private func renderLoading() {
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let lbl = UILabel()
-        lbl.text = "正在加载 \(selectedDate) 持仓数据..."
-        lbl.font = .systemFont(ofSize: 13)
-        lbl.textColor = .secondaryLabel
-        lbl.textAlignment = .center
-        lbl.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        contentStack.addArrangedSubview(lbl)
+        contentStack.addArrangedSubview(SkeletonPresets.listCard(rows: 5))
     }
 
     private func openHeldFund(_ item: FundHoldingFund) {
@@ -2343,12 +2339,14 @@ final class FundProfileFullViewController: UIViewController {
     }
 
     @objc private func tabTapped(_ sender: UIButton) {
+        let fromFrame = indicatorBar.frame
         selectedTab = sender.tag
         indicatorCenterX?.isActive = false
         let next = indicatorBar.centerXAnchor.constraint(equalTo: sender.centerXAnchor)
         indicatorCenterX = next
         next.isActive = true
-        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        view.layoutIfNeeded()
+        TopNavMotion.animateElasticUnderline(indicatorBar, from: fromFrame, to: indicatorBar.frame)
         renderTab()
     }
 
@@ -5301,13 +5299,15 @@ final class FundCompareSelectViewController: UIViewController {
     }
 
     @objc private func tabTapped(_ sender: UIButton) {
+        let fromFrame = tabIndicator.frame
         selectedTabIndex = sender.tag
         updateTabStyles()
         tabIndicatorCenterX?.isActive = false
         let next = tabIndicator.centerXAnchor.constraint(equalTo: sender.centerXAnchor)
         tabIndicatorCenterX = next
         next.isActive = true
-        UIView.animate(withDuration: 0.18) { self.view.layoutIfNeeded() }
+        view.layoutIfNeeded()
+        TopNavMotion.animateElasticUnderline(tabIndicator, from: fromFrame, to: tabIndicator.frame)
         reloadList()
         fetchBriefsForVisible()
     }
@@ -5881,13 +5881,15 @@ final class FundCompareResultViewController: UIViewController {
     }
 
     @objc private func sectionTabTapped(_ sender: UIButton) {
+        let fromFrame = tabIndicator.frame
         selectedSectionTab = sender.tag
         updateSectionTabStyles()
         tabIndicatorCenterX?.isActive = false
         let next = tabIndicator.centerXAnchor.constraint(equalTo: sender.centerXAnchor)
         tabIndicatorCenterX = next
         next.isActive = true
-        UIView.animate(withDuration: 0.18) { self.view.layoutIfNeeded() }
+        view.layoutIfNeeded()
+        TopNavMotion.animateElasticUnderline(tabIndicator, from: fromFrame, to: tabIndicator.frame)
         if sender.tag < sectionAnchorViews.count {
             view.layoutIfNeeded()
             let target = sectionAnchorViews[sender.tag]

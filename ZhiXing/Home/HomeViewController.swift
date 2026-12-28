@@ -48,6 +48,8 @@ final class HomeViewController: UIViewController {
     private let searchResultsCardView = UIView()
     private let searchResultsStackView = UIStackView()
 
+    private let flipClockCardView = HomeFlipClockCardView()
+
     // MARK: - 模块 3：常用网址
 
     private let favoritesCardView = UIView()
@@ -96,6 +98,7 @@ final class HomeViewController: UIViewController {
         setupTodoCard()
         setupAICard()
         setupReadingCard()
+        setupHomeCardGesturesAndOrder()
         setupKeyboardAndObservers()
         reloadAllSections()
     }
@@ -338,6 +341,64 @@ final class HomeViewController: UIViewController {
         ])
 
         contentStackView.addArrangedSubview(heroCardView)
+        contentStackView.addArrangedSubview(flipClockCardView)
+    }
+
+    private func setupHomeCardGesturesAndOrder() {
+        let managedViews: [UIView] = [
+            heroCardView,
+            flipClockCardView,
+            favoritesCardView,
+            todoCardView,
+            aiCardView,
+            readingCardView,
+        ]
+        for v in managedViews {
+            let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleHomeCardLongPress(_:)))
+            lp.minimumPressDuration = 0.55
+            lp.cancelsTouchesInView = true
+            v.addGestureRecognizer(lp)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyHomeCardOrder),
+            name: .homeCardsDidChange,
+            object: nil
+        )
+        applyHomeCardOrder()
+    }
+
+    @objc private func handleHomeCardLongPress(_ gr: UILongPressGestureRecognizer) {
+        guard gr.state == .began else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        navigationController?.pushViewController(HomeCardManageViewController(), animated: true)
+    }
+
+    @objc private func applyHomeCardOrder() {
+        let allCardViews: [HomeCardID: UIView] = [
+            .hero: heroCardView,
+            .flipClock: flipClockCardView,
+            .search: searchContainerView,
+            .favorites: favoritesCardView,
+            .todo: todoCardView,
+            .ai: aiCardView,
+            .reading: readingCardView,
+        ]
+        let visible = HomeCardStore.shared.visibleCards()
+        for v in contentStackView.arrangedSubviews {
+            contentStackView.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        for id in visible {
+            guard let v = allCardViews[id] else { continue }
+            contentStackView.addArrangedSubview(v)
+            if id == .search {
+                contentStackView.addArrangedSubview(searchResultsCardView)
+            }
+        }
+        if !visible.contains(.search) {
+            searchResultsCardView.isHidden = true
+        }
     }
 
     // MARK: - 模块 2：快捷搜索

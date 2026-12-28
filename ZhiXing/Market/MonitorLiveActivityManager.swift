@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UIKit
 #if canImport(ActivityKit)
     import ActivityKit
 #endif
@@ -36,13 +37,31 @@ final class MonitorLiveActivityManager {
             name: FloatingMonitorStore.didChangeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppDidBecomeActive),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
 
         syncActivity()
+        refreshWatchedQuotes()
         startTimers()
     }
 
     @objc private func handleMonitorChanged() {
         syncActivity()
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        refreshWatchedQuotes()
+        startTimers()
     }
 
     private func startTimers() {
@@ -99,10 +118,10 @@ final class MonitorLiveActivityManager {
         #endif
     }
 
-    /// 判断盯盘标的是否正处于交易开盘时段（已收盘/休市标的不会在灵动岛展示）
+    /// 判断盯盘标的是否正处于交易开盘时段（严格按实时时钟与各交易所本地时区/节假日计算，不依赖可能过期的 customStatusText 缓存）
     private func isMarketCurrentlyOpen(for quote: MarketQuote) -> Bool {
         if quote.isSuspendedNow || quote.region.isMarketHoliday() { return false }
-        if let st = quote.customStatusText, st.contains("已收盘") || st.contains("休市") || st.contains("停牌") {
+        if let st = quote.customStatusText, st.contains("停牌") {
             return false
         }
 
@@ -237,7 +256,21 @@ final class MonitorLiveActivityManager {
                 showInDynamicIsland: showIsland,
                 showInNotificationBar: showNotify
             )
-            let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
+            // 根据当前开盘标的缩短 staleDate（最长 5 分钟），避免收盘后灵动岛长时间滞留过期标的
+            let staleAt: Date = {
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+                let hasOnlyCN = openItems.allSatisfy { $0.quote.region == .cnSH || $0.quote.region == .cnSZ || $0.quote.region == .fund }
+                if hasOnlyCN {
+                    var c = cal.dateComponents([.year, .month, .day], from: Date())
+                    c.hour = 15; c.minute = 0; c.second = 5
+                    if let close15 = cal.date(from: c), close15 > Date() {
+                        return min(close15, Date().addingTimeInterval(300))
+                    }
+                }
+                return Date().addingTimeInterval(300)
+            }()
+            let content = ActivityContent(state: state, staleDate: staleAt)
 
             if let existing = Activity<MonitorLiveActivityAttributes>.activities.first {
                 Task {

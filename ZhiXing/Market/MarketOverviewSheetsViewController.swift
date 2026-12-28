@@ -1081,13 +1081,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
                 : "今日上涨比例为\(todayUpPct)%，超过了\(periodTitle)\(beatPct)%的时间。"
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: cmpText))
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载历史涨跌数据…"
-            loading.font = .systemFont(ofSize: 13.5)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 160).isActive = true
-            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, loading]))
+            let sk = SkeletonPresets.chartArea(height: 160)
+            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, sk]))
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: "-"))
         }
 
@@ -1187,13 +1182,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
             chart.heightAnchor.constraint(equalToConstant: 164).isActive = true
             topChartView = chart
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载实时成交额走势…"
-            loading.font = .systemFont(ofSize: 13)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 164).isActive = true
-            topChartView = loading
+            let sk = SkeletonPresets.chartArea(height: 164)
+            topChartView = sk
         }
 
         sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [dateLbl, headLbl, legendRow, topChartView], spacing: 10))
@@ -1219,19 +1209,14 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
                 deltaChart.heightAnchor.constraint(equalToConstant: 112),
             ])
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载分钟成交额增减…"
-            loading.font = .systemFont(ofSize: 13)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.translatesAutoresizingMaskIntoConstraints = false
-            minDeltaCard.addSubview(loading)
+            let sk = SkeletonPresets.chartArea(height: 112)
+            sk.translatesAutoresizingMaskIntoConstraints = false
+            minDeltaCard.addSubview(sk)
             NSLayoutConstraint.activate([
-                loading.topAnchor.constraint(equalTo: minDeltaCard.topAnchor, constant: 16),
-                loading.leadingAnchor.constraint(equalTo: minDeltaCard.leadingAnchor, constant: 12),
-                loading.trailingAnchor.constraint(equalTo: minDeltaCard.trailingAnchor, constant: -12),
-                loading.bottomAnchor.constraint(equalTo: minDeltaCard.bottomAnchor, constant: -16),
-                loading.heightAnchor.constraint(equalToConstant: 92),
+                sk.topAnchor.constraint(equalTo: minDeltaCard.topAnchor, constant: 14),
+                sk.leadingAnchor.constraint(equalTo: minDeltaCard.leadingAnchor, constant: 12),
+                sk.trailingAnchor.constraint(equalTo: minDeltaCard.trailingAnchor, constant: -12),
+                sk.bottomAnchor.constraint(equalTo: minDeltaCard.bottomAnchor, constant: -14),
             ])
         }
         let minDeltaWrap = UIView()
@@ -1338,13 +1323,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
                 : "\(isTrading ? "预测今日成交额" : "今日成交额")为\(Int(round(todayMetricYi)))亿，超过了\(periodTitle)\(beatPct)%的时间。"
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: cmpText))
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载历史成交额数据…"
-            loading.font = .systemFont(ofSize: 13.5)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 164).isActive = true
-            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, loading]))
+            let sk = SkeletonPresets.chartArea(height: 164)
+            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, sk]))
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: "-"))
         }
 
@@ -1396,13 +1376,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
             dual.heightAnchor.constraint(equalToConstant: 164).isActive = true
             chartView = dual
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载主力资金分时走势…"
-            loading.font = .systemFont(ofSize: 13)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 164).isActive = true
-            chartView = loading
+            let sk = SkeletonPresets.chartArea(height: 164)
+            chartView = sk
         }
 
         sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [dateLbl, headerRow, legendRow, chartView], spacing: 10))
@@ -1527,13 +1502,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
                 : "今日主力资金流入为\(String(format: "%.2f亿", overview.mainNetInflowYi))，超过了\(periodTitle)\(beatPct)%的时间。"
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: cmpText))
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载历史主力资金数据…"
-            loading.font = .systemFont(ofSize: 13.5)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 168).isActive = true
-            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, loading]))
+            let sk = SkeletonPresets.chartArea(height: 168)
+            sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [rangeLbl, sk]))
             sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: "-"))
         }
 
@@ -1584,13 +1554,8 @@ final class MarketOverviewSheetViewController: MarketBottomSheetBaseViewControll
             chart.heightAnchor.constraint(equalToConstant: 168).isActive = true
             chartView = chart
         } else {
-            let loading = UILabel()
-            loading.text = "正在加载大小盘分时走势…"
-            loading.font = .systemFont(ofSize: 13)
-            loading.textColor = .tertiaryLabel
-            loading.textAlignment = .center
-            loading.heightAnchor.constraint(equalToConstant: 168).isActive = true
-            chartView = loading
+            let sk = SkeletonPresets.chartArea(height: 168)
+            chartView = sk
         }
 
         sheetBodyStack.addArrangedSubview(makeTopWhiteCard(arrangedSubviews: [dateLbl, legendRow, chartView], spacing: 14))
@@ -2710,20 +2675,7 @@ final class MarketThermometerSheetViewController: MarketBottomSheetBaseViewContr
                 }
                 sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: compareText))
             } else {
-                let loadingBox = UIView()
-                loadingBox.translatesAutoresizingMaskIntoConstraints = false
-                loadingBox.heightAnchor.constraint(equalToConstant: 186).isActive = true
-                let lbl = UILabel()
-                lbl.text = "正在加载近期温度数据…"
-                lbl.font = .systemFont(ofSize: 13.5)
-                lbl.textColor = .tertiaryLabel
-                lbl.translatesAutoresizingMaskIntoConstraints = false
-                loadingBox.addSubview(lbl)
-                NSLayoutConstraint.activate([
-                    lbl.centerXAnchor.constraint(equalTo: loadingBox.centerXAnchor),
-                    lbl.centerYAnchor.constraint(equalTo: loadingBox.centerYAnchor),
-                ])
-                topStack.addArrangedSubview(loadingBox)
+                topStack.addArrangedSubview(SkeletonPresets.chartArea(height: 186))
                 sheetBodyStack.addArrangedSubview(topCard)
                 sheetBodyStack.addArrangedSubview(makeSectionBlock(title: "今日和近期对比", text: "-"))
             }

@@ -50,6 +50,9 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
     /// 阅读窗口面板控制器
     private let floatingPanelController = FloatingWebWindowPanelViewController()
 
+    /// 自定义悬浮底部导航栏（根据「设置 → 动效与交互 → 底部导航样式」实时切换）
+    private var customTabBarView: CustomTabBarContainerView?
+
     /// 保存的阅读窗口
     private var readingWindowItems: [FloatingWebWindowItem] = []
 
@@ -106,6 +109,7 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
         setupFloatingWindowContainer()
         setupFloatingWebWindowPanel()
         setupFloatingWindowNavigationButton()
+        setupCustomTabBarIfNeeded()
         floatingMonitorController = FloatingMonitorOverlayController(tabBarController: self)
         updateFloatingMonitorVisibility()
 
@@ -127,6 +131,86 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
             name: CommonNavigationController.didUpdateStackNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleInteractionStyleChanged),
+            name: .appInteractionStyleDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppThemeChangedForTabBar),
+            name: AppTheme.didChangeNotification,
+            object: nil
+        )
+    }
+
+    private func setupCustomTabBarIfNeeded() {
+        let items: [CustomTabBarContainerView.Item] = [
+            .init(title: "首页", icon: "house", selectedIcon: "house.fill"),
+            .init(title: "AI助手", icon: "sparkles", selectedIcon: "sparkles"),
+            .init(title: "股票", icon: "chart.line.uptrend.xyaxis", selectedIcon: "chart.line.uptrend.xyaxis"),
+            .init(title: "基金", icon: "chart.pie", selectedIcon: "chart.pie.fill"),
+            .init(title: "我的", icon: "person", selectedIcon: "person.fill"),
+        ]
+        let bar = CustomTabBarContainerView(
+            items: items,
+            style: AppInteractionStyleManager.shared.tabBarStyle,
+            selectedIndex: selectedIndex
+        )
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.onSelectIndex = { [weak self] idx in
+            guard let self, let count = self.viewControllers?.count, idx < count else { return }
+            self.selectedIndex = idx
+            bar.update(style: AppInteractionStyleManager.shared.tabBarStyle, selectedIndex: idx, animated: true)
+            self.updateFloatingMonitorVisibility()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        view.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -2),
+            bar.heightAnchor.constraint(equalToConstant: 86),
+        ])
+        customTabBarView = bar
+        applyCustomTabBarVisibility(animated: false)
+    }
+
+    @objc private func handleInteractionStyleChanged() {
+        applyCustomTabBarVisibility(animated: true)
+    }
+
+    @objc private func handleAppThemeChangedForTabBar() {
+        customTabBarView?.refreshTheme()
+    }
+
+    private func applyCustomTabBarVisibility(animated: Bool) {
+        let style = AppInteractionStyleManager.shared.tabBarStyle
+        let isRoot: Bool = {
+            if let nav = selectedViewController as? UINavigationController {
+                return nav.viewControllers.count <= 1
+            }
+            return true
+        }()
+        let useCustom = style != .system
+        let showCustom = useCustom && isRoot && !tabBar.isHidden && !isFloatingPanelVisible
+
+        if useCustom {
+            tabBar.alpha = 0
+            tabBar.isUserInteractionEnabled = false
+        } else {
+            tabBar.alpha = 1
+            tabBar.isUserInteractionEnabled = true
+        }
+        customTabBarView?.isHidden = !showCustom
+        if showCustom {
+            customTabBarView?.update(style: style, selectedIndex: selectedIndex, animated: animated)
+            if let customTabBarView {
+                view.bringSubviewToFront(customTabBarView)
+            }
+            bringOverlayViewsToFront()
+        }
     }
 
     deinit {
@@ -189,19 +273,21 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
 
         // 切换 Tab 或从隐藏 TabBar 的页面返回时，确保浮窗和阅读窗口面板始终在 TabBar 上方
         bringOverlayViewsToFront()
+        applyCustomTabBarVisibility(animated: false)
         updateFloatingMonitorVisibility()
     }
 
     func tabBarController(_: UITabBarController, didSelect _: UIViewController) {
+        applyCustomTabBarVisibility(animated: true)
         updateFloatingMonitorVisibility()
     }
 
     @objc private func handleNavigationStackChanged() {
+        applyCustomTabBarVisibility(animated: false)
         updateFloatingMonitorVisibility()
     }
 
     private func updateFloatingMonitorVisibility() {
-        let isFirstFour = selectedIndex < 4
         let isRoot: Bool = {
             if let nav = selectedViewController as? UINavigationController {
                 if let tc = nav.transitionCoordinator, tc.isInteractive {
@@ -211,7 +297,7 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
             }
             return true
         }()
-        floatingMonitorController?.updateVisibility(isRootOfFirstFourTabs: isFirstFour && isRoot && !isFloatingPanelVisible)
+        floatingMonitorController?.updateVisibility(isRootOfFirstFourTabs: isRoot && !isFloatingPanelVisible)
     }
 
     /// 保持全局浮窗与阅读窗口面板层级正确

@@ -1077,7 +1077,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
     private var sortHeaderViews: [SectorSortHeaderControl] = []
     private let headerRightScroll = UIScrollView()
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     override func viewDidLoad() {
@@ -1777,7 +1777,7 @@ final class MarketMovementDetailViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
 
     init(events: [MarketMovementEvent], shQuote: MarketQuote?, shCloses: [Double]) {
         self.events = events
@@ -1900,13 +1900,9 @@ final class MarketMovementDetailViewController: UIViewController {
         ])
 
         if events.isEmpty {
-            let empty = UILabel()
-            empty.text = "正在加载盘中板块异动快讯…"
-            empty.font = .systemFont(ofSize: 13.5)
-            empty.textColor = .tertiaryLabel
-            empty.textAlignment = .center
-            empty.heightAnchor.constraint(equalToConstant: 120).isActive = true
-            listStack.addArrangedSubview(empty)
+            for skCard in SkeletonPresets.fundDynamicCards(count: 2) {
+                listStack.addArrangedSubview(skCard)
+            }
         } else {
             for (idx, ev) in events.enumerated() {
                 listStack.addArrangedSubview(makeTimelineRow(event: ev, isLast: idx == events.count - 1))
@@ -2129,7 +2125,7 @@ final class MarketHKRankingViewController: UIViewController, UITableViewDataSour
     private let pctHeader = SectorSortHeaderControl(title: "涨跌幅")
     private let priceHeader = SectorSortHeaderControl(title: "最新价")
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     init(tabIndex: Int) {
@@ -2466,7 +2462,7 @@ final class MarketCNRankingViewController: UIViewController, UITableViewDataSour
     private let headerRightScroll = UIScrollView()
     private var sortHeaderViews: [SectorSortHeaderControl] = []
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     init(tabIndex: Int, mainBoardOnly: Bool) {
@@ -2951,7 +2947,7 @@ final class MarketETFRankingViewController: UIViewController, UITableViewDataSou
     private let headerRightScroll = UIScrollView()
     private var sortControls: [SectorSortHeaderControl] = []
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
 
@@ -3579,7 +3575,7 @@ final class MarketUSRankingViewController: UIViewController, UITableViewDataSour
     private let headerRightScroll = UIScrollView()
     private var sortControls: [SectorSortHeaderControl] = []
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let refreshCtrl = UIRefreshControl()
+    private let refreshCtrl = WaterDropRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     init(tabIndex: Int = 0) {
