@@ -2571,7 +2571,8 @@ final class MarketFundDetailViewController: UIViewController {
             }
         }
 
-        let holdingTitle = hasFunds ? "重仓基金 ›" : (hasBonds ? "重仓债券 ›" : "重仓股票 ›")
+        let hasAnyHolding = hasFunds || hasBonds || !(latestQ?.stocks.isEmpty ?? true)
+        let holdingTitle = hasFunds ? "重仓基金 ›" : (hasBonds ? "重仓债券 ›" : (hasAnyHolding ? "重仓股票 ›" : "重仓持仓 ›"))
         let stockSub = makeSubLinkHeader(left: holdingTitle, right: "更新于\(reportDate)") { [weak self] in
             self?.openHoldingsFull()
         }
@@ -2586,54 +2587,56 @@ final class MarketFundDetailViewController: UIViewController {
         boxInner.spacing = 8
         boxInner.translatesAutoresizingMaskIntoConstraints = false
 
-        if hasBonds, let bonds = latestQ?.bonds, !bonds.isEmpty {
-            let totalPct = bonds.prefix(5).reduce(0.0) { $0 + $1.weightPct }
-            let sumLbl = UILabel()
-            sumLbl.text = String(format: "前%d大重仓债占比%.2f%%", min(5, bonds.count), totalPct)
-            sumLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-            sumLbl.textColor = .label
-            boxInner.addArrangedSubview(sumLbl)
-        } else if !hasFunds, let stocks = latestQ?.stocks, !stocks.isEmpty {
-            let totalPct = stocks.prefix(10).reduce(0.0) { $0 + $1.weightPct }
-            let sumLbl = UILabel()
-            sumLbl.text = String(format: "前%d大重仓股占比 %.2f%%", min(10, stocks.count), totalPct)
-            sumLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-            sumLbl.textColor = .label
-            sumLbl.adjustsFontSizeToFitWidth = true
-            sumLbl.minimumScaleFactor = 0.80
-            sumLbl.lineBreakMode = .byTruncatingTail
-            sumLbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let concTag = UILabel()
-            concTag.text = totalPct >= 40 ? " 持股集中度较高 " : (totalPct >= 25 ? " 持股集中度适中 " : " 持股较分散 ")
-            concTag.font = .systemFont(ofSize: 10.5, weight: .regular)
-            concTag.textColor = MarketTheme.primaryColor
-            concTag.backgroundColor = MarketTheme.primarySoftBackground
-            concTag.layer.cornerRadius = 4
-            concTag.clipsToBounds = true
-            concTag.setContentHuggingPriority(.required, for: .horizontal)
-            concTag.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let sumRow = UIStackView(arrangedSubviews: [sumLbl, concTag, UIView()])
-            sumRow.axis = .horizontal
-            sumRow.alignment = .center
-            sumRow.spacing = 8
-            boxInner.addArrangedSubview(sumRow)
-        }
-
-        let tableHead: UIView = {
-            if hasFunds || hasBonds {
-                let h0 = UILabel(); h0.text = hasBonds ? "债券简称" : "基金简称"; h0.font = .systemFont(ofSize: 11.5); h0.textColor = .secondaryLabel
-                let h1 = UILabel(); h1.text = "持仓占比"; h1.font = .systemFont(ofSize: 11.5); h1.textColor = .secondaryLabel; h1.textAlignment = .center
-                let h2 = UILabel(); h2.text = "较上季度变化"; h2.font = .systemFont(ofSize: 11.5); h2.textColor = .secondaryLabel; h2.textAlignment = .right
-                let r = UIStackView(arrangedSubviews: [h0, h1, h2])
-                r.axis = .horizontal
-                r.spacing = 8
-                h0.widthAnchor.constraint(equalTo: h1.widthAnchor, multiplier: 1.55).isActive = true
-                h1.widthAnchor.constraint(equalTo: h2.widthAnchor, multiplier: 0.95).isActive = true
-                return r
+        if hasAnyHolding {
+            if hasBonds, let bonds = latestQ?.bonds, !bonds.isEmpty {
+                let totalPct = bonds.prefix(5).reduce(0.0) { $0 + $1.weightPct }
+                let sumLbl = UILabel()
+                sumLbl.text = String(format: "前%d大重仓债占比%.2f%%", min(5, bonds.count), totalPct)
+                sumLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
+                sumLbl.textColor = .label
+                boxInner.addArrangedSubview(sumLbl)
+            } else if !hasFunds, let stocks = latestQ?.stocks, !stocks.isEmpty {
+                let totalPct = stocks.prefix(10).reduce(0.0) { $0 + $1.weightPct }
+                let sumLbl = UILabel()
+                sumLbl.text = String(format: "前%d大重仓股占比 %.2f%%", min(10, stocks.count), totalPct)
+                sumLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
+                sumLbl.textColor = .label
+                sumLbl.adjustsFontSizeToFitWidth = true
+                sumLbl.minimumScaleFactor = 0.80
+                sumLbl.lineBreakMode = .byTruncatingTail
+                sumLbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                let concTag = UILabel()
+                concTag.text = totalPct >= 40 ? " 持股集中度较高 " : (totalPct >= 25 ? " 持股集中度适中 " : " 持股较分散 ")
+                concTag.font = .systemFont(ofSize: 10.5, weight: .regular)
+                concTag.textColor = MarketTheme.primaryColor
+                concTag.backgroundColor = MarketTheme.primarySoftBackground
+                concTag.layer.cornerRadius = 4
+                concTag.clipsToBounds = true
+                concTag.setContentHuggingPriority(.required, for: .horizontal)
+                concTag.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let sumRow = UIStackView(arrangedSubviews: [sumLbl, concTag, UIView()])
+                sumRow.axis = .horizontal
+                sumRow.alignment = .center
+                sumRow.spacing = 8
+                boxInner.addArrangedSubview(sumRow)
             }
-            return make4ColRow("股票简称", "涨跌幅", "持仓占比", "较上季度变化", isHeader: true)
-        }()
-        boxInner.addArrangedSubview(tableHead)
+
+            let tableHead: UIView = {
+                if hasFunds || hasBonds {
+                    let h0 = UILabel(); h0.text = hasBonds ? "债券简称" : "基金简称"; h0.font = .systemFont(ofSize: 11.5); h0.textColor = .secondaryLabel
+                    let h1 = UILabel(); h1.text = "持仓占比"; h1.font = .systemFont(ofSize: 11.5); h1.textColor = .secondaryLabel; h1.textAlignment = .center
+                    let h2 = UILabel(); h2.text = "较上季度变化"; h2.font = .systemFont(ofSize: 11.5); h2.textColor = .secondaryLabel; h2.textAlignment = .right
+                    let r = UIStackView(arrangedSubviews: [h0, h1, h2])
+                    r.axis = .horizontal
+                    r.spacing = 8
+                    h0.widthAnchor.constraint(equalTo: h1.widthAnchor, multiplier: 1.55).isActive = true
+                    h1.widthAnchor.constraint(equalTo: h2.widthAnchor, multiplier: 0.95).isActive = true
+                    return r
+                }
+                return make4ColRow("股票简称", "涨跌幅", "持仓占比", "较上季度变化", isHeader: true)
+            }()
+            boxInner.addArrangedSubview(tableHead)
+        }
 
         inlineHoldingsListStack.axis = .vertical
         inlineHoldingsListStack.spacing = 6
@@ -2705,6 +2708,24 @@ final class MarketFundDetailViewController: UIViewController {
             note.textColor = .tertiaryLabel
             note.textAlignment = .center
             inlineHoldingsListStack.addArrangedSubview(note)
+            return
+        }
+        guard !all.isEmpty else {
+            let emptyLbl = UILabel()
+            emptyLbl.text = "暂未获取到该基金的持仓明细"
+            emptyLbl.font = .systemFont(ofSize: 13)
+            emptyLbl.textColor = .secondaryLabel
+            emptyLbl.textAlignment = .center
+            let wrap = UIView()
+            emptyLbl.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(emptyLbl)
+            NSLayoutConstraint.activate([
+                emptyLbl.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 12),
+                emptyLbl.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -12),
+                emptyLbl.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                emptyLbl.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            ])
+            inlineHoldingsListStack.addArrangedSubview(wrap)
             return
         }
         let display = holdingsExpanded ? all : Array(all.prefix(4))
@@ -3317,16 +3338,21 @@ final class MarketFundDetailViewController: UIViewController {
 
     @objc private func promptRecordHolding() {
         let existing = MarketStore.shared.holding(for: bundle.quote.id)
-        let alert = UIAlertController(title: existing == nil ? "记一笔基金持仓" : "编辑基金持仓", message: "填写后在「我的自选」自动展示总市值与盈亏", preferredStyle: .alert)
+        let alert = UIAlertController(title: existing == nil ? "记一笔基金持仓" : "编辑基金持仓", message: "填写后在「基金持仓」与「我的自选」自动展示总市值与盈亏", preferredStyle: .alert)
         alert.addTextField { tf in
             tf.placeholder = "持有份额（如 10000）"
             tf.keyboardType = .decimalPad
-            if let existing { tf.text = "\(Int(existing.shares))" }
+            if let existing, existing.shares > 0 { tf.text = String(format: "%.2f", existing.shares) }
         }
         alert.addTextField { tf in
             tf.placeholder = "持仓成本净值（如 \(self.bundle.quote.formattedPrice)）"
             tf.keyboardType = .decimalPad
-            if let existing { tf.text = String(format: "%.4f", existing.costPrice) }
+            if let existing, existing.costPrice > 0 { tf.text = String(format: "%.4f", existing.costPrice) }
+        }
+        alert.addTextField { tf in
+            tf.placeholder = "买入待确认金额（元，选填）"
+            tf.keyboardType = .decimalPad
+            if let existing, existing.pendingBuyAmount > 0 { tf.text = String(format: "%.2f", existing.pendingBuyAmount) }
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         if existing != nil {
@@ -3337,11 +3363,21 @@ final class MarketFundDetailViewController: UIViewController {
             })
         }
         alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
-            guard let self,
-                  let sText = alert.textFields?[0].text, let shares = Double(sText), shares > 0
-            else { return }
-            let cost = Double(alert.textFields?[1].text ?? "") ?? self.bundle.quote.price
-            MarketStore.shared.saveHolding(MarketHolding(itemId: self.bundle.quote.id, shares: shares, costPrice: cost), autoAddQuote: self.bundle.quote)
+            guard let self else { return }
+            let shares = Double(alert.textFields?[0].text ?? "") ?? 0
+            let pending = Double(alert.textFields?[2].text ?? "") ?? 0
+            guard shares > 0 || pending > 0 else { return }
+            let cost = Double(alert.textFields?[1].text ?? "") ?? max(0.0001, self.bundle.quote.price)
+            let updated = MarketHolding(
+                itemId: self.bundle.quote.id,
+                shares: max(0, shares),
+                costPrice: max(0.0001, cost),
+                pendingBuyAmount: max(0, pending),
+                realizedProfit: existing?.realizedProfit ?? 0,
+                isAIP: existing?.isAIP ?? false,
+                updatedAt: Date()
+            )
+            MarketStore.shared.saveHolding(updated, autoAddQuote: self.bundle.quote)
             self.updateWatchAndHoldingButtons()
         })
         present(alert, animated: true)

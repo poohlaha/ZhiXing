@@ -358,16 +358,15 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         mainCard.addSubview(groupScrollView)
 
         let groupManageBtn = UIButton(type: .system)
-        groupManageBtn.setImage(UIImage(systemName: "text.badge.plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)), for: .normal)
+        groupManageBtn.setImage(UIImage(systemName: "text.badge.plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)), for: .normal)
         groupManageBtn.tintColor = .secondaryLabel
+        groupManageBtn.backgroundColor = FundSurfaceTheme.subtleFill
+        groupManageBtn.layer.cornerRadius = 8
+        groupManageBtn.layer.cornerCurve = .continuous
+        groupManageBtn.clipsToBounds = true
         groupManageBtn.translatesAutoresizingMaskIntoConstraints = false
         groupManageBtn.addTarget(self, action: #selector(openGroupManageSheet), for: .touchUpInside)
         mainCard.addSubview(groupManageBtn)
-
-        let groupManageFade = UIView()
-        groupManageFade.backgroundColor = MarketTheme.cardBackground
-        groupManageFade.translatesAutoresizingMaskIntoConstraints = false
-        mainCard.insertSubview(groupManageFade, belowSubview: groupManageBtn)
 
         groupStack.axis = .horizontal
         groupStack.spacing = 18
@@ -403,18 +402,13 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
             groupScrollView.topAnchor.constraint(equalTo: mainCard.topAnchor),
             groupScrollView.leadingAnchor.constraint(equalTo: mainCard.leadingAnchor),
-            groupScrollView.trailingAnchor.constraint(equalTo: groupManageBtn.leadingAnchor, constant: -2),
+            groupScrollView.trailingAnchor.constraint(equalTo: groupManageBtn.leadingAnchor, constant: -10),
             groupScrollView.heightAnchor.constraint(equalToConstant: 42),
 
-            groupManageBtn.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor, constant: -6),
+            groupManageBtn.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor, constant: -12),
             groupManageBtn.centerYAnchor.constraint(equalTo: groupScrollView.centerYAnchor),
-            groupManageBtn.widthAnchor.constraint(equalToConstant: 36),
-            groupManageBtn.heightAnchor.constraint(equalToConstant: 36),
-
-            groupManageFade.leadingAnchor.constraint(equalTo: groupManageBtn.leadingAnchor),
-            groupManageFade.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor),
-            groupManageFade.topAnchor.constraint(equalTo: groupScrollView.topAnchor),
-            groupManageFade.bottomAnchor.constraint(equalTo: groupScrollView.bottomAnchor),
+            groupManageBtn.widthAnchor.constraint(equalToConstant: 28),
+            groupManageBtn.heightAnchor.constraint(equalToConstant: 26),
 
             groupStack.topAnchor.constraint(equalTo: groupScrollView.contentLayoutGuide.topAnchor),
             groupStack.leadingAnchor.constraint(equalTo: groupScrollView.contentLayoutGuide.leadingAnchor, constant: 16),
@@ -687,8 +681,52 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         }
     }
 
+    private static let sharedEstLock = NSLock()
+    private static var sharedEstCache: [String: (estPct: Double, estTime: String)] = [:]
+    private static var sharedNavCache: [String: Double] = [:]
+
+    static func cachedFundEstimate(for code: String) -> (estPct: Double, estTime: String)? {
+        sharedEstLock.lock()
+        defer { sharedEstLock.unlock() }
+        return sharedEstCache[code]
+    }
+
+    static func storeFundEstimate(code: String, estPct: Double, estTime: String) {
+        sharedEstLock.lock()
+        sharedEstCache[code] = (estPct: estPct, estTime: estTime)
+        sharedEstLock.unlock()
+    }
+
+    static func cachedFundNav(for code: String) -> Double? {
+        sharedEstLock.lock()
+        defer { sharedEstLock.unlock() }
+        return sharedNavCache[code]
+    }
+
+    static func storeFundNav(code: String, nav: Double) {
+        guard nav > 0 else { return }
+        sharedEstLock.lock()
+        sharedNavCache[code] = nav
+        sharedEstLock.unlock()
+    }
+
     /// 基于基金最新持仓股票（或跟踪指数 + 对应汇率）实时行情计算涨跌估算
     static func fetchRealTimeFundEstimate(
+        code: String,
+        name: String = "",
+        nav: Double?,
+        completion: @escaping (_ estPct: Double?, _ estNav: Double?, _ estTime: String?) -> Void
+    ) {
+        let wrappedCompletion: (Double?, Double?, String?) -> Void = { estPct, estNav, estTime in
+            if let estPct {
+                Self.storeFundEstimate(code: code, estPct: estPct, estTime: estTime ?? "")
+            }
+            completion(estPct, estNav, estTime)
+        }
+        fetchRealTimeFundEstimateCore(code: code, name: name, nav: nav, completion: wrappedCompletion)
+    }
+
+    private static func fetchRealTimeFundEstimateCore(
         code: String,
         name: String = "",
         nav: Double?,
@@ -892,7 +930,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                         done(nil, nil, nil)
                         return
                     }
-                    let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw)
+                    let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw, fundName: name)
                     var wSum = 0.0
                     var pSum = 0.0
                     for h in resolved where h.quote.price > 0 || abs(h.quote.changePercent) > 0.0001 {
@@ -914,7 +952,13 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                     }()
                     let stockPct = equitySleevePct * exposureFactor
                     if isQDII && !name.contains("美元") {
-                        fetchYahooDailyPctForEstimate(symbol: "USDCNY=X") { fxPct in
+                        let fxSym: String = {
+                            if name.contains("日本") || name.contains("日经") || name.contains("东证") { return "JPYCNY=X" }
+                            if name.contains("英国") || name.contains("富时") { return "GBPCNY=X" }
+                            if name.contains("港") || name.contains("恒生") { return "HKDCNY=X" }
+                            return "USDCNY=X"
+                        }()
+                        fetchFXDailyPctForEstimate(symbol: fxSym) { fxPct in
                             let fx = fxPct ?? 0
                             let estPct = ((1.0 + stockPct / 100.0) * (1.0 + fx / 100.0) - 1.0) * 100.0
                             let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
@@ -935,13 +979,42 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                 }()
 
                 // 1) 被动指数 / 等权重 / ETF 联接：
-                //    若有明确联接 ETF（如 014520 持有 513690 占比 94.43%），优先按「联接 ETF 实时涨跌 × 持仓占比」折算；
-                //    否则走「跟踪指数 × 仓位系数 + 汇率 -> fundgz -> 重仓股(wSum>=30%)」
+                //    - QDII 指数/ETF联接（如纳指100联接、纳斯达克科技联接、标普500等权）：场内 A 股 QDII ETF 存在显著溢价/折价，
+                //      严禁直接用场内 ETF 盘中价代表净值，必须优先按「海外跟踪指数 × 仓位系数 + 央行中间价汇率」估算！
+                //    - 非 QDII 国内/港股通 ETF 联接（如 014520 持有 513690 占比 94.43%）：优先按「联接 ETF 实时涨跌 × 持仓占比」折算。
                 if isPassiveIndex {
                     let runIndexThenRest: () -> Void = {
+                        // 纳斯达克科技市值加权指数（NDXTMC，如 017091/017092/017093）：Yahoo ^NDXT 为等权指数误差较大，
+                        // 直接穿透其标的 ETF（如 159509）前十大美股重仓（合计权重 ~74%：苹果/英伟达/微软/Meta/谷歌/博通等）
+                        // 加权计算真实市值加权涨跌 × 仓位系数 × 央行中间价汇率
+                        if upperIdx.contains("NDXTMC") || (name.contains("纳斯达克科技") && (name.contains("市值") || name.contains("联接") || !linkedETFs.isEmpty)) {
+                            let targetETF = linkedETFs.first?.code ?? "159509"
+                            fetchUnderlyingETFHoldingsEstimate(
+                                etfCode: targetETF,
+                                fundName: name,
+                                nav: nav,
+                                exposureFactor: indexExposure,
+                                timeText: timeText
+                            ) { pct, estNav, estTime in
+                                if pct != nil {
+                                    completion(pct, estNav, estTime)
+                                } else {
+                                    fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText, completion: completion)
+                                }
+                            }
+                            return
+                        }
                         fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText) { pct, estNav, estTime in
                             if pct != nil {
                                 completion(pct, estNav, estTime)
+                            } else if isQDII && !linkedETFs.isEmpty {
+                                fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                                    if etfPct != nil {
+                                        completion(etfPct, etfNav, etfTime)
+                                    } else {
+                                        computeTopHoldings(completion)
+                                    }
+                                }
                             } else {
                                 fetchFundGZFallback { gzPct, gzNav, gzTime in
                                     if gzPct != nil {
@@ -953,7 +1026,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                             }
                         }
                     }
-                    if !linkedETFs.isEmpty {
+                    if !isQDII && !linkedETFs.isEmpty {
                         fetchLinkedETFFallback { etfPct, etfNav, etfTime in
                             if etfPct != nil {
                                 completion(etfPct, etfNav, etfTime)
@@ -1036,6 +1109,97 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         }.resume()
     }
 
+    /// 穿透 QDII ETF 联接标的场内 ETF（如 159509 纳指科技 ETF）的前十大底层海外重仓股实时行情，
+    /// 按真实市值权重加权 × 仓位系数 × 央行中间价汇率估算（避免场内 ETF 溢价失真，也避免用等权 ^NDXT 误估市值加权指数）
+    private static func fetchUnderlyingETFHoldingsEstimate(
+        etfCode: String,
+        fundName: String,
+        nav: Double?,
+        exposureFactor: Double,
+        timeText: String,
+        completion: @escaping (_ estPct: Double?, _ estNav: Double?, _ estTime: String?) -> Void
+    ) {
+        guard let url = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNInverstPosition?FCODE=\(etfCode)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") else {
+            completion(nil, nil, nil)
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://fundf10.eastmoney.com/", forHTTPHeaderField: "Referer")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let datas = root["Datas"] as? [String: Any],
+                  let stocksRaw = datas["fundStocks"] as? [[String: Any]],
+                  !stocksRaw.isEmpty
+            else {
+                completion(nil, nil, nil)
+                return
+            }
+            let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw, fundName: fundName)
+            var wSum = 0.0
+            var pSum = 0.0
+            for h in resolved where h.quote.price > 0 || abs(h.quote.changePercent) > 0.0001 {
+                guard h.weightPct > 0 else { continue }
+                wSum += h.weightPct
+                pSum += h.quote.changePercent * h.weightPct
+            }
+            guard wSum >= 30.0 else {
+                completion(nil, nil, nil)
+                return
+            }
+            let basketPct = (pSum / wSum) * exposureFactor
+            let isRMB = !fundName.contains("美元")
+            if isRMB {
+                fetchFXDailyPctForEstimate(symbol: "USDCNY=X") { fxPct in
+                    let fx = fxPct ?? 0
+                    let estPct = ((1.0 + basketPct / 100.0) * (1.0 + fx / 100.0) - 1.0) * 100.0
+                    let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
+                    completion(estPct, estNav, timeText)
+                }
+            } else {
+                let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + basketPct / 100.0) : nil
+                completion(basketPct, estNav, timeText)
+            }
+        }.resume()
+    }
+
+    /// 汇率涨跌幅：QDII 人民币份额按中国外汇交易中心央行中间价（如 120.USDCNYC）估值，
+    /// 优先取东方财富央行中间价（避免 Yahoo USDCNY=X 节假日多日跳空失真），不可用时再回退 Yahoo。
+    private static func fetchFXDailyPctForEstimate(symbol: String, done: @escaping (Double?) -> Void) {
+        let emSecId: String? = {
+            switch symbol.uppercased() {
+            case "USDCNY=X": return "120.USDCNYC"
+            case "HKDCNY=X": return "120.HKDCNYC"
+            case "GBPCNY=X": return "120.GBPCNYC"
+            case "JPYCNY=X": return "120.JPYCNYC"
+            default: return nil
+            }
+        }()
+        guard let secId = emSecId,
+              let url = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=\(secId)&fields=f2,f3,f18")
+        else {
+            fetchYahooDailyPctForEstimate(symbol: symbol, done: done)
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let dataObj = root["data"] as? [String: Any],
+               let diff = dataObj["diff"] as? [[String: Any]],
+               let first = diff.first,
+               let pct = Double("\(first["f3"] ?? "")")
+            {
+                done(pct)
+                return
+            }
+            fetchYahooDailyPctForEstimate(symbol: symbol, done: done)
+        }.resume()
+    }
+
     /// 跟踪指数涨跌幅 × 股票仓位系数 × 对应外汇汇率涨跌幅（如标普500等权 RSP × 0.93 × USD/CNY、富时100 × 0.95 × GBP/CNY）
     private static func fetchIndexPlusFXEstimate(
         indexCode: String?,
@@ -1071,7 +1235,12 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
             quoteItem = MarketQuote(id: "em_100_FTSE", code: "FTSE", name: "英国富时100", shortName: "富时100", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "GBPCNY=X" : nil
             yahooFallbackSymbol = "^FTSE"
-        } else if upper.contains("NDX") || fundName.contains("纳斯达克100") || fundName.contains("纳指100") || (fundName.contains("纳斯达克") && !fundName.contains("科技")) || (fundName.contains("纳指") && !fundName.contains("科技")) {
+        } else if upper.contains("NDXT") || (fundName.contains("纳斯达克") && fundName.contains("科技")) || (fundName.contains("纳指") && fundName.contains("科技")) {
+            // 纳斯达克科技市值加权 / 纳斯达克100科技指数（优先走 Yahoo ^NDXT，失败时回退 ^NDX）
+            quoteItem = MarketQuote(id: "em_100_NDXT", code: "^NDXT", name: "纳斯达克科技", shortName: "纳指科技", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "^NDXT"
+        } else if upper.contains("NDX") || fundName.contains("纳斯达克100") || fundName.contains("纳指100") || fundName.contains("纳斯达克") || fundName.contains("纳指") {
             quoteItem = MarketQuote(id: "usNDX", code: "NDX", name: "纳斯达克100", shortName: "纳指100", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "USDCNY=X" : nil
             yahooFallbackSymbol = "^NDX"
@@ -1146,7 +1315,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
         if let fxSym = fxSymbol {
             fg.enter()
-            fetchYahooDailyPctForEstimate(symbol: fxSym) { pct in
+            fetchFXDailyPctForEstimate(symbol: fxSym) { pct in
                 if let pct { fxPct = pct }
                 fg.leave()
             }

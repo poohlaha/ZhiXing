@@ -214,12 +214,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 ?? MarketService.shared.allIndicesCatalog.first(where: { $0.id == quoteId })
             if let quote = matched {
                 let targetTab = quote.kind == .fund ? 3 : 2
-                if targetTab < (tab.viewControllers?.count ?? 0) {
+                if let mainTab = tab as? MainTabBarController {
+                    mainTab.selectTabAndSyncBar(targetTab, popToRoot: true, animated: false)
+                } else if targetTab < (tab.viewControllers?.count ?? 0) {
                     tab.selectedIndex = targetTab
                 }
                 guard let nav = tab.selectedViewController as? UINavigationController else { return }
                 if nav.presentedViewController != nil {
                     nav.dismiss(animated: false)
+                }
+                if nav.viewControllers.count > 1 {
+                    nav.popToRootViewController(animated: false)
                 }
                 let detailVC: UIViewController = quote.kind == .fund
                     ? MarketFundDetailViewController(quote: quote)

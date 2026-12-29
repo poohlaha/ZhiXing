@@ -17,6 +17,7 @@ final class MarketStore {
     private let activeIndicesKey = "ZhiXing.Market.activeIndexIds.v1"
     private let watchlistKey = "ZhiXing.Market.watchlist.v1"
     private let holdingsKey = "ZhiXing.Market.holdings.v1"
+    private let fundAccountSnapshotKey = "ZhiXing.Market.fundAccountSnapshot.v1"
     private let greenUpKey = "ZhiXing.Market.isGreenUp.v1"
     private let quotaRemindKey = "ZhiXing.Market.quotaRemindCodes.v1"
     private let quotaRemindDeniedKey = "ZhiXing.Market.quotaRemindDeniedCodes.v1"
@@ -183,6 +184,65 @@ final class MarketStore {
         var dict = holdings
         dict.removeValue(forKey: itemId)
         holdings = dict
+    }
+
+    /// 支付宝总资产截图校准快照（含总金额、买入待确认、昨日/持有/累计收益）
+    var fundAccountSnapshot: FundHoldingsAccountSnapshot? {
+        get {
+            guard let data = defaults.data(forKey: fundAccountSnapshotKey),
+                  let snap = try? JSONDecoder().decode(FundHoldingsAccountSnapshot.self, from: data)
+            else {
+                return nil
+            }
+            return snap
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: fundAccountSnapshotKey)
+            } else {
+                defaults.removeObject(forKey: fundAccountSnapshotKey)
+            }
+            notifyChange()
+        }
+    }
+
+    func saveFundHoldingsBatch(
+        _ entries: [(holding: MarketHolding, quote: MarketQuote)],
+        snapshot: FundHoldingsAccountSnapshot? = nil,
+        replaceExistingFundHoldings: Bool = false
+    ) {
+        var dict = holdings
+        if replaceExistingFundHoldings {
+            dict = dict.filter { !$0.key.hasPrefix("fund_") }
+        }
+        var currentWatch = watchlist
+        var watchChanged = false
+        for entry in entries {
+            dict[entry.holding.itemId] = entry.holding
+            if let idx = currentWatch.firstIndex(where: { $0.id == entry.quote.id }) {
+                if entry.quote.price > 0 {
+                    currentWatch[idx].price = entry.quote.price
+                    currentWatch[idx].changePercent = entry.quote.changePercent
+                    watchChanged = true
+                }
+            } else {
+                currentWatch.insert(entry.quote, at: 0)
+                if entry.quote.kind == .fund {
+                    recordFundWatchMeta(id: entry.quote.id, nav: entry.quote.price)
+                }
+                watchChanged = true
+            }
+        }
+        if watchChanged {
+            watchlist = currentWatch
+        }
+        if let data = try? JSONEncoder().encode(dict) {
+            defaults.set(data, forKey: holdingsKey)
+        }
+        if let snapshot, let data = try? JSONEncoder().encode(snapshot) {
+            defaults.set(data, forKey: fundAccountSnapshotKey)
+        }
+        notifyChange()
     }
 
     // MARK: - 基金单日限额变动提醒

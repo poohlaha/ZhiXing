@@ -702,6 +702,111 @@ struct MarketHolding: Codable, Equatable {
     let itemId: String
     var shares: Double
     var costPrice: Double
+    /// 买入待确认金额（元，0 表示无待确认）
+    var pendingBuyAmount: Double
+    /// 已实现累计盈亏（元，用于与持有收益合成累计收益）
+    var realizedProfit: Double
+    /// 是否定投标签
+    var isAIP: Bool
+    /// 特色标签（如支付宝「金选|指数基金」双色金标，nil 表示无）
+    var featureBadge: String?
+    /// 最近更新时间（用于「更新时间排序」）
+    var updatedAt: Date
+
+    init(
+        itemId: String,
+        shares: Double,
+        costPrice: Double,
+        pendingBuyAmount: Double = 0,
+        realizedProfit: Double = 0,
+        isAIP: Bool = false,
+        featureBadge: String? = nil,
+        updatedAt: Date = Date()
+    ) {
+        self.itemId = itemId
+        self.shares = shares
+        self.costPrice = costPrice
+        self.pendingBuyAmount = pendingBuyAmount
+        self.realizedProfit = realizedProfit
+        self.isAIP = isAIP
+        self.featureBadge = featureBadge
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case itemId, shares, costPrice, pendingBuyAmount, realizedProfit, isAIP, featureBadge, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        itemId = try c.decode(String.self, forKey: .itemId)
+        shares = try c.decode(Double.self, forKey: .shares)
+        costPrice = try c.decode(Double.self, forKey: .costPrice)
+        pendingBuyAmount = try c.decodeIfPresent(Double.self, forKey: .pendingBuyAmount) ?? 0
+        realizedProfit = try c.decodeIfPresent(Double.self, forKey: .realizedProfit) ?? 0
+        isAIP = try c.decodeIfPresent(Bool.self, forKey: .isAIP) ?? false
+        featureBadge = try c.decodeIfPresent(String.self, forKey: .featureBadge)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+/// 基金持仓账户总览快照（支持从支付宝顶部总资产截图 OCR 一键校准总金额、待确认金额、昨日/持有/累计收益）
+struct FundHoldingsAccountSnapshot: Codable, Equatable {
+    var totalAmount: Double
+    var pendingBuyAmount: Double
+    var yesterdayProfit: Double
+    var holdProfit: Double
+    var cumulativeProfit: Double
+    /// 导入快照时刻对应的已识别明细汇总基线，用于在保留后续净值实时波动的同时，精准校准总资产与收益
+    var baselineHoldingsAmount: Double
+    var baselineYesterdayProfit: Double
+    var baselineHoldProfit: Double
+    var updatedAt: Date
+
+    init(
+        totalAmount: Double,
+        pendingBuyAmount: Double,
+        yesterdayProfit: Double,
+        holdProfit: Double,
+        cumulativeProfit: Double,
+        baselineHoldingsAmount: Double = 0,
+        baselineYesterdayProfit: Double = 0,
+        baselineHoldProfit: Double = 0,
+        updatedAt: Date = Date()
+    ) {
+        self.totalAmount = totalAmount
+        self.pendingBuyAmount = pendingBuyAmount
+        self.yesterdayProfit = yesterdayProfit
+        self.holdProfit = holdProfit
+        self.cumulativeProfit = cumulativeProfit
+        self.baselineHoldingsAmount = baselineHoldingsAmount
+        self.baselineYesterdayProfit = baselineYesterdayProfit
+        self.baselineHoldProfit = baselineHoldProfit
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case totalAmount, pendingBuyAmount, yesterdayProfit, holdProfit, cumulativeProfit
+        case baselineHoldingsAmount, baselineYesterdayProfit, baselineHoldProfit, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalAmount = try c.decode(Double.self, forKey: .totalAmount)
+        pendingBuyAmount = try c.decode(Double.self, forKey: .pendingBuyAmount)
+        yesterdayProfit = try c.decode(Double.self, forKey: .yesterdayProfit)
+        holdProfit = try c.decode(Double.self, forKey: .holdProfit)
+        cumulativeProfit = try c.decode(Double.self, forKey: .cumulativeProfit)
+        baselineHoldingsAmount = try c.decodeIfPresent(Double.self, forKey: .baselineHoldingsAmount) ?? 0
+        baselineYesterdayProfit = try c.decodeIfPresent(Double.self, forKey: .baselineYesterdayProfit) ?? 0
+        baselineHoldProfit = try c.decodeIfPresent(Double.self, forKey: .baselineHoldProfit) ?? 0
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    /// 已实现历史盈亏差额（累计收益 - 持有收益）
+    var realizedProfitOffset: Double {
+        cumulativeProfit - holdProfit
+    }
 }
 
 struct MarketSector: Codable, Equatable {

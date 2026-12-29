@@ -31,4 +31,36 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func applicationWillTerminate(_: UIApplication) {
         MonitorLiveActivityManager.shared.endAllActivitiesImmediately()
     }
+
+    /// 全局默认锁定竖屏（手机横放时仍保持竖屏显示）；仅显式开启全屏横屏的特定页面放行横屏
+    func application(
+        _: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        guard let top = Self.topmostViewController(from: window?.rootViewController) else {
+            return .portrait
+        }
+        let typeName = String(describing: type(of: top))
+        if typeName == "FundPerformanceLandscapeViewController"
+            || typeName == "MarketFundLandscapeTableViewController"
+            || typeName == "SplitScreenViewController"
+        {
+            return top.supportedInterfaceOrientations
+        }
+        return .portrait
+    }
+
+    private static func topmostViewController(from root: UIViewController?) -> UIViewController? {
+        guard let root else { return nil }
+        if let presented = root.presentedViewController, !presented.isBeingDismissed {
+            return topmostViewController(from: presented)
+        }
+        if let nav = root as? UINavigationController {
+            return topmostViewController(from: nav.visibleViewController ?? nav.topViewController)
+        }
+        if let tab = root as? UITabBarController {
+            return topmostViewController(from: tab.selectedViewController)
+        }
+        return root
+    }
 }

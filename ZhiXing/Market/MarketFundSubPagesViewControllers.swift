@@ -2065,6 +2065,25 @@ final class FundHoldingsFullViewController: UIViewController {
             pin(bStack, in: bondCard, inset: 14)
             contentStack.addArrangedSubview(bondCard)
         }
+
+        if q.funds.isEmpty && q.stocks.isEmpty && q.bonds.isEmpty {
+            let emptyCard = makeCard()
+            let titleLbl = UILabel()
+            titleLbl.text = "重仓持仓"
+            titleLbl.font = .systemFont(ofSize: 15.5, weight: .semibold)
+            let emptyLbl = UILabel()
+            emptyLbl.text = "暂未获取到该季度的持仓明细"
+            emptyLbl.font = .systemFont(ofSize: 13.5)
+            emptyLbl.textColor = .secondaryLabel
+            emptyLbl.textAlignment = .center
+            let eStack = UIStackView(arrangedSubviews: [titleLbl, emptyLbl])
+            eStack.axis = .vertical
+            eStack.spacing = 14
+            eStack.translatesAutoresizingMaskIntoConstraints = false
+            emptyCard.addSubview(eStack)
+            pin(eStack, in: emptyCard, inset: 16)
+            contentStack.addArrangedSubview(emptyCard)
+        }
     }
 
     private func buildTianxiangIndustries(from q: FundQuarterHoldings) -> [FundIndustryItem] {

@@ -361,8 +361,24 @@ extension TodoNotificationManager: UNUserNotificationCenterDelegate {
               ?? scene.windows.first?.rootViewController
         else { return }
 
+        if let mainTab = root as? MainTabBarController {
+            let targetTab = quote.kind == .fund ? 3 : 2
+            mainTab.selectTabAndSyncBar(targetTab, popToRoot: true, animated: false)
+            if let nav = mainTab.selectedViewController as? UINavigationController {
+                let detailVC: UIViewController = quote.kind == .fund
+                    ? MarketFundDetailViewController(quote: quote)
+                    : MarketStockDetailViewController(quote: quote)
+                detailVC.hidesBottomBarWhenPushed = true
+                nav.pushViewController(detailVC, animated: true)
+                return
+            }
+        }
         if let nav = findTopNavigationController(from: root) {
-            nav.pushViewController(MarketStockDetailViewController(quote: quote), animated: true)
+            let detailVC: UIViewController = quote.kind == .fund
+                ? MarketFundDetailViewController(quote: quote)
+                : MarketStockDetailViewController(quote: quote)
+            detailVC.hidesBottomBarWhenPushed = true
+            nav.pushViewController(detailVC, animated: true)
         }
     }
 

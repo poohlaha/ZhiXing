@@ -301,6 +301,15 @@ enum AppGlassTheme {
             "StockFullscreenChartViewController",
             "ProfileAvatarViewController",
             "WeatherViewController",
+            "MarketFundHoldingsViewController",
+            "FundHolidayTradingRulesViewController",
+            "FundHoldingsViewModeSheetController",
+            "FundHoldingAddPickerViewController",
+            "FundHoldingEditViewController",
+            "FundAlipayScreenshotImportViewController",
+            "FundAlipaySummaryEditSheetController",
+            "FundAlipayDraftEditSheetController",
+            "FundEstimateBreakdownViewController",
         ]
         if excludedTypes.contains(typeName) {
             return

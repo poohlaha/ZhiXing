@@ -48,6 +48,8 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     private var isFetchingFunds = false
     private var isFetchingSectors = false
     private var isFetchingHeroCurve = false
+    private var fetchingEstCodes: Set<String> = []
+    private var pendingEstRenderWorkItem: DispatchWorkItem?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -177,7 +179,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     }
 
     @objc private func openHoldings() {
-        let vc = MarketFundWatchlistViewController(initialHoldOnly: true)
+        let vc = MarketFundHoldingsViewController()
         vc.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(vc, animated: true)
     }
@@ -514,7 +516,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         heroTempLabel.textColor = FundSurfaceTheme.accentColor
         heroTempPill.backgroundColor = FundSurfaceTheme.accentSoftBackground
 
-        // 计算真实基金持仓当日估值
+        // 计算真实基金持仓当日估值（与「我的持有」页完全共用多通道实时估值引擎，确保两边金额与盈亏只数一致）
         let holdings = MarketStore.shared.holdings
         let knownQuotes = Dictionary(
             (MarketStore.shared.watchlist + liveFunds).map { ($0.id, $0) },
@@ -524,21 +526,30 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         var profitCount = 0
         var lossCount = 0
         var totalDailyProfit = 0.0
-        var totalPrevValue = 0.0
+        var totalHeldValue = 0.0
+        var hasAnyEstimate = false
 
         for (itemId, h) in holdings where itemId.hasPrefix("fund_") && h.shares > 0 {
-            guard let q = knownQuotes[itemId], q.prevClose > 0 else { continue }
+            let code = String(itemId.dropFirst(5))
+            let q = knownQuotes[itemId]
+            let nav = MarketFundWatchlistViewController.cachedFundNav(for: code)
+                ?? ((q?.price ?? 0) > 0 ? q!.price : h.costPrice)
+            guard nav > 0 else { continue }
+            let amount = h.shares * nav
             heldCount += 1
-            let dayPnl = (q.price - q.prevClose) * h.shares
-            totalDailyProfit += dayPnl
-            totalPrevValue += q.prevClose * h.shares
-            if dayPnl > 0.001 { profitCount += 1 }
-            else if dayPnl < -0.001 { lossCount += 1 }
+            totalHeldValue += amount
+            if let est = MarketFundWatchlistViewController.cachedFundEstimate(for: code) {
+                hasAnyEstimate = true
+                let estPnl = amount * (est.estPct / 100.0)
+                totalDailyProfit += estPnl
+                if estPnl > 0.004 { profitCount += 1 }
+                else if estPnl < -0.004 { lossCount += 1 }
+            }
         }
 
-        if heldCount > 0, totalPrevValue > 0 {
-            let pct = (totalDailyProfit / totalPrevValue) * 100.0
-            let sign = totalDailyProfit > 0 ? "+" : (totalDailyProfit < 0 ? "-" : "")
+        if heldCount > 0, totalHeldValue > 0 {
+            let pct = hasAnyEstimate ? (totalDailyProfit / totalHeldValue) * 100.0 : 0.0
+            let sign = totalDailyProfit > 0.004 ? "+" : (totalDailyProfit < -0.004 ? "-" : "")
             let fmt = NumberFormatter()
             fmt.numberStyle = .decimal
             fmt.minimumFractionDigits = 2
@@ -546,12 +557,14 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
             let numStr = fmt.string(from: NSNumber(value: abs(totalDailyProfit))) ?? String(format: "%.2f", abs(totalDailyProfit))
 
             heroCaptionLabel.text = "我的持有估值"
-            heroValueLabel.text = "\(sign)¥\(numStr)"
-            heroValueLabel.textColor = FundSurfaceTheme.changeColor(for: totalDailyProfit)
-            heroPctBadge.configure(text: MarketTheme.formatPercent(pct), value: pct, style: .soft)
+            heroValueLabel.text = hasAnyEstimate ? "\(sign)¥\(numStr)" : "--"
+            heroValueLabel.textColor = hasAnyEstimate ? FundSurfaceTheme.changeColor(for: totalDailyProfit) : .secondaryLabel
+            heroPctBadge.configure(text: hasAnyEstimate ? MarketTheme.formatPercent(pct) : "--", value: pct, style: .soft)
             heroHintLabel.text = ""
             heroHintLabel.isHidden = true
-            heroStatusLabel.text = "\(profitCount)只盈利 · \(lossCount)只回调 · 实时更新"
+            heroStatusLabel.text = hasAnyEstimate
+                ? "\(profitCount)只盈利 · \(lossCount)只回调 · 实时更新"
+                : "正在计算 \(heldCount) 只持仓实时估值..."
         } else {
             heroCaptionLabel.text = "热门6板块今日均值"
             heroValueLabel.text = MarketTheme.formatPercent(avgPct)
@@ -767,6 +780,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     }
 
     private func fetchLiveSectors() {
+        refreshHeldFundEstimates()
         guard !isFetchingSectors else { return }
         isFetchingSectors = true
         MarketService.shared.fetchLiveSectorPerformance(byFlow: false) { [weak self] updated in
@@ -776,6 +790,38 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
                 self.liveSectors = Array(updated.prefix(6))
                 self.renderHero()
                 self.renderSectorsGrid()
+            }
+        }
+    }
+
+    private func refreshHeldFundEstimates() {
+        let holdings = MarketStore.shared.holdings
+        let knownQuotes = Dictionary(
+            (MarketStore.shared.watchlist + liveFunds).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for (itemId, h) in holdings where itemId.hasPrefix("fund_") && h.shares > 0 {
+            let code = String(itemId.dropFirst(5))
+            if MarketFundWatchlistViewController.cachedFundEstimate(for: code) != nil { continue }
+            guard !fetchingEstCodes.contains(code) else { continue }
+            fetchingEstCodes.insert(code)
+            let q = knownQuotes[itemId]
+            let nav = (q?.price ?? 0) > 0 ? q!.price : h.costPrice
+            MarketFundWatchlistViewController.fetchRealTimeFundEstimate(
+                code: code,
+                name: q?.name ?? code,
+                nav: nav
+            ) { [weak self] _, _, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.fetchingEstCodes.remove(code)
+                    self.pendingEstRenderWorkItem?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        self?.renderHero()
+                    }
+                    self.pendingEstRenderWorkItem = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+                }
             }
         }
     }

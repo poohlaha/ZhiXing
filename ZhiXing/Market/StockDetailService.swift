@@ -407,6 +407,7 @@ final class StockDetailService {
             || quote.id.hasPrefix("em_100_")
             || upperCode.hasSuffix(".KS")
             || upperCode.hasSuffix(".TW")
+            || upperCode.hasSuffix(".T")
         {
             fetchGlobalIndexPankou(for: quote, fallback: fallback, completion: completion)
             return
@@ -1276,7 +1277,7 @@ final class StockDetailService {
             if quote.id.hasPrefix("em_171_") { return 1441 }
             if quote.code.uppercased().hasSuffix(".TW") { return 271 }
             switch quote.region {
-            case .hk: return 331
+            case .hk, .jp: return 331
             case .us, .kr: return 391
             default: return 242
             }
@@ -1296,6 +1297,7 @@ final class StockDetailService {
             case .hk: return ["09:30", "12:00/13:00", "16:00"]
             case .us: return ["09:30", "美东时间", "16:00"]
             case .kr: return ["09:00", "首尔时间", "15:30"]
+            case .jp: return ["09:00", "东京时间", "15:30"]
             default: return ["09:30", "11:30/13:00", "15:00"]
             }
         }()

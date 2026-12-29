@@ -552,11 +552,14 @@ final class MarketStockWatchlistViewController: UIViewController {
 
         let groupMoreBtn = UIButton(type: .system)
         groupMoreBtn.setImage(
-            UIImage(systemName: "text.badge.plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)),
+            UIImage(systemName: "text.badge.plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)),
             for: .normal
         )
         groupMoreBtn.tintColor = .secondaryLabel
-        groupMoreBtn.backgroundColor = MarketTheme.cardBackground
+        groupMoreBtn.backgroundColor = FundSurfaceTheme.subtleFill
+        groupMoreBtn.layer.cornerRadius = 8
+        groupMoreBtn.layer.cornerCurve = .continuous
+        groupMoreBtn.clipsToBounds = true
         groupMoreBtn.addTarget(self, action: #selector(openGroupDropdown), for: .touchUpInside)
         groupMoreBtn.translatesAutoresizingMaskIntoConstraints = false
         groupBar.addSubview(groupMoreBtn)
@@ -704,14 +707,14 @@ final class MarketStockWatchlistViewController: UIViewController {
             groupBar.trailingAnchor.constraint(equalTo: mainCard.trailingAnchor),
             groupBar.heightAnchor.constraint(equalToConstant: 44),
 
-            groupMoreBtn.trailingAnchor.constraint(equalTo: groupBar.trailingAnchor, constant: -6),
+            groupMoreBtn.trailingAnchor.constraint(equalTo: groupBar.trailingAnchor, constant: -12),
             groupMoreBtn.centerYAnchor.constraint(equalTo: groupBar.centerYAnchor),
-            groupMoreBtn.widthAnchor.constraint(equalToConstant: 38),
-            groupMoreBtn.heightAnchor.constraint(equalToConstant: 36),
+            groupMoreBtn.widthAnchor.constraint(equalToConstant: 28),
+            groupMoreBtn.heightAnchor.constraint(equalToConstant: 26),
 
             groupScrollView.topAnchor.constraint(equalTo: groupBar.topAnchor),
             groupScrollView.leadingAnchor.constraint(equalTo: groupBar.leadingAnchor),
-            groupScrollView.trailingAnchor.constraint(equalTo: groupMoreBtn.leadingAnchor, constant: -2),
+            groupScrollView.trailingAnchor.constraint(equalTo: groupMoreBtn.leadingAnchor, constant: -10),
             groupScrollView.bottomAnchor.constraint(equalTo: groupBar.bottomAnchor),
 
             groupTabsStack.topAnchor.constraint(equalTo: groupScrollView.contentLayoutGuide.topAnchor),

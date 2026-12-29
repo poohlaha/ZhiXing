@@ -5756,7 +5756,7 @@ final class MarketService {
     }
 
     /// 统一解析基金重仓股票列表并通过三通道（腾讯 → 东财 ulist → Yahoo 日K）补齐实时涨跌幅与详情跳转代码
-    func resolveFundHoldingStocksSync(from stocksArr: [[String: Any]]) -> [FundHoldingStock] {
+    func resolveFundHoldingStocksSync(from stocksArr: [[String: Any]], fundName: String = "") -> [FundHoldingStock] {
         func parsePct(_ val: Any?) -> Double? {
             if let d = val as? Double { return d }
             if let i = val as? Int { return Double(i) }
@@ -5766,6 +5766,24 @@ final class MarketService {
             }
             return nil
         }
+
+        // 识别日本东京证券交易所（4位纯数字，如 6098 瑞可利、6758 索尼、8306 三菱日联），避免与台湾4位股票冲突
+        let jpKeywords = [
+            "索尼", "任天堂", "丰田", "本田", "三菱", "三井", "瑞穗", "日立", "东京",
+            "基恩士", "瑞可利", "欧力士", "软银", "迅销", "信越", "爱德万", "松下",
+            "佳能", "武田", "第一三共", "富士", "村田", "发那科", "中外制药", "伊藤忠",
+            "丸红", "住友", "野村", "资生堂", "铃木", "电装", "京瓷", "奥林巴斯",
+            "花王", "小松", "大金", "迪思科", "日本", "sony", "toyota", "keyence", "recruit"
+        ]
+        let batchIsJapan: Bool = {
+            if fundName.contains("日本") || fundName.contains("日经") || fundName.contains("东证") {
+                return true
+            }
+            return stocksArr.contains { s in
+                let nm = ((s["GPJC"] as? String) ?? "").lowercased()
+                return jpKeywords.contains { nm.contains($0) }
+            }
+        }()
 
         struct RawHoldingItem {
             let id: String
@@ -5823,9 +5841,15 @@ final class MarketService {
                     let yHK = "\(sCode.count == 5 ? String(sCode.dropFirst()) : sCode).HK"
                     return (hkSym, sCode, .hk, hkSym, "116.\(sCode)", yHK)
                 }
+                if (newTexch == "100" || newTexch == "101" || (batchIsJapan && newTexch != "103"))
+                    && sCode.count == 4 && sCode.allSatisfy(\.isNumber)
+                {
+                    let jpCode = "\(sCode).T"
+                    return ("em_jp_\(sCode)", jpCode, .jp, nil, nil, jpCode)
+                }
                 if newTexch == "103" || (sCode.count == 4 && sCode.allSatisfy(\.isNumber)) {
                     let twCode = "\(sCode).TW"
-                    let sec = newTexch.isEmpty ? nil : "\(newTexch).\(sCode)"
+                    let sec = (newTexch.isEmpty || newTexch == "--") ? nil : "\(newTexch).\(sCode)"
                     return ("em_tw_\(sCode)", twCode, .commodity, nil, sec, twCode)
                 }
                 if newTexch == "1" {
@@ -6750,20 +6774,27 @@ final class MarketService {
         }.resume()
     }
 
-    /// 批量拉取基金搜索结果/最近浏览的真实近一年涨跌幅、日涨跌幅、净值、风险等级、类型与申购费率
+    /// 批量拉取基金搜索结果/最近浏览/持仓的真实近一年涨跌幅、日涨跌幅、净值、风险等级、类型、基金公司与申购费率
     struct FundSearchBrief {
         let code: String
         let oneYearPct: Double?
         let dayPct: Double
         let nav: Double
         let navDate: String
+        let navDateFull: String
         let fundType: String
         let riskLevel: String
+        let riskLevelCode: Int
+        let fundCompany: String
         let isZeroFee: Bool
     }
 
-    func fetchFundSearchBriefs(codes: [String], completion: @escaping ([String: FundSearchBrief]) -> Void) {
-        let unique = Array(Set(codes.filter { $0.count == 6 }).prefix(12))
+    func fetchFundSearchBriefs(
+        codes: [String],
+        maxCount: Int = 12,
+        completion: @escaping ([String: FundSearchBrief]) -> Void
+    ) {
+        let unique = Array(Set(codes.filter { $0.count == 6 }).prefix(maxCount))
         guard !unique.isEmpty else {
             DispatchQueue.main.async { completion([:]) }
             return
@@ -6794,16 +6825,19 @@ final class MarketService {
                 let fsrq = (d["FSRQ"] as? String) ?? ""
                 let shortDate = fsrq.count >= 5 ? String(fsrq.suffix(5)) : fsrq
                 let fType = (d["FTYPE"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "混合型"
+                let riskRaw = (d["RISKLEVEL"] as? String) ?? ""
+                let riskCode = Int(riskRaw) ?? (fType.contains("债") || fType.contains("货币") ? 2 : 4)
                 let risk: String = {
-                    switch (d["RISKLEVEL"] as? String) ?? "" {
+                    switch riskRaw {
                     case "1": return "低风险"
                     case "2": return "中低风险"
                     case "3": return "中风险"
                     case "4": return "中高风险"
                     case "5": return "高风险"
-                    default: return fType.contains("债") ? "中低风险" : "中高风险"
+                    default: return (fType.contains("债") || fType.contains("货币")) ? "中低风险" : "中高风险"
                     }
                 }()
+                let company = ((d["JJGS"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let rate = ((d["RATE"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let zeroFee = rate == "0.00%" || rate == "0%"
                 lock.lock()
@@ -6813,8 +6847,11 @@ final class MarketService {
                     dayPct: day,
                     nav: nav,
                     navDate: shortDate,
+                    navDateFull: fsrq,
                     fundType: fType,
                     riskLevel: risk,
+                    riskLevelCode: riskCode,
+                    fundCompany: company,
                     isZeroFee: zeroFee
                 )
                 lock.unlock()
@@ -6865,6 +6902,135 @@ final class MarketService {
         group.notify(queue: .main) {
             let sorted = results.sorted { $0.dateSort > $1.dateSort }
             completion(sorted.map { ($0.dateGroup, $0.timeText, $0.title, $0.quote) })
+        }
+    }
+
+    /// 东方财富实时财经要闻 / 7×24 快讯（用于基金持仓「市场热点」新闻轮播）
+    struct MarketHotNewsItem: Equatable {
+        let code: String
+        let title: String
+        let summary: String
+        let showTime: String
+        let shortTime: String
+        let isHeadline: Bool
+        let articleURL: String?
+    }
+
+    func fetchLiveFinanceHotNews(limit: Int = 8, completion: @escaping ([MarketHotNewsItem]) -> Void) {
+        let columns: [(col: Int, isHeadline: Bool)] = [(101, true), (102, false)]
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var collected: [MarketHotNewsItem] = []
+
+        for entry in columns {
+            let urlStr = "https://np-weblist.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=\(entry.col)&sortEnd=&pageSize=10&req_trace=1"
+            guard let url = URL(string: urlStr) else { continue }
+            group.enter()
+            var req = makeRequest(url: url, referer: "https://kuaixun.eastmoney.com/")
+            req.timeoutInterval = 6
+            session.zxDataTask(with: req) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataObj = root["data"] as? [String: Any],
+                      let rows = dataObj["fastNewsList"] as? [[String: Any]]
+                else { return }
+                var local: [MarketHotNewsItem] = []
+                for row in rows {
+                    let code = (row["code"] as? String) ?? ""
+                    let title = ((row["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawSummary = ((row["summary"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { continue }
+                    // 清理 summary 开头的【标题】重复前缀
+                    var cleanSummary = rawSummary
+                    if cleanSummary.hasPrefix("【"), let closeIdx = cleanSummary.firstIndex(of: "】") {
+                        cleanSummary = String(cleanSummary[cleanSummary.index(after: closeIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    if cleanSummary.isEmpty { cleanSummary = title }
+                    let showTime = (row["showTime"] as? String) ?? ""
+                    let shortTime: String = {
+                        if showTime.count >= 16 {
+                            let start = showTime.index(showTime.startIndex, offsetBy: 11)
+                            let end = showTime.index(showTime.startIndex, offsetBy: 16)
+                            return String(showTime[start ..< end])
+                        }
+                        return "刚刚"
+                    }()
+                    let articleURL = code.isEmpty ? nil : "https://finance.eastmoney.com/a/\(code).html"
+                    local.append(MarketHotNewsItem(
+                        code: code,
+                        title: title,
+                        summary: cleanSummary,
+                        showTime: showTime,
+                        shortTime: shortTime,
+                        isHeadline: entry.isHeadline,
+                        articleURL: articleURL
+                    ))
+                }
+                lock.lock()
+                collected.append(contentsOf: local)
+                lock.unlock()
+            }.resume()
+        }
+
+        group.notify(queue: .main) {
+            // 优先焦点要闻，再按发布时间倒序并去重
+            var seen = Set<String>()
+            let sorted = collected.sorted { a, b in
+                if a.isHeadline != b.isHeadline { return a.isHeadline }
+                return a.showTime > b.showTime
+            }
+            var deduped: [MarketHotNewsItem] = []
+            for item in sorted {
+                let key = item.code.isEmpty ? item.title : item.code
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
+                deduped.append(item)
+                if deduped.count >= limit { break }
+            }
+            completion(deduped)
+        }
+    }
+
+    /// 批量拉取天天基金实时盘中估值涨跌幅（无法估值如部分 QDII/债基返回空，由界面展示 `--`）
+    func fetchFundRealtimeEstimates(
+        codes: [String],
+        completion: @escaping ([String: (estPct: Double, estTime: String)]) -> Void
+    ) {
+        let unique = Array(Set(codes.filter { $0.count == 6 }).prefix(60))
+        guard !unique.isEmpty else {
+            DispatchQueue.main.async { completion([:]) }
+            return
+        }
+        let g = DispatchGroup()
+        let lock = NSLock()
+        var map: [String: (Double, String)] = [:]
+        for code in unique {
+            guard let url = URL(string: "https://fundgz.1234567.com.cn/js/\(code).js") else { continue }
+            g.enter()
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4.5)
+            req.setValue("https://fund.eastmoney.com/", forHTTPHeaderField: "Referer")
+            session.zxDataTask(with: req) { data, _, _ in
+                defer { g.leave() }
+                guard let data,
+                      let text = String(data: data, encoding: .utf8),
+                      let l = text.firstIndex(of: "{"),
+                      let r = text.lastIndex(of: "}"),
+                      l < r,
+                      let jsonData = String(text[l ... r]).data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                      let pctStr = obj["gszzl"] as? String,
+                      let pct = Double(pctStr)
+                else { return }
+                let gztime = (obj["gztime"] as? String) ?? ""
+                let shortTime = gztime.count >= 16 ? String(gztime.suffix(5)) : ""
+                lock.lock()
+                map[code] = (pct, shortTime)
+                lock.unlock()
+            }.resume()
+        }
+        g.notify(queue: .main) {
+            completion(map)
         }
     }
 }

@@ -85,8 +85,22 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
     /// 阅读窗口面板蒙层
     private let floatingPanelDimmingView = UIView()
 
-    /// 四大主 Tab 全局悬浮盯盘球与弹出看板
+    /// 全局悬浮盯盘球与弹出看板
     private var floatingMonitorController: FloatingMonitorOverlayController?
+
+    override var shouldAutorotate: Bool {
+        if let presented = presentedViewController, !presented.isBeingDismissed {
+            return presented.shouldAutorotate
+        }
+        return selectedViewController?.shouldAutorotate ?? false
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if let presented = presentedViewController, !presented.isBeingDismissed {
+            return presented.supportedInterfaceOrientations
+        }
+        return selectedViewController?.supportedInterfaceOrientations ?? .portrait
+    }
 
     override var prefersStatusBarHidden: Bool {
         isFloatingPanelVisible
@@ -167,8 +181,16 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.onSelectIndex = { [weak self] idx in
             guard let self, let count = self.viewControllers?.count, idx < count else { return }
+            let isSameTab = (self.selectedIndex == idx)
+            if let targetNav = self.viewControllers?[idx] as? UINavigationController,
+               targetNav.viewControllers.count > 1
+            {
+                // 切到目标 Tab（或再次点击当前 Tab）时自动回到该 Tab 首页，避免从通知/灵动岛返回后误落入旧的二级页面
+                targetNav.popToRootViewController(animated: isSameTab)
+            }
             self.selectedIndex = idx
             bar.update(style: AppInteractionStyleManager.shared.tabBarStyle, selectedIndex: idx, animated: true)
+            self.applyCustomTabBarVisibility(animated: false)
             self.updateFloatingMonitorVisibility()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
@@ -289,7 +311,36 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
         updateFloatingMonitorVisibility()
     }
 
-    func tabBarController(_: UITabBarController, didSelect _: UIViewController) {
+    /// 供通知 / 灵动岛深链跳转时统一切换 Tab 并同步自定义悬浮底栏状态
+    func selectTabAndSyncBar(_ idx: Int, popToRoot: Bool = true, animated: Bool = false) {
+        guard let count = viewControllers?.count, idx >= 0, idx < count else { return }
+        selectedIndex = idx
+        if popToRoot, let nav = viewControllers?[idx] as? UINavigationController {
+            if nav.presentedViewController != nil {
+                nav.dismiss(animated: false)
+            }
+            if nav.viewControllers.count > 1 {
+                nav.popToRootViewController(animated: false)
+            }
+        }
+        customTabBarView?.update(
+            style: AppInteractionStyleManager.shared.tabBarStyle,
+            selectedIndex: idx,
+            animated: animated
+        )
+        applyCustomTabBarVisibility(animated: false)
+        updateFloatingMonitorVisibility()
+    }
+
+    func tabBarController(_: UITabBarController, didSelect viewController: UIViewController) {
+        if let nav = viewController as? UINavigationController, nav.viewControllers.count > 1 {
+            nav.popToRootViewController(animated: false)
+        }
+        customTabBarView?.update(
+            style: AppInteractionStyleManager.shared.tabBarStyle,
+            selectedIndex: selectedIndex,
+            animated: true
+        )
         applyCustomTabBarVisibility(animated: true)
         updateFloatingMonitorVisibility()
     }

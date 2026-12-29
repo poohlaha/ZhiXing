@@ -128,11 +128,11 @@ final class SplitScreenViewController: UIViewController {
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .allButUpsideDown
+        didRequestLandscapeByButton ? .landscapeRight : .portrait
     }
 
     override var shouldAutorotate: Bool {
-        true
+        didRequestLandscapeByButton
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -678,6 +678,9 @@ final class SplitScreenViewController: UIViewController {
 
     private func requestInterfaceOrientation(_ orientation: UIInterfaceOrientation) {
         if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            navigationController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            tabBarController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             guard let windowScene = view.window?.windowScene else { return }
             let mask: UIInterfaceOrientationMask = (orientation == .portrait) ? .portrait : .landscapeRight
             windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }

@@ -16,6 +16,26 @@ class CommonNavigationController:
 {
     static let didUpdateStackNotification = Notification.Name("ZhiXing.CommonNavigation.didUpdateStack")
 
+    override var shouldAutorotate: Bool {
+        if let presented = presentedViewController, !presented.isBeingDismissed {
+            return presented.shouldAutorotate
+        }
+        if topViewController is SplitScreenViewController {
+            return topViewController?.shouldAutorotate ?? false
+        }
+        return false
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if let presented = presentedViewController, !presented.isBeingDismissed {
+            return presented.supportedInterfaceOrientations
+        }
+        if let split = topViewController as? SplitScreenViewController {
+            return split.supportedInterfaceOrientations
+        }
+        return .portrait
+    }
+
     // MARK: - 生命周期
 
     override func viewDidLoad() {
