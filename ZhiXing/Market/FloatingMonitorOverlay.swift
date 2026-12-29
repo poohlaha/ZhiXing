@@ -842,10 +842,10 @@ private final class FloatingMonitorCompactCell: UITableViewCell {
     }
 
     private static func computeProgressRatio(for q: MarketQuote, pointCount: Int) -> CGFloat {
-        guard pointCount > 0, !q.region.isMarketHoliday() else { return 1.0 }
         let now = Date()
+        guard pointCount > 0, !q.isHolidayNow(now: now) else { return 1.0 }
 
-        // 1. 海外大盘指数（如英国富时100、欧股等）：按交易所本地时钟实际已交易分钟数计算占比（不依赖采样点数）
+        // 1. 海外大盘指数（如英国富时100、欧股等）：按交易所本地时钟实际已交易分钟数计算占比（含半日市自适应）
         if let sched = q.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = tz
@@ -855,7 +855,13 @@ private final class FloatingMonitorCompactCell: UITableViewCell {
             let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
             let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
             let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            let totalMins = max(60, sched.slots)
+            let defaultTotal = max(60, sched.slots)
+            let totalMins: Int = {
+                if let earlyClose = MarketRegion.exchangeEarlyCloseMinutes(tzIdentifier: sched.tzIdentifier, now: now) {
+                    return max(60, earlyClose - startMin)
+                }
+                return defaultTotal
+            }()
             guard m >= startMin, m < (startMin + totalMins) else { return 1.0 }
             let elapsed: Int = {
                 if let lunch = q.globalIndexLunchBreak {

@@ -229,6 +229,62 @@ enum SkeletonPresets {
         return card
     }
 
+    /// 基金排名页骨架（领奖台卡片 + 排行列表卡片）
+    static func fundRankingCards() -> [UIView] {
+        let podiumCard = makeCardContainer()
+        let psk = SkeletonShimmerView()
+        psk.translatesAutoresizingMaskIntoConstraints = false
+        psk.heightAnchor.constraint(equalToConstant: 162).isActive = true
+        psk.blockProvider = { size in
+            let pad: CGFloat = 12
+            let gap: CGFloat = 10
+            let w = max(60, (size.width - pad * 2 - gap * 2) / 3)
+            return [
+                .init(frame: CGRect(x: pad, y: 34, width: w, height: 112), cornerRadius: 14),
+                .init(frame: CGRect(x: pad + w + gap, y: 16, width: w, height: 130), cornerRadius: 14),
+                .init(frame: CGRect(x: pad + (w + gap) * 2, y: 34, width: w, height: 112), cornerRadius: 14),
+            ]
+        }
+        podiumCard.addSubview(psk)
+        pin(psk, in: podiumCard, inset: 0)
+        return [podiumCard, listCard(rows: 6, rowHeight: 56)]
+    }
+
+    /// 热门板块页骨架（情绪总览卡 + 双列精选板块 + 列表卡片）
+    static func hotSectorsCards() -> [UIView] {
+        let overviewCard = makeCardContainer()
+        let osk = SkeletonShimmerView()
+        osk.translatesAutoresizingMaskIntoConstraints = false
+        osk.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        osk.blockProvider = { size in
+            [
+                .init(frame: CGRect(x: 14, y: 14, width: 132, height: 16), cornerRadius: 5),
+                .init(frame: CGRect(x: size.width - 134, y: 14, width: 120, height: 18), cornerRadius: 9),
+                .init(frame: CGRect(x: 14, y: 44, width: size.width - 28, height: 9), cornerRadius: 4.5),
+                .init(frame: CGRect(x: 14, y: 66, width: 118, height: 12), cornerRadius: 4),
+            ]
+        }
+        overviewCard.addSubview(osk)
+        pin(osk, in: overviewCard, inset: 0)
+
+        let featWrap = UIView()
+        let fsk = SkeletonShimmerView()
+        fsk.translatesAutoresizingMaskIntoConstraints = false
+        fsk.heightAnchor.constraint(equalToConstant: 122).isActive = true
+        fsk.blockProvider = { size in
+            let gap: CGFloat = 10
+            let w = max(80, (size.width - gap) / 2)
+            return [
+                .init(frame: CGRect(x: 0, y: 0, width: w, height: 122), cornerRadius: 16),
+                .init(frame: CGRect(x: w + gap, y: 0, width: w, height: 122), cornerRadius: 16),
+            ]
+        }
+        featWrap.addSubview(fsk)
+        pin(fsk, in: featWrap, inset: 0)
+
+        return [overviewCard, featWrap, listCard(rows: 5, rowHeight: 58)]
+    }
+
     /// 基金动态公告卡片骨架
     static func fundDynamicCards(count: Int = 3) -> [UIView] {
         (0 ..< count).map { idx in

@@ -340,7 +340,7 @@ final class FundHoldingStockRowView: UIControl {
         }
 
         let pLbl = UILabel()
-        if item.quote.price > 0 {
+        if item.quote.price > 0 || abs(item.quote.changePercent) > 0.0001 {
             pLbl.text = MarketTheme.formatPercent(item.quote.changePercent)
             pLbl.textColor = MarketTheme.changeColor(for: item.quote.changePercent)
         } else {
@@ -382,7 +382,7 @@ final class FundHoldingStockRowView: UIControl {
             wLbl.widthAnchor.constraint(equalTo: dLbl.widthAnchor, multiplier: 0.92),
         ])
 
-        isEnabled = item.quote.price > 0
+        isEnabled = !item.quote.code.isEmpty
         addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
     }
 
@@ -1841,6 +1841,13 @@ final class FundHoldingsFullViewController: UIViewController {
             let activeItems: [FundIndustryItem] = isTianxiang ? buildTianxiangIndustries(from: q) : q.industries
             let list = industryExpanded ? activeItems : Array(activeItems.prefix(7))
             let maxPct = max(1, activeItems.map(\.percent).max() ?? 1)
+            // 动态计算证监会分类左侧名称列宽（如「信息技术」仅需 ~52pt，禁止写死 196pt 把柱状图挤成最右侧短条）
+            let dynamicCSRCWidth: CGFloat = {
+                guard !isTianxiang else { return 34 }
+                let font = UIFont.systemFont(ofSize: 12, weight: .regular)
+                let widest = list.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 52
+                return min(max(ceil(widest) + 4, 52), 116)
+            }()
 
             let indStack = UIStackView()
             indStack.axis = .vertical
@@ -1864,11 +1871,7 @@ final class FundHoldingsFullViewController: UIViewController {
                 name.numberOfLines = isTianxiang ? 1 : 0
                 name.lineBreakMode = .byWordWrapping
                 name.translatesAutoresizingMaskIntoConstraints = false
-                if isTianxiang {
-                    name.widthAnchor.constraint(equalToConstant: 34).isActive = true
-                } else {
-                    name.widthAnchor.constraint(equalToConstant: 196).isActive = true
-                }
+                name.widthAnchor.constraint(equalToConstant: dynamicCSRCWidth).isActive = true
 
                 let barWrap = UIView()
                 barWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -1876,6 +1879,8 @@ final class FundHoldingsFullViewController: UIViewController {
                 pctLbl.text = String(format: "%.2f%%", ind.percent)
                 pctLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: idx == 0 ? .semibold : .regular)
                 pctLbl.textColor = idx == 0 ? .label : .secondaryLabel
+                pctLbl.setContentHuggingPriority(.required, for: .horizontal)
+                pctLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
                 pctLbl.translatesAutoresizingMaskIntoConstraints = false
                 barWrap.addSubview(pctLbl)
 
@@ -1886,8 +1891,7 @@ final class FundHoldingsFullViewController: UIViewController {
                     bar.translatesAutoresizingMaskIntoConstraints = false
                     barWrap.addSubview(bar)
 
-                    let maxRatio: CGFloat = isTianxiang ? 0.72 : 0.44
-                    let ratio = max(0.025, CGFloat(ind.percent / maxPct) * maxRatio)
+                    let ratio = max(0.03, CGFloat(ind.percent / maxPct) * 0.72)
                     NSLayoutConstraint.activate([
                         bar.leadingAnchor.constraint(equalTo: barWrap.leadingAnchor),
                         bar.centerYAnchor.constraint(equalTo: barWrap.centerYAnchor),
@@ -1895,6 +1899,7 @@ final class FundHoldingsFullViewController: UIViewController {
                         bar.widthAnchor.constraint(equalTo: barWrap.widthAnchor, multiplier: ratio),
 
                         pctLbl.leadingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 6),
+                        pctLbl.trailingAnchor.constraint(lessThanOrEqualTo: barWrap.trailingAnchor),
                         pctLbl.centerYAnchor.constraint(equalTo: barWrap.centerYAnchor),
                         barWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
                     ])
@@ -2020,7 +2025,7 @@ final class FundHoldingsFullViewController: UIViewController {
             sStack.translatesAutoresizingMaskIntoConstraints = false
             for item in q.stocks {
                 let row = FundHoldingStockRowView(item: item)
-                if item.quote.price > 0 {
+                if !item.quote.code.isEmpty {
                     row.onTap = { [weak self] in
                         self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: item.quote), animated: true)
                     }

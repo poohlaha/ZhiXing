@@ -5729,6 +5729,276 @@ final class MarketService {
         }
     }
 
+    /// 统一解析基金重仓股票列表并通过三通道（腾讯 → 东财 ulist → Yahoo 日K）补齐实时涨跌幅与详情跳转代码
+    func resolveFundHoldingStocksSync(from stocksArr: [[String: Any]]) -> [FundHoldingStock] {
+        func parsePct(_ val: Any?) -> Double? {
+            if let d = val as? Double { return d }
+            if let i = val as? Int { return Double(i) }
+            if let s = val as? String {
+                let clean = s.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return Double(clean)
+            }
+            return nil
+        }
+
+        struct RawHoldingItem {
+            let id: String
+            let displayCode: String
+            let rawCode: String
+            let name: String
+            let region: MarketRegion
+            let tencentSym: String?
+            let eastMoneySecID: String?
+            let yahooSym: String?
+            let w: Double
+            let delta: String
+            let tag: String
+        }
+        var rawItems: [RawHoldingItem] = []
+        for s in stocksArr {
+            guard let sCodeRaw = s["GPDM"] as? String else { continue }
+            let sCode = sCodeRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sCode.isEmpty else { continue }
+            let sName = (s["GPJC"] as? String) ?? sCode
+            let w = parsePct(s["JZBL"]) ?? 0
+            let chgType = (s["PCTNVCHGTYPE"] as? String) ?? ""
+            let chgVal = parsePct(s["PCTNVCHG"])
+            let deltaText: String = {
+                if chgType.contains("新增") { return "新增" }
+                guard let d = chgVal else { return chgType.isEmpty ? "--" : chgType }
+                if d > 0 { return String(format: "↑ +%.2f%%", d) }
+                if d < 0 { return String(format: "↓ %.2f%%", d) }
+                return "0.00%"
+            }()
+            let newTexch = "\(s["NEWTEXCH"] ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
+            let texch = "\(s["TEXCH"] ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
+            let tagRaw = ((s["INDEXNAME"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let tag = tagRaw == "--" ? "" : tagRaw
+            let upperCode = sCode.uppercased()
+            let isAlphaTicker = upperCode.range(of: "^[A-Z][A-Z0-9.\\-]{0,7}$", options: .regularExpression) != nil
+            let lowerName = sName.lowercased()
+
+            let resolved: (id: String, code: String, region: MarketRegion, tencent: String?, secid: String?, yahoo: String?) = {
+                if lowerName.contains("海力士") || lowerName.contains("三星电子") || lowerName.contains("samsung") || lowerName.contains("sk hynix")
+                    || (sCode == "000660" && lowerName.contains("sk"))
+                    || newTexch == "102" || newTexch == "128"
+                {
+                    let krCode = sCode.hasSuffix(".KS") ? upperCode : "\(upperCode).KS"
+                    let sec = newTexch.isEmpty ? nil : "\(newTexch).\(sCode)"
+                    return ("em_kr_\(sCode)", krCode, .kr, nil, sec, krCode)
+                }
+                if newTexch == "105" || newTexch == "106" || newTexch == "107" || newTexch == "153" || (isAlphaTicker && sCode.count <= 6 && !upperCode.contains(".")) {
+                    let clean = upperCode.replacingOccurrences(of: "_", with: ".")
+                    let sec = (newTexch == "105" || newTexch == "106" || newTexch == "107" || newTexch == "153") ? "\(newTexch).\(clean)" : nil
+                    return ("us\(clean)", clean, .us, "us\(clean)", sec, clean)
+                }
+                if newTexch == "116" || (sCode.count == 5 && sCode.allSatisfy(\.isNumber)) {
+                    let hkSym = "hk\(sCode)"
+                    let yHK = "\(sCode.count == 5 ? String(sCode.dropFirst()) : sCode).HK"
+                    return (hkSym, sCode, .hk, hkSym, "116.\(sCode)", yHK)
+                }
+                if newTexch == "103" || (sCode.count == 4 && sCode.allSatisfy(\.isNumber)) {
+                    let twCode = "\(sCode).TW"
+                    let sec = newTexch.isEmpty ? nil : "\(newTexch).\(sCode)"
+                    return ("em_tw_\(sCode)", twCode, .commodity, nil, sec, twCode)
+                }
+                if newTexch == "1" {
+                    return ("sh\(sCode)", sCode, .cnSH, "sh\(sCode)", "1.\(sCode)", "\(sCode).SS")
+                }
+                if newTexch == "0" {
+                    if texch == "4" || sCode.hasPrefix("92") || sCode.hasPrefix("8") || sCode.hasPrefix("4") {
+                        return ("bj\(sCode)", sCode, .cnSZ, "bj\(sCode)", "0.\(sCode)", "\(sCode).BJ")
+                    }
+                    return ("sz\(sCode)", sCode, .cnSZ, "sz\(sCode)", "0.\(sCode)", "\(sCode).SZ")
+                }
+                if isAlphaTicker {
+                    return ("us\(upperCode)", upperCode, .us, "us\(upperCode)", nil, upperCode)
+                }
+                if texch == "4" || sCode.hasPrefix("92") || sCode.hasPrefix("8") || sCode.hasPrefix("4") {
+                    return ("bj\(sCode)", sCode, .cnSZ, "bj\(sCode)", "0.\(sCode)", "\(sCode).BJ")
+                }
+                if sCode.hasPrefix("6") || sCode.hasPrefix("9") {
+                    return ("sh\(sCode)", sCode, .cnSH, "sh\(sCode)", "1.\(sCode)", "\(sCode).SS")
+                }
+                let sec = newTexch.isEmpty ? nil : "\(newTexch).\(sCode)"
+                return ("sz\(sCode)", sCode, .cnSZ, "sz\(sCode)", sec, "\(sCode).SZ")
+            }()
+
+            rawItems.append(RawHoldingItem(
+                id: resolved.id,
+                displayCode: resolved.code,
+                rawCode: sCode,
+                name: sName,
+                region: resolved.region,
+                tencentSym: resolved.tencent,
+                eastMoneySecID: resolved.secid,
+                yahooSym: resolved.yahoo,
+                w: w,
+                delta: deltaText,
+                tag: tag
+            ))
+        }
+
+        let knownForeignYahoo: [(keywords: [String], id: String, code: String, region: MarketRegion, tencent: String?, yahoo: String)] = [
+            (["台积电", "tsmc"], "usTSM", "TSM", .us, "usTSM", "TSM"),
+            (["英伟达", "nvidia"], "usNVDA", "NVDA", .us, "usNVDA", "NVDA"),
+            (["sk海力士", "海力士", "hynix"], "em_kr_000660", "000660.KS", .kr, nil, "000660.KS"),
+            (["三星电子", "samsung"], "em_kr_005930", "005930.KS", .kr, nil, "005930.KS"),
+            (["闪迪", "sandisk"], "usSNDK", "SNDK", .us, "usSNDK", "SNDK"),
+            (["lumentum"], "usLITE", "LITE", .us, "usLITE", "LITE"),
+            (["美光", "micron"], "usMU", "MU", .us, "usMU", "MU"),
+            (["西部数据", "western digital"], "usWDC", "WDC", .us, "usWDC", "WDC"),
+            (["阿斯麦", "asml"], "usASML", "ASML", .us, "usASML", "ASML"),
+            (["日月光", "ase tech"], "usASX", "ASX", .us, "usASX", "ASX"),
+            (["博通", "broadcom"], "usAVGO", "AVGO", .us, "usAVGO", "AVGO"),
+            (["超威", "amd"], "usAMD", "AMD", .us, "usAMD", "AMD"),
+        ]
+        rawItems = rawItems.map { item in
+            let ln = item.name.lowercased()
+            guard let hit = knownForeignYahoo.first(where: { kw in kw.keywords.contains(where: { ln.contains($0) }) }) else {
+                return item
+            }
+            if item.tencentSym == nil || (item.region == .cnSZ && (hit.region == .us || hit.region == .kr)) {
+                return RawHoldingItem(id: hit.id, displayCode: hit.code, rawCode: item.rawCode, name: item.name, region: hit.region, tencentSym: hit.tencent, eastMoneySecID: item.eastMoneySecID, yahooSym: hit.yahoo, w: item.w, delta: item.delta, tag: item.tag)
+            }
+            return item
+        }
+
+        var liveQuoteMap: [String: (price: Double, prevClose: Double, pct: Double)] = [:]
+        let qLock = NSLock()
+        let quoteGroup = DispatchGroup()
+
+        let qtSyms = Array(Set(rawItems.compactMap(\.tencentSym)))
+        if !qtSyms.isEmpty, let qURL = URL(string: "https://qt.gtimg.cn/q=\(qtSyms.joined(separator: ","))") {
+            quoteGroup.enter()
+            session.zxDataTask(with: qURL) { data, _, _ in
+                defer { quoteGroup.leave() }
+                guard let data,
+                      let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))
+                else { return }
+                for line in text.components(separatedBy: ";") {
+                    guard let eq = line.range(of: "=\"") else { continue }
+                    let head = String(line[..<eq.lowerBound])
+                    let sym = head.components(separatedBy: "_").last ?? ""
+                    let body = String(line[eq.upperBound...]).replacingOccurrences(of: "\"", with: "")
+                    let parts = body.components(separatedBy: "~")
+                    if parts.count > 32, let p = Double(parts[3]), p > 0, let pct = Double(parts[32]) {
+                        let prev = Double(parts[4]) ?? p
+                        qLock.lock()
+                        liveQuoteMap[sym] = (p, prev > 0 ? prev : p, pct)
+                        qLock.unlock()
+                    }
+                }
+            }.resume()
+        }
+
+        let emSecIDs = Array(Set(rawItems.compactMap(\.eastMoneySecID)))
+        if !emSecIDs.isEmpty,
+           let emURL = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=\(emSecIDs.joined(separator: ","))&fields=f2,f3,f12,f13,f18")
+        {
+            quoteGroup.enter()
+            var req = URLRequest(url: emURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+            req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            session.zxDataTask(with: req) { data, _, _ in
+                defer { quoteGroup.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataObj = root["data"] as? [String: Any],
+                      let diff = dataObj["diff"] as? [[String: Any]]
+                else { return }
+                for row in diff {
+                    guard let f12 = row["f12"] as? String else { continue }
+                    let mkt = "\(row["f13"] ?? "")"
+                    let key = "\(mkt).\(f12)"
+                    let px = Double("\(row["f2"] ?? "")") ?? 0
+                    let pct = Double("\(row["f3"] ?? "")")
+                    let prev = Double("\(row["f18"] ?? "")") ?? px
+                    guard px > 0, let pct else { continue }
+                    qLock.lock()
+                    liveQuoteMap[key] = (px, prev > 0 ? prev : px, pct)
+                    qLock.unlock()
+                }
+            }.resume()
+        }
+        _ = quoteGroup.wait(timeout: .now() + 3.5)
+
+        let missedItems = rawItems.filter { item in
+            let hasQt = item.tencentSym.flatMap { liveQuoteMap[$0] } != nil
+            let hasEm = item.eastMoneySecID.flatMap { liveQuoteMap[$0] } != nil
+            return !hasQt && !hasEm && item.yahooSym != nil
+        }
+        if !missedItems.isEmpty {
+            let yGroup = DispatchGroup()
+            for item in missedItems {
+                guard let ySym = item.yahooSym,
+                      let enc = ySym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                      let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=5d")
+                else { continue }
+                yGroup.enter()
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+                session.zxDataTask(with: req) { data, _, _ in
+                    defer { yGroup.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let chart = root["chart"] as? [String: Any],
+                          let arr = chart["result"] as? [[String: Any]],
+                          let first = arr.first,
+                          let meta = first["meta"] as? [String: Any],
+                          let px = meta["regularMarketPrice"] as? Double, px > 0
+                    else { return }
+                    let rawCloses = (((first["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first?["close"] as? [Any]) ?? []
+                    let closes = rawCloses.compactMap { v -> Double? in
+                        if let d = v as? Double, d > 0 { return d }
+                        if let n = v as? NSNumber, n.doubleValue > 0 { return n.doubleValue }
+                        return nil
+                    }
+                    let prev: Double? = {
+                        if let p = meta["previousClose"] as? Double, p > 0 { return p }
+                        if closes.count >= 2 { return closes[closes.count - 2] }
+                        return nil
+                    }()
+                    guard let prev, prev > 0 else { return }
+                    let pct = (px - prev) / prev * 100.0
+                    qLock.lock()
+                    liveQuoteMap["yahoo_\(ySym)"] = (px, prev, pct)
+                    qLock.unlock()
+                }.resume()
+            }
+            _ = yGroup.wait(timeout: .now() + 4.0)
+        }
+
+        return rawItems.map { item in
+            let live = item.tencentSym.flatMap { liveQuoteMap[$0] }
+                ?? item.eastMoneySecID.flatMap { liveQuoteMap[$0] }
+                ?? item.yahooSym.flatMap { liveQuoteMap["yahoo_\($0)"] }
+            let price = live?.price ?? 0
+            let prevClose = live?.prevClose ?? price
+            let pct = live?.pct ?? 0
+            let mq = MarketQuote(
+                id: item.id,
+                code: item.displayCode,
+                name: item.name,
+                shortName: item.name,
+                kind: .stock,
+                region: item.region,
+                price: price,
+                prevClose: prevClose,
+                open: price,
+                high: price,
+                low: price,
+                change: price - prevClose,
+                changePercent: pct,
+                volumeText: "--",
+                turnoverRateText: "--",
+                peText: "--",
+                marketCapText: "--"
+            )
+            return FundHoldingStock(quote: mq, weightPct: item.w, quarterDeltaText: item.delta, industryTag: item.tag)
+        }
+    }
+
     /// 拉取单期真实基金持仓（资产分布 + 重仓基金/ETF + 重仓股票 + 行业分布 + 股票实时涨跌幅）
     func fetchFundHoldingsQuarter(
         code: String,
@@ -5889,81 +6159,10 @@ final class MarketService {
                 heldFunds.append(FundHoldingFund(code: etfCode, name: etfName, isETF: true, weightPct: curW, quarterDeltaText: deltaText))
             }
 
-            // 3. 重仓股票 + 批量拉取实时涨跌幅（含北交所 920xxx / 8xxxxx / 4xxxxx 正确映射 bj 前缀 + 行业标签）
+            // 3. 重仓股票 + 多源实时涨跌幅（复用统一解析器，同步供涨跌估算使用）
             var heldStocks: [FundHoldingStock] = []
             if let stocksArr = posDict?["fundStocks"] as? [[String: Any]], !stocksArr.isEmpty {
-                var qtSymbols: [String] = []
-                var rawItems: [(sym: String, code: String, name: String, region: MarketRegion, w: Double, delta: String, tag: String)] = []
-                for s in stocksArr {
-                    guard let sCode = s["GPDM"] as? String, !sCode.isEmpty else { continue }
-                    let sName = (s["GPJC"] as? String) ?? sCode
-                    let w = parsePct(s["JZBL"]) ?? 0
-                    let chgType = (s["PCTNVCHGTYPE"] as? String) ?? ""
-                    let chgVal = parsePct(s["PCTNVCHG"])
-                    let deltaText: String = {
-                        if chgType.contains("新增") { return "新增" }
-                        guard let d = chgVal else { return chgType.isEmpty ? "--" : chgType }
-                        if d > 0 { return String(format: "↑ +%.2f%%", d) }
-                        if d < 0 { return String(format: "↓ %.2f%%", d) }
-                        return "0.00%"
-                    }()
-                    let texch = (s["TEXCH"] as? String) ?? ""
-                    let (sym, region): (String, MarketRegion) = {
-                        if sCode.count == 5 { return ("hk\(sCode)", .hk) }
-                        if texch == "4" || sCode.hasPrefix("92") || sCode.hasPrefix("8") || sCode.hasPrefix("4") {
-                            return ("bj\(sCode)", .cnSZ)
-                        }
-                        if sCode.hasPrefix("6") || sCode.hasPrefix("9") { return ("sh\(sCode)", .cnSH) }
-                        return ("sz\(sCode)", .cnSZ)
-                    }()
-                    let tag = ((s["INDEXNAME"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    qtSymbols.append(sym)
-                    rawItems.append((sym, sCode, sName, region, w, deltaText, tag == "--" ? "" : tag))
-                }
-                var livePctMap: [String: (price: Double, pct: Double)] = [:]
-                if !qtSymbols.isEmpty, let qURL = URL(string: "https://qt.gtimg.cn/q=\(qtSymbols.joined(separator: ","))") {
-                    let sSem = DispatchSemaphore(value: 0)
-                    self.session.zxDataTask(with: qURL) { data, _, _ in
-                        defer { sSem.signal() }
-                        guard let data,
-                              let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))
-                        else { return }
-                        for line in text.components(separatedBy: ";") {
-                            guard let eq = line.range(of: "=\"") else { continue }
-                            let head = String(line[..<eq.lowerBound])
-                            let sym = head.components(separatedBy: "_").last ?? ""
-                            let body = String(line[eq.upperBound...]).replacingOccurrences(of: "\"", with: "")
-                            let parts = body.components(separatedBy: "~")
-                            if parts.count > 32, let p = Double(parts[3]), let pct = Double(parts[32]) {
-                                livePctMap[sym] = (p, pct)
-                            }
-                        }
-                    }.resume()
-                    _ = sSem.wait(timeout: .now() + 2.5)
-                }
-                for item in rawItems {
-                    let live = livePctMap[item.sym]
-                    let mq = MarketQuote(
-                        id: item.sym,
-                        code: item.code,
-                        name: item.name,
-                        shortName: item.name,
-                        kind: .stock,
-                        region: item.region,
-                        price: live?.price ?? 0,
-                        prevClose: live?.price ?? 0,
-                        open: live?.price ?? 0,
-                        high: live?.price ?? 0,
-                        low: live?.price ?? 0,
-                        change: 0,
-                        changePercent: live?.pct ?? 0,
-                        volumeText: "--",
-                        turnoverRateText: "--",
-                        peText: "--",
-                        marketCapText: "--"
-                    )
-                    heldStocks.append(FundHoldingStock(quote: mq, weightPct: item.w, quarterDeltaText: item.delta, industryTag: item.tag))
-                }
+                heldStocks = self.resolveFundHoldingStocksSync(from: stocksArr)
                 // 占比相同时，老持仓排在「新增」之前（对齐支付宝排序）
                 heldStocks.sort { a, b in
                     if abs(a.weightPct - b.weightPct) > 0.0001 { return a.weightPct > b.weightPct }

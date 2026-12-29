@@ -11,9 +11,20 @@ import UIKit
 
 final class MarketSectorDetailViewController: UIViewController {
     private let sector: MarketSector
+    private let heroCard = FundCardContainerView(cornerRadius: 20, showsShadow: true)
+    private let segment = FundSegmentedPillsView(items: ["关联基金", "板块成分股"], selectedIndex: 0, layoutMode: .fullWidth)
+    private let listCard = FundCardContainerView(cornerRadius: 18, showsShadow: true)
+    private let listStack = UIStackView()
+    private let sparkline = FundSparklineView(lineWidth: 2.2, showsAreaFill: true, showsEndDot: true)
+    private let breadthBar = FundBreadthBarView(height: 8)
+    private let inflowPill = UIView()
+    private let inflowLabel = UILabel()
+    private var selectedTab = 0 // 0=关联基金, 1=板块成分股
+    private var liveFunds: [MarketQuote] = MarketService.shared.hotFundsCatalog
 
     init(sector: MarketSector) {
         self.sector = sector
+        self.selectedTab = sector.category == .stock ? 1 : 0
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -22,15 +33,18 @@ final class MarketSectorDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "\(sector.name)板块"
-        view.backgroundColor = MarketTheme.pageBackground
+        title = sector.name
+        view.backgroundColor = FundSurfaceTheme.pageBackground
 
         let scroll = UIScrollView()
+        scroll.alwaysBounceVertical = true
+        scroll.showsVerticalScrollIndicator = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
+
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
@@ -43,86 +57,198 @@ final class MarketSectorDetailViewController: UIViewController {
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 14),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -14),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -28),
         ])
 
-        // 顶部汇总卡片
-        let hero = UIView()
-        hero.backgroundColor = MarketTheme.cardBackground
-        hero.layer.cornerRadius = 15
-
-        let pctLbl = UILabel()
-        pctLbl.text = MarketTheme.formatPercent(sector.changePercent)
-        pctLbl.font = .monospacedDigitSystemFont(ofSize: 30, weight: .heavy)
-        pctLbl.textColor = MarketTheme.changeColor(for: sector.changePercent)
+        // 顶部板块概览 Hero 卡片
+        heroCard.setGradientWash(start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 1.0, y: 0.9)) { [sector] tc in
+            let isDark = tc.userInterfaceStyle == .dark
+            let tint = FundSurfaceTheme.changeColor(for: sector.changePercent).resolvedColor(with: tc)
+            let bg = FundSurfaceTheme.cardBackground.resolvedColor(with: tc)
+            return [
+                tint.withAlphaComponent(isDark ? 0.22 : 0.11),
+                bg,
+                bg,
+            ]
+        }
 
         let capLbl = UILabel()
         capLbl.text = "板块今日涨跌幅"
-        capLbl.font = .systemFont(ofSize: 12)
+        capLbl.font = .systemFont(ofSize: 12.5, weight: .medium)
         capLbl.textColor = .secondaryLabel
+
+        let pctLbl = UILabel()
+        pctLbl.text = MarketTheme.formatPercent(sector.changePercent)
+        pctLbl.font = .monospacedDigitSystemFont(ofSize: 32, weight: .heavy)
+        pctLbl.textColor = FundSurfaceTheme.changeColor(for: sector.changePercent)
 
         let leftCol = UIStackView(arrangedSubviews: [capLbl, pctLbl])
         leftCol.axis = .vertical
         leftCol.spacing = 4
 
-        let breadthLbl = UILabel()
-        breadthLbl.text = "涨跌家数 \(sector.upCount)涨 / \(sector.downCount)跌"
-        breadthLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        breadthLbl.textColor = .secondaryLabel
-        breadthLbl.textAlignment = .right
-
-        let inflowLbl = UILabel()
-        inflowLbl.text = "主力净流入 \(MarketTheme.formatSigned(sector.mainNetInflowYi))亿"
-        inflowLbl.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        inflowLbl.textColor = MarketTheme.changeColor(for: sector.mainNetInflowYi)
-        inflowLbl.textAlignment = .right
-
-        let rightCol = UIStackView(arrangedSubviews: [breadthLbl, inflowLbl])
-        rightCol.axis = .vertical
-        rightCol.spacing = 6
-
-        let row = UIStackView(arrangedSubviews: [leftCol, UIView(), rightCol])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        hero.addSubview(row)
+        sparkline.configure(
+            values: FundSparklineView.syntheticSeries(seed: "sec_\(sector.id)", changePercent: sector.changePercent, points: 16),
+            changePercent: sector.changePercent
+        )
+        sparkline.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: hero.topAnchor, constant: 14),
-            row.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -14),
-            row.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -14),
+            sparkline.widthAnchor.constraint(equalToConstant: 112),
+            sparkline.heightAnchor.constraint(equalToConstant: 56),
         ])
-        stack.addArrangedSubview(hero)
 
-        let secLbl = UILabel()
-        secLbl.text = "板块成分股"
-        secLbl.font = .systemFont(ofSize: 14.5, weight: .bold)
-        stack.addArrangedSubview(secLbl)
+        let topHeroRow = UIStackView(arrangedSubviews: [leftCol, UIView(), sparkline])
+        topHeroRow.axis = .horizontal
+        topHeroRow.alignment = .bottom
 
-        let listCard = UIView()
-        listCard.backgroundColor = MarketTheme.cardBackground
-        listCard.layer.cornerRadius = 15
-        listCard.clipsToBounds = true
-        let listStack = UIStackView()
+        breadthBar.configure(upCount: sector.upCount, downCount: sector.downCount)
+
+        let upLbl = UILabel()
+        upLbl.text = "\(sector.upCount)涨"
+        upLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        upLbl.textColor = FundSurfaceTheme.upColor
+
+        let slashLbl = UILabel()
+        slashLbl.text = " / "
+        slashLbl.font = .systemFont(ofSize: 12)
+        slashLbl.textColor = .tertiaryLabel
+
+        let downLbl = UILabel()
+        downLbl.text = "\(sector.downCount)跌"
+        downLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        downLbl.textColor = FundSurfaceTheme.downColor
+
+        let breadthPair = UIStackView(arrangedSubviews: [upLbl, slashLbl, downLbl])
+        breadthPair.axis = .horizontal
+        breadthPair.alignment = .center
+
+        inflowPill.layer.cornerRadius = 10
+        inflowLabel.text = "主力净流入 \(MarketTheme.formatSigned(sector.mainNetInflowYi, decimals: 1))亿"
+        inflowLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .bold)
+        inflowLabel.translatesAutoresizingMaskIntoConstraints = false
+        inflowPill.addSubview(inflowLabel)
+        NSLayoutConstraint.activate([
+            inflowLabel.topAnchor.constraint(equalTo: inflowPill.topAnchor, constant: 4),
+            inflowLabel.bottomAnchor.constraint(equalTo: inflowPill.bottomAnchor, constant: -4),
+            inflowLabel.leadingAnchor.constraint(equalTo: inflowPill.leadingAnchor, constant: 9),
+            inflowLabel.trailingAnchor.constraint(equalTo: inflowPill.trailingAnchor, constant: -9),
+        ])
+
+        let metaRow = UIStackView(arrangedSubviews: [breadthPair, UIView(), inflowPill])
+        metaRow.axis = .horizontal
+        metaRow.alignment = .center
+
+        let heroStack = UIStackView(arrangedSubviews: [topHeroRow, breadthBar, metaRow])
+        heroStack.axis = .vertical
+        heroStack.spacing = 12
+        heroStack.translatesAutoresizingMaskIntoConstraints = false
+        heroCard.contentContainer.addSubview(heroStack)
+        NSLayoutConstraint.activate([
+            heroStack.topAnchor.constraint(equalTo: heroCard.contentContainer.topAnchor, constant: 16),
+            heroStack.leadingAnchor.constraint(equalTo: heroCard.contentContainer.leadingAnchor, constant: 16),
+            heroStack.trailingAnchor.constraint(equalTo: heroCard.contentContainer.trailingAnchor, constant: -16),
+            heroStack.bottomAnchor.constraint(equalTo: heroCard.contentContainer.bottomAnchor, constant: -16),
+        ])
+        stack.addArrangedSubview(heroCard)
+
+        // 关联基金 / 板块成分股 胶囊切换
+        segment.select(index: selectedTab, notify: false)
+        segment.onSelectionChanged = { [weak self] idx in
+            self?.selectedTab = idx
+            self?.renderList()
+        }
+        stack.addArrangedSubview(segment)
+
+        // 列表卡片
         listStack.axis = .vertical
         listStack.translatesAutoresizingMaskIntoConstraints = false
-        listCard.addSubview(listStack)
+        listCard.contentContainer.addSubview(listStack)
         NSLayoutConstraint.activate([
-            listStack.topAnchor.constraint(equalTo: listCard.topAnchor),
-            listStack.leadingAnchor.constraint(equalTo: listCard.leadingAnchor),
-            listStack.trailingAnchor.constraint(equalTo: listCard.trailingAnchor),
-            listStack.bottomAnchor.constraint(equalTo: listCard.bottomAnchor),
+            listStack.topAnchor.constraint(equalTo: listCard.contentContainer.topAnchor, constant: 2),
+            listStack.leadingAnchor.constraint(equalTo: listCard.contentContainer.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: listCard.contentContainer.trailingAnchor),
+            listStack.bottomAnchor.constraint(equalTo: listCard.contentContainer.bottomAnchor, constant: -2),
         ])
-
-        let stocks = MarketService.shared.hotStocksCatalog
-        for (i, q) in stocks.enumerated() {
-            let r = MarketQuoteRowView(quote: q, showDivider: i < stocks.count - 1)
-            r.onTap = { [weak self] in
-                self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
-            }
-            listStack.addArrangedSubview(r)
-        }
         stack.addArrangedSubview(listCard)
+
+        refreshInflowColors()
+        renderList()
+
+        // 异步刷新基金列表净值
+        MarketService.shared.fetchLiveQuotes(for: liveFunds) { [weak self] updated in
+            guard let self, !updated.isEmpty else { return }
+            self.liveFunds = updated
+            if self.selectedTab == 0 {
+                self.renderList()
+            }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            heroCard.refreshChrome()
+            listCard.refreshChrome()
+            refreshInflowColors()
+            renderList()
+        }
+    }
+
+    private func refreshInflowColors() {
+        let color = FundSurfaceTheme.changeColor(for: sector.mainNetInflowYi)
+        inflowLabel.textColor = color
+        inflowPill.backgroundColor = color.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.20 : 0.11)
+    }
+
+    private func renderList() {
+        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if selectedTab == 0 {
+            let keywords = Array(sector.name.prefix(2))
+            let sorted = liveFunds.sorted { lhs, rhs in
+                let lm = keywords.allSatisfy { lhs.name.contains($0) } || lhs.name.contains(sector.leadStockName)
+                let rm = keywords.allSatisfy { rhs.name.contains($0) } || rhs.name.contains(sector.leadStockName)
+                if lm != rm { return lm && !rm }
+                return lhs.changePercent > rhs.changePercent
+            }
+            for (i, q) in sorted.enumerated() {
+                let navText = q.price > 0 ? String(format: "%.4f", q.price) : "--"
+                let r = FundModernQuoteRowView(
+                    title: q.name,
+                    subtitle: q.code,
+                    seed: q.id,
+                    navText: navText,
+                    changeText: MarketTheme.formatPercent(q.changePercent),
+                    changeValue: q.changePercent,
+                    badgeStyle: .solid,
+                    showSparkline: true,
+                    showDivider: i < sorted.count - 1
+                )
+                r.onTap = { [weak self] in
+                    MarketStore.shared.recordFundBrowse(q)
+                    self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: q), animated: true)
+                }
+                listStack.addArrangedSubview(r)
+            }
+        } else {
+            let stocks = MarketService.shared.hotStocksCatalog
+            for (i, q) in stocks.enumerated() {
+                let priceText = q.price > 0 ? String(format: "%.2f", q.price) : "--"
+                let r = FundModernQuoteRowView(
+                    title: q.name,
+                    subtitle: q.code,
+                    seed: q.id,
+                    navText: priceText,
+                    changeText: MarketTheme.formatPercent(q.changePercent),
+                    changeValue: q.changePercent,
+                    badgeStyle: .solid,
+                    showSparkline: true,
+                    showDivider: i < stocks.count - 1
+                )
+                r.onTap = { [weak self] in
+                    self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
+                }
+                listStack.addArrangedSubview(r)
+            }
+        }
     }
 }
 

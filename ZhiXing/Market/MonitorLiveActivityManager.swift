@@ -118,14 +118,14 @@ final class MonitorLiveActivityManager {
         #endif
     }
 
-    /// 判断盯盘标的是否正处于交易开盘时段（严格按实时时钟与各交易所本地时区/节假日计算，不依赖可能过期的 customStatusText 缓存）
+    /// 判断盯盘标的是否正处于交易开盘时段（严格按实时时钟与各交易所本地时区/节假日/顺延补休/半日市计算，不依赖可能过期的 customStatusText 缓存）
     private func isMarketCurrentlyOpen(for quote: MarketQuote) -> Bool {
-        if quote.isSuspendedNow || quote.region.isMarketHoliday() { return false }
+        let now = Date()
+        if quote.isSuspendedNow || quote.isHolidayNow(now: now) { return false }
         if let st = quote.customStatusText, st.contains("停牌") {
             return false
         }
 
-        let now = Date()
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let comps = cal.dateComponents([.weekday, .hour, .minute], from: now)
@@ -137,17 +137,8 @@ final class MonitorLiveActivityManager {
         if let sched = quote.globalIndexSchedule {
             var localCal = Calendar(identifier: .gregorian)
             localCal.timeZone = TimeZone(identifier: sched.tzIdentifier) ?? .current
-            let lc = localCal.dateComponents([.month, .day, .weekday, .hour, .minute], from: now)
-            let lm = lc.month ?? 1
-            let ld = lc.day ?? 1
+            let lc = localCal.dateComponents([.weekday, .hour, .minute], from: now)
             let isJapan = quote.region == .jp || sched.tzIdentifier == "Asia/Tokyo"
-            // 元旦全球休市；欧美/港/韩圣诞节(12/25)与节礼日(12/26)休市，日本圣诞节正常开市
-            if lm == 1 && ld == 1 {
-                return false
-            }
-            if !isJapan && lm == 12 && (ld == 25 || ld == 26) {
-                return false
-            }
             let lwd = lc.weekday ?? 2
             guard lwd >= 2, lwd <= 6 else { return false }
             let lmins = (lc.hour ?? 0) * 60 + (lc.minute ?? 0)
@@ -159,7 +150,8 @@ final class MonitorLiveActivityManager {
                 let p = hm.split(separator: ":").compactMap { Int($0) }
                 return p.count == 2 ? p[0] * 60 + p[1] : 0
             }
-            return lmins >= parseHM(sched.startHM) && lmins <= parseHM(sched.endHM)
+            let effectiveEnd = MarketRegion.exchangeEarlyCloseMinutes(tzIdentifier: sched.tzIdentifier, now: now) ?? parseHM(sched.endHM)
+            return lmins >= parseHM(sched.startHM) && lmins <= effectiveEnd
         }
 
         if quote.isUSFuture || quote.kind == .commodity || quote.region == .commodity {

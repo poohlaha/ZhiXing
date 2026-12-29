@@ -1826,7 +1826,7 @@ final class MarketStockWatchlistViewController: UIViewController {
             spark.isDashedPlaceholder = hideCurve
             spark.prevClose = q.prevClose > 0 ? q.prevClose : nil
             spark.showAreaFill = true
-            if q.isSuspendedNow || isCallAuction {
+            if q.isSuspendedNow || isCallAuction || q.isHolidayNow() {
                 spark.progressRatio = 1.0
             } else if let sched = q.globalIndexSchedule, let tz = TimeZone(identifier: sched.tzIdentifier) {
                 var cal = Calendar(identifier: .gregorian)
@@ -1835,24 +1835,36 @@ final class MarketStockWatchlistViewController: UIViewController {
                 let wd = comps.weekday ?? 2
                 let p = sched.startHM.split(separator: ":").compactMap { Int($0) }
                 let startMin = p.count == 2 ? (p[0] * 60 + p[1]) : 540
+                let effectiveSlots: Int = {
+                    if let earlyClose = MarketRegion.exchangeEarlyCloseMinutes(tzIdentifier: sched.tzIdentifier) {
+                        return max(60, earlyClose - startMin)
+                    }
+                    return sched.slots
+                }()
                 let curMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-                if wd >= 2, wd <= 6, curMin >= startMin, curMin < startMin + sched.slots {
-                    spark.progressRatio = max(0.05, min(1.0, CGFloat(curMin - startMin + 1) / CGFloat(sched.slots)))
+                if wd >= 2, wd <= 6, curMin >= startMin, curMin < startMin + effectiveSlots {
+                    spark.progressRatio = max(0.05, min(1.0, CGFloat(curMin - startMin + 1) / CGFloat(effectiveSlots)))
                 } else {
                     spark.progressRatio = 1.0
                 }
             } else if q.isUSFuture {
-                // 股指期货（NQ00Y/ES00Y/YM00Y）：按美东夜盘 20:00–04:00 实时进度计算，与详情页曲线比例对齐（图3/图4）
-                var etCal = Calendar(identifier: .gregorian)
-                etCal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
-                let ec = etCal.dateComponents([.hour, .minute], from: Date())
-                let em = (ec.hour ?? 0) * 60 + (ec.minute ?? 0)
-                if em >= 1200 {
-                    spark.progressRatio = max(0.08, min(1.0, CGFloat(em - 1200 + 1) / 480.0))
-                } else if em < 240 {
-                    spark.progressRatio = max(0.08, min(1.0, CGFloat(em + 240 + 1) / 480.0))
-                } else {
+                // 美股指期货（NQ00Y/ES00Y/YM00Y）：完整覆盖美东 23 小时四盘段（盘前/盘中/盘后/夜盘），与详情页曲线比例严格对齐
+                let now = Date()
+                if USMarketSession.isWeekend(now: now) || MarketRegion.us.isMarketHoliday(now: now) {
                     spark.progressRatio = 1.0
+                } else {
+                    let em = USMarketSession.currentETMinutes(now: now)
+                    if em >= 240, em < 570 {
+                        spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 240 + 1) / 330.0)) // 盘前 04:00~09:30
+                    } else if em >= 570, em < 960 {
+                        spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 570 + 1) / 390.0)) // 盘中 09:30~16:00
+                    } else if em >= 960, em < 1200 {
+                        spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 960 + 1) / 240.0)) // 盘后 16:00~20:00
+                    } else if em >= 1200 {
+                        spark.progressRatio = max(0.05, min(1.0, CGFloat(em - 1200 + 1) / 480.0)) // 夜盘 20:00~24:00
+                    } else {
+                        spark.progressRatio = max(0.05, min(1.0, CGFloat(em + 240 + 1) / 480.0)) // 夜盘 00:00~04:00
+                    }
                 }
             } else if q.region == .us, !q.region.isMarketHoliday() {
                 // 美股按当前美东实时盘段（盘前 04:00~09:30 / 盘中 09:30~16:00 / 盘后 16:00~20:00）真实已过时间计算进度，与详情页对齐

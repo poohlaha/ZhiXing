@@ -474,6 +474,11 @@ final class MarketSearchViewController: UIViewController {
     private let discoveryScrollView = UIScrollView()
     private let discoveryStack = UIStackView()
 
+    // 大家都在搜区
+    private let hotSearchSection = UIView()
+    private let hotChipsContainer = UIView()
+    private var hotChipsHeightConstraint: NSLayoutConstraint?
+
     // 搜索历史区
     private let historySection = UIView()
     private let historyChipsContainer = UIView()
@@ -527,6 +532,7 @@ final class MarketSearchViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutHotChips()
         layoutHistoryChips()
     }
 
@@ -566,6 +572,10 @@ final class MarketSearchViewController: UIViewController {
             discoveryStack.bottomAnchor.constraint(equalTo: discoveryScrollView.contentLayoutGuide.bottomAnchor, constant: -24),
         ])
 
+        // 0. 大家都在搜
+        setupHotSearchSection()
+        discoveryStack.addArrangedSubview(hotSearchSection)
+
         // 1. 搜索历史
         setupHistorySection()
         discoveryStack.addArrangedSubview(historySection)
@@ -588,6 +598,106 @@ final class MarketSearchViewController: UIViewController {
             boardsStack.heightAnchor.constraint(equalTo: boardsScrollView.frameLayoutGuide.heightAnchor),
         ])
         discoveryStack.addArrangedSubview(boardsScrollView)
+    }
+
+    private func setupHotSearchSection() {
+        let titleLbl = UILabel()
+        titleLbl.text = "大家都在搜"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .bold)
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        hotChipsContainer.translatesAutoresizingMaskIntoConstraints = false
+        let hConstraint = hotChipsContainer.heightAnchor.constraint(equalToConstant: 32)
+        hotChipsHeightConstraint = hConstraint
+
+        hotSearchSection.addSubview(titleLbl)
+        hotSearchSection.addSubview(hotChipsContainer)
+        NSLayoutConstraint.activate([
+            titleLbl.topAnchor.constraint(equalTo: hotSearchSection.topAnchor),
+            titleLbl.leadingAnchor.constraint(equalTo: hotSearchSection.leadingAnchor, constant: 16),
+            titleLbl.trailingAnchor.constraint(equalTo: hotSearchSection.trailingAnchor, constant: -16),
+
+            hotChipsContainer.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 10),
+            hotChipsContainer.leadingAnchor.constraint(equalTo: hotSearchSection.leadingAnchor, constant: 16),
+            hotChipsContainer.trailingAnchor.constraint(equalTo: hotSearchSection.trailingAnchor, constant: -16),
+            hotChipsContainer.bottomAnchor.constraint(equalTo: hotSearchSection.bottomAnchor),
+            hConstraint,
+        ])
+        rebuildHotSearchChips()
+    }
+
+    private func rebuildHotSearchChips() {
+        hotChipsContainer.subviews.forEach { $0.removeFromSuperview() }
+        let items: [(title: String, isHot: Bool)] = [
+            ("英伟达", true),
+            ("纳指100", true),
+            ("台积电", false),
+            ("贵州茅台", false),
+            ("SK海力士", false),
+            ("黄金ETF", false),
+        ]
+        for item in items {
+            let chip = UIControl()
+            chip.backgroundColor = MarketTheme.cardBackground
+            chip.layer.cornerRadius = 15
+            chip.layer.borderWidth = 0.8
+            chip.layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
+
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.alignment = .center
+            stack.spacing = 4
+            stack.isUserInteractionEnabled = false
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            if item.isHot {
+                let flame = UIImageView(image: UIImage(
+                    systemName: "flame.fill",
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+                ))
+                flame.tintColor = UIColor(red: 0.96, green: 0.42, blue: 0.28, alpha: 1)
+                stack.addArrangedSubview(flame)
+            }
+            let lbl = UILabel()
+            lbl.text = item.title
+            lbl.font = .systemFont(ofSize: 12.5, weight: .medium)
+            lbl.textColor = .label
+            stack.addArrangedSubview(lbl)
+            chip.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 12),
+                stack.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -12),
+                stack.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+            ])
+            chip.addAction(UIAction { [weak self] _ in
+                self?.searchBar.text = item.title
+                self?.performSearch(item.title)
+            }, for: .touchUpInside)
+            hotChipsContainer.addSubview(chip)
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        layoutHotChips()
+    }
+
+    private func layoutHotChips() {
+        let maxWidth = hotChipsContainer.bounds.width
+        guard maxWidth > 0, !hotChipsContainer.subviews.isEmpty else { return }
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        let hGap: CGFloat = 8
+        let vGap: CGFloat = 8
+        let rowHeight: CGFloat = 30
+        for sub in hotChipsContainer.subviews {
+            let size = sub.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            let w = min(ceil(size.width), maxWidth)
+            if x > 0, x + w > maxWidth {
+                x = 0
+                y += rowHeight + vGap
+            }
+            sub.frame = CGRect(x: x, y: y, width: w, height: rowHeight)
+            x += w + hGap
+        }
+        hotChipsHeightConstraint?.constant = y + rowHeight
     }
 
     private func setupHistorySection() {

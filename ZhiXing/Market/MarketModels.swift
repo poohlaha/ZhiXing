@@ -323,9 +323,19 @@ enum MarketRegion: String, Codable {
             return (m == 5 && d == 1) || (m == 7 && d == 1) || (m == 10 && d == 1)
                 || (m == 12 && (d == 25 || d == 26))
         case .us, .commodity:
-            // 美股/CME 期货：独立日(7/4)、圣诞节(12/25)、平安夜提前休市后(美东12/24 13:00后)
+            // 美股/CME 期货：独立日(7/4 顺延补休)、圣诞节(12/25 顺延补休)、平安夜提前休市后(美东12/24 13:00后)
+            let y = c.year ?? 2026
             let hmMin = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-            if (m == 7 && d == 4) || (m == 12 && d == 25) || (m == 12 && d == 24 && hmMin >= 13 * 60) {
+            if MarketRegion.isObservedFixedHoliday(month: 7, day: 4, year: y, currentMonth: m, currentDay: d, tz: tz) {
+                return true
+            }
+            if MarketRegion.isObservedFixedHoliday(month: 12, day: 25, year: y, currentMonth: m, currentDay: d, tz: tz) {
+                return true
+            }
+            if m == 1 && (d == 2 || d == 3) && MarketRegion.isObservedFixedHoliday(month: 1, day: 1, year: y, currentMonth: m, currentDay: d, tz: tz) {
+                return true
+            }
+            if m == 12 && d == 24 && hmMin >= 13 * 60 {
                 return true
             }
             if self == .commodity {
@@ -345,6 +355,78 @@ enum MarketRegion: String, Codable {
             // A股：劳动节(5/1)、国庆(10/1~10/3)
             return (m == 5 && d == 1) || (m == 10 && d >= 1 && d <= 3)
         }
+    }
+
+    /// 固定日期节假日落周六/周日时顺延补休（周六 -> 周五，周日 -> 周一，用于美股等）
+    static func isObservedFixedHoliday(month: Int, day: Int, year: Int, currentMonth: Int, currentDay: Int, tz: TimeZone) -> Bool {
+        if currentMonth == month && currentDay == day { return true }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        guard let date = cal.date(from: DateComponents(year: year, month: month, day: day)) else { return false }
+        let wd = cal.component(.weekday, from: date)
+        let observedDate: Date?
+        if wd == 7 {
+            observedDate = cal.date(byAdding: .day, value: -1, to: date) // 周六 -> 周五
+        } else if wd == 1 {
+            observedDate = cal.date(byAdding: .day, value: 1, to: date) // 周日 -> 周一
+        } else {
+            observedDate = nil
+        }
+        guard let observedDate else { return false }
+        let oc = cal.dateComponents([.month, .day], from: observedDate)
+        return oc.month == currentMonth && oc.day == currentDay
+    }
+
+    /// 英国伦交所（LSE）法定圣诞/节礼日/元旦顺延补休（周六/周日顺延至下周一/周二）
+    /// 例：2026-12-26 节礼日为周六 -> 2026-12-28 周一补休全天闭市
+    static func isUKBankHoliday(now: Date = Date()) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        let tz = TimeZone(identifier: "Europe/London") ?? .current
+        cal.timeZone = tz
+        let c = cal.dateComponents([.year, .month, .day], from: now)
+        guard let y = c.year, let m = c.month, let d = c.day else { return false }
+
+        // 元旦（落周六/周日顺延至下周一）
+        if let ny = cal.date(from: DateComponents(year: y, month: 1, day: 1)) {
+            let wd = cal.component(.weekday, from: ny)
+            let observedDay = wd == 7 ? 3 : (wd == 1 ? 2 : 1)
+            if m == 1 && (d == 1 || d == observedDay) { return true }
+        }
+
+        // 圣诞节(12/25) & 节礼日(12/26) 顺延规则
+        if m == 12, let xmas = cal.date(from: DateComponents(year: y, month: 12, day: 25)) {
+            let w25 = cal.component(.weekday, from: xmas) // 1=Sun, 6=Fri, 7=Sat
+            switch w25 {
+            case 7: // 12/25 周六, 12/26 周日 -> 12/27 周一 & 12/28 周二补休
+                return d == 25 || d == 26 || d == 27 || d == 28
+            case 1: // 12/25 周日, 12/26 周一 -> 12/26 & 12/27 周二补休
+                return d == 25 || d == 26 || d == 27
+            case 6: // 12/25 周五, 12/26 周六 -> 12/25 & 12/28 周一补休（如 2026 年）
+                return d == 25 || d == 26 || d == 28
+            default:
+                return d == 25 || d == 26
+            }
+        }
+        return false
+    }
+
+    /// 交易所半日市提前收盘本地分钟数（伦敦平安夜/跨年 12:30，美股平安夜 13:00）
+    static func exchangeEarlyCloseMinutes(tzIdentifier: String, now: Date = Date()) -> Int? {
+        var cal = Calendar(identifier: .gregorian)
+        guard let tz = TimeZone(identifier: tzIdentifier) else { return nil }
+        cal.timeZone = tz
+        let c = cal.dateComponents([.month, .day, .weekday], from: now)
+        let m = c.month ?? 1
+        let d = c.day ?? 1
+        let wd = c.weekday ?? 2
+        guard wd >= 2, wd <= 6 else { return nil }
+        if tzIdentifier == "Europe/London" && ((m == 12 && d == 24) || (m == 12 && d == 31)) {
+            return 12 * 60 + 30
+        }
+        if tzIdentifier == "America/New_York" && (m == 12 && d == 24) {
+            return 13 * 60
+        }
+        return nil
     }
 
     /// 当日是否仍处于盘中交易日时段（含午间休市，仅收盘后返回 false），用于控制分时图横轴按全天槽位比例绘制，避免午休时把上午半天拉满整条曲线
@@ -1287,6 +1369,34 @@ enum USMarketSession: String, CaseIterable {
 }
 
 extension MarketQuote {
+    /// 判断该标的是否处于法定休市日（统一处理英国/欧美圣诞与节礼日周末顺延补休，避免将英国富时100等误当普通外盘或工作日）
+    func isHolidayNow(now: Date = Date()) -> Bool {
+        if let sched = globalIndexSchedule {
+            if sched.tzIdentifier == "Europe/London" {
+                return MarketRegion.isUKBankHoliday(now: now)
+            }
+            var localCal = Calendar(identifier: .gregorian)
+            localCal.timeZone = TimeZone(identifier: sched.tzIdentifier) ?? .current
+            let lc = localCal.dateComponents([.month, .day], from: now)
+            let lm = lc.month ?? 1
+            let ld = lc.day ?? 1
+            if lm == 1 && ld == 1 { return true }
+            if sched.tzIdentifier == "Europe/Berlin" || sched.tzIdentifier == "Europe/Paris" {
+                return lm == 12 && (ld == 24 || ld == 25 || ld == 26 || ld == 31)
+            }
+            if sched.tzIdentifier == "Asia/Tokyo" {
+                return MarketRegion.jp.isMarketHoliday(now: now)
+            }
+            if sched.tzIdentifier == "Asia/Seoul" {
+                return MarketRegion.kr.isMarketHoliday(now: now)
+            }
+            if sched.tzIdentifier == "America/New_York" {
+                return MarketRegion.us.isMarketHoliday(now: now)
+            }
+        }
+        return region.isMarketHoliday(now: now)
+    }
+
     /// 是否为美股指期货（23 小时连续交易，支持夜盘/全时段分时）
     var isUSFuture: Bool {
         let upper = code.uppercased()

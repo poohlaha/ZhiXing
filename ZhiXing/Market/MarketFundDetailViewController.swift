@@ -1076,7 +1076,7 @@ final class MarketFundDetailViewController: UIViewController {
             FundCompareResultViewController.presentMetricInfoSheet(
                 on: self.view,
                 title: "涨跌估算",
-                message: "主动或持仓型基金：依据最新披露的前十大重仓股权重与实时涨跌幅加权计算，即 ∑(股票涨跌 × 权重) / ∑权重。\n\n指数或 QDII 基金：优先取跟踪指数实时涨跌幅；海外 QDII 人民币份额会进一步叠加对应外汇汇率涨跌：(1 + 指数涨跌) × (1 + 汇率涨跌) - 1。\n\n估算结果仅供参考，实际收益请以基金公司官方公布的净值为准。"
+                message: "主动或持仓型基金：依据前十大重仓股权重与实时涨跌幅加权，并按最新总股票仓位（GP）折算：∑(股票涨跌 × 权重) / ∑权重 × 股票仓位系数。\n\nETF 联接 / FOF 基金：按所持场内 ETF 实时涨跌幅加权 × 最新基金持仓占比（JJ）折算，剔除现金仓位影响。\n\n指数或 QDII 基金：优先取跟踪指数涨跌 × 实际股票仓位系数（无仓位默认 95%）；海外 QDII 人民币份额进一步叠加汇率：(1 + 指数涨跌 × 仓位) × (1 + 汇率涨跌) - 1。\n\n估算结果仅供参考，实际收益请以基金公司官方公布的净值为准。"
             )
         }, for: .touchUpInside)
         let estTitleWrap = UIStackView(arrangedSubviews: [estTitle, estInfoBtn])
@@ -1122,7 +1122,9 @@ final class MarketFundDetailViewController: UIViewController {
                         estNavLbl.text = estNav.map { String(format: "(%.4f)", $0) } ?? ""
                         estTimeLbl.text = estTime ?? ""
                     } else if let sq = self.bundle.relatedSectorQuote, sq.price > 0 || sq.changePercent != 0 {
-                        let pct = sq.changePercent
+                        let name = self.bundle.quote.name
+                        let factor: Double = (name.contains("指数") || name.contains("联接") || name.contains("ETF")) ? 0.95 : 1.0
+                        let pct = sq.changePercent * factor
                         let nav = self.bundle.quote.price > 0 ? self.bundle.quote.price * (1.0 + pct / 100.0) : 0
                         estPctLbl.text = MarketTheme.formatPercent(pct)
                         estPctLbl.textColor = MarketTheme.changeColor(for: pct)
@@ -2588,9 +2590,13 @@ final class MarketFundDetailViewController: UIViewController {
         } else if !hasFunds, let stocks = latestQ?.stocks, !stocks.isEmpty {
             let totalPct = stocks.prefix(10).reduce(0.0) { $0 + $1.weightPct }
             let sumLbl = UILabel()
-            sumLbl.text = String(format: "前%d大重仓股占比%.2f%%", min(10, stocks.count), totalPct)
+            sumLbl.text = String(format: "前%d大重仓股占比 %.2f%%", min(10, stocks.count), totalPct)
             sumLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
             sumLbl.textColor = .label
+            sumLbl.adjustsFontSizeToFitWidth = true
+            sumLbl.minimumScaleFactor = 0.80
+            sumLbl.lineBreakMode = .byTruncatingTail
+            sumLbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let concTag = UILabel()
             concTag.text = totalPct >= 40 ? " 持股集中度较高 " : (totalPct >= 25 ? " 持股集中度适中 " : " 持股较分散 ")
             concTag.font = .systemFont(ofSize: 10.5, weight: .regular)
@@ -2598,10 +2604,12 @@ final class MarketFundDetailViewController: UIViewController {
             concTag.backgroundColor = MarketTheme.primarySoftBackground
             concTag.layer.cornerRadius = 4
             concTag.clipsToBounds = true
+            concTag.setContentHuggingPriority(.required, for: .horizontal)
+            concTag.setContentCompressionResistancePriority(.required, for: .horizontal)
             let sumRow = UIStackView(arrangedSubviews: [sumLbl, concTag, UIView()])
             sumRow.axis = .horizontal
             sumRow.alignment = .center
-            sumRow.spacing = 6
+            sumRow.spacing = 8
             boxInner.addArrangedSubview(sumRow)
         }
 
@@ -2696,7 +2704,7 @@ final class MarketFundDetailViewController: UIViewController {
         let display = holdingsExpanded ? all : Array(all.prefix(4))
         for item in display {
             let row = FundHoldingStockRowView(item: item)
-            if item.quote.price > 0 {
+            if !item.quote.code.isEmpty {
                 row.onTap = { [weak self] in
                     self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: item.quote), animated: true)
                 }

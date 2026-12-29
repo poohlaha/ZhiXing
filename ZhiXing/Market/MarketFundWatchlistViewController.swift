@@ -330,7 +330,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
         let toolsRow = UIStackView(arrangedSubviews: [
             makeQuickToolBtn(icon: "doc.text", title: "基金动态", action: #selector(openDynamics)),
-            makeQuickToolBtn(icon: "arrow.left.arrow.right.square", title: "基金对比", action: #selector(openCompare)),
+            makeQuickToolBtn(customImage: FundSurfaceTheme.makePKCompareIcon(size: CGSize(width: 19, height: 17), strokeWidth: 1.35), title: "基金对比", action: #selector(openCompare)),
             makeQuickToolBtn(icon: "bell", title: "提醒服务", action: #selector(openReminderHub)),
         ])
         toolsRow.axis = .horizontal
@@ -434,9 +434,12 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         ])
     }
 
-    private func makeQuickToolBtn(icon: String, title: String, action: Selector) -> UIButton {
+    private func makeQuickToolBtn(icon: String? = nil, customImage: UIImage? = nil, title: String, action: Selector) -> UIButton {
         let b = UIButton(type: .system)
-        b.setImage(UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .regular)), for: .normal)
+        let img = customImage ?? icon.flatMap {
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .regular))
+        }
+        b.setImage(img, for: .normal)
         b.setTitle(" \(title)", for: .normal)
         b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .regular)
         b.tintColor = MarketTheme.primaryColor
@@ -700,7 +703,12 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         }
 
         let g = DispatchGroup()
-        var stocks: [(secid: String, weight: Double)] = []
+        let estLock = NSLock()
+        // 1. 解析 FundMNInverstPosition 持仓股票、ETF 联接/FOF 标的（含权重）与资产配置（GP=股票仓位, JJ=基金仓位）
+        var stocksRaw: [[String: Any]] = []
+        var linkedETFs: [(code: String, weightPct: Double?)] = []
+        var assetStockPct: Double?
+        var assetFundPct: Double?
         var indexCode: String?
 
         if let posURL {
@@ -709,89 +717,323 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                 defer { g.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let datas = root["Datas"] as? [String: Any],
-                      let list = datas["fundStocks"] as? [[String: Any]]
+                      let datas = root["Datas"] as? [String: Any]
                 else { return }
-                for item in list {
-                    guard let gpdm = item["GPDM"] as? String, !gpdm.isEmpty,
-                          let w = Double("\(item["JZBL"] ?? "")"), w > 0
-                    else { continue }
-                    let mkt = "\(item["NEWTEXCH"] ?? "")"
-                    let secid: String
-                    if !mkt.isEmpty, Int(mkt) != nil {
-                        secid = "\(mkt).\(gpdm)"
-                    } else if gpdm.count == 5 {
-                        secid = "116.\(gpdm)"
-                    } else if gpdm.hasPrefix("6") {
-                        secid = "1.\(gpdm)"
-                    } else if gpdm.hasPrefix("0") || gpdm.hasPrefix("3") {
-                        secid = "0.\(gpdm)"
-                    } else {
-                        secid = "105.\(gpdm)"
+                estLock.lock()
+                defer { estLock.unlock() }
+                if let list = datas["fundStocks"] as? [[String: Any]] {
+                    stocksRaw = list
+                }
+                if let fofs = datas["fundfofs"] as? [[String: Any]], !fofs.isEmpty {
+                    var parsedETFs: [(code: String, weightPct: Double?)] = []
+                    for f in fofs {
+                        guard let fc = (f["FCODE"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              fc.count == 6,
+                              fc.hasPrefix("51") || fc.hasPrefix("56") || fc.hasPrefix("58") || fc.hasPrefix("15")
+                        else { continue }
+                        let w = Double("\(f["JZBL"] ?? "")")
+                        parsedETFs.append((fc, (w ?? 0) > 0 ? w : nil))
                     }
-                    stocks.append((secid, w))
+                    if !parsedETFs.isEmpty {
+                        linkedETFs = parsedETFs
+                    }
+                }
+                if linkedETFs.isEmpty,
+                   let etf = datas["ETFCODE"] as? String,
+                   !etf.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    let etfCode = etf.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let w = Double("\(datas["JZBL"] ?? "")")
+                    linkedETFs = [(etfCode, (w ?? 0) > 0 ? w : nil)]
                 }
             }.resume()
         }
 
-        if let detailURL {
+        // 并发读取最新资产配置（GP=股票总占比, JJ=基金总占比），确保主动/指数/ETF联接/FOF 均按真实仓位折算
+        if !name.contains("货币"),
+           let allocURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNAssetAllocationNew?FCODE=\(code)&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0")
+        {
             g.enter()
-            URLSession.shared.dataTask(with: makeReq(detailURL)) { data, _, _ in
+            URLSession.shared.dataTask(with: makeReq(allocURL)) { data, _, _ in
                 defer { g.leave() }
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let datas = root["Datas"] as? [String: Any],
-                      let idx = datas["INDEXCODE"] as? String, !idx.isEmpty
+                      let arr = root["Datas"] as? [[String: Any]],
+                      let first = arr.first
                 else { return }
-                indexCode = idx
+                let gp = Double("\(first["GP"] ?? "")")
+                let jj = Double("\(first["JJ"] ?? "")")
+                estLock.lock()
+                if let gp, gp >= 0 { assetStockPct = gp }
+                if let jj, jj >= 0 { assetFundPct = jj }
+                estLock.unlock()
             }.resume()
         }
 
-        g.notify(queue: .global(qos: .userInitiated)) {
-            if !stocks.isEmpty {
-                let secids = stocks.map(\.secid).joined(separator: ",")
-                let weightMap = Dictionary(stocks.map { ($0.secid, $0.weight) }, uniquingKeysWith: { a, _ in a })
-                if let u = URL(string: "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=\(secids)&fields=f3,f12,f13") {
-                    URLSession.shared.dataTask(with: makeReq(u)) { data, _, _ in
+            if let detailURL {
+                g.enter()
+                URLSession.shared.dataTask(with: makeReq(detailURL)) { data, _, _ in
+                    defer { g.leave() }
+                    guard let data,
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let datas = root["Datas"] as? [String: Any],
+                          let idx = datas["INDEXCODE"] as? String, !idx.isEmpty
+                    else { return }
+                    indexCode = idx
+                }.resume()
+            }
+
+            g.notify(queue: .global(qos: .userInitiated)) {
+                let upperIdx = (indexCode ?? "").uppercased()
+                let isQDII = name.uppercased().contains("QDII")
+                let isPassiveIndex = name.contains("指数") || name.contains("ETF") || name.contains("联接") || name.contains("等权")
+
+                // 天天基金官方盘中估值兜底（国内混合/指数/ETF联接/部分债基）
+                let fetchFundGZFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                    guard let url = URL(string: "https://fundgz.1234567.com.cn/js/\(code).js") else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+                    req.setValue("https://fund.eastmoney.com/", forHTTPHeaderField: "Referer")
+                    URLSession.shared.dataTask(with: req) { data, _, _ in
                         guard let data,
-                              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                              let dataObj = root["data"] as? [String: Any],
-                              let diff = dataObj["diff"] as? [[String: Any]]
+                              let text = String(data: data, encoding: .utf8),
+                              let l = text.firstIndex(of: "{"),
+                              let r = text.lastIndex(of: "}"),
+                              let jsonData = String(text[l ... r]).data(using: .utf8),
+                              let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                              let pctStr = obj["gszzl"] as? String,
+                              let pct = Double(pctStr)
                         else {
-                            fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, timeText: timeText, completion: completion)
+                            done(nil, nil, nil)
+                            return
+                        }
+                        let gsz = (obj["gsz"] as? String).flatMap(Double.init)
+                        let estNav = (gsz ?? 0) > 0 ? gsz : ((nav ?? 0) > 0 ? nav! * (1.0 + pct / 100.0) : nil)
+                        let gzTime = (obj["gztime"] as? String).map { $0.count >= 10 ? String($0.suffix(from: $0.index($0.startIndex, offsetBy: 5)).prefix(5)) : timeText } ?? timeText
+                        done(pct, estNav, gzTime)
+                    }.resume()
+                }
+
+                // 联接基金 / FOF 按所持有全部场内 ETF 实时涨跌 × 实际基金持仓占比加权折算
+                // - 单一 ETF 联接（如 014520）：ETF 涨跌 × JJ（94.43%）
+                // - 多只 ETF 的 FOF：∑(ETF_i 涨跌 × w_i) / ∑w_i × min(1, max(JJ, ∑w_i)/100)
+                let fetchLinkedETFFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                    guard !linkedETFs.isEmpty else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    let quotes: [MarketQuote] = linkedETFs.map { entry in
+                        let isSH = entry.code.hasPrefix("5") || entry.code.hasPrefix("6")
+                        return MarketQuote(
+                            id: isSH ? "sh\(entry.code)" : "sz\(entry.code)",
+                            code: entry.code, name: entry.code, shortName: entry.code,
+                            kind: .stock, region: isSH ? .cnSH : .cnSZ,
+                            price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0,
+                            volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+                        )
+                    }
+                    let weightByCode = Dictionary(linkedETFs.map { ($0.code, $0.weightPct) }, uniquingKeysWith: { first, _ in first })
+                    MarketService.shared.fetchLiveQuotes(for: quotes) { updated in
+                        let liveItems = updated.filter { $0.price > 0 || abs($0.changePercent) > 0.0001 }
+                        guard !liveItems.isEmpty else {
+                            done(nil, nil, nil)
+                            return
+                        }
+                        if linkedETFs.count == 1, let single = liveItems.first {
+                            let weightFactor: Double = {
+                                if let w = linkedETFs[0].weightPct, w > 0, w <= 105 { return w / 100.0 }
+                                if let jj = assetFundPct, jj > 0, jj <= 105 { return jj / 100.0 }
+                                return name.contains("联接") ? 0.95 : 1.0
+                            }()
+                            let estPct = single.changePercent * weightFactor
+                            let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
+                            done(estPct, estNav, timeText)
                             return
                         }
                         var wSum = 0.0
                         var pSum = 0.0
-                        for row in diff {
-                            guard let f12 = row["f12"] as? String else { continue }
-                            let mkt = "\(row["f13"] ?? "")"
-                            let key = "\(mkt).\(f12)"
-                            guard let w = weightMap[key], let pct = Double("\(row["f3"] ?? "")") else { continue }
+                        for live in liveItems {
+                            guard let w = weightByCode[live.code] ?? nil, w > 0 else { continue }
                             wSum += w
-                            pSum += pct * w
+                            pSum += live.changePercent * w
                         }
-                        if wSum > 0 {
-                            let estPct = pSum / wSum
+                        guard wSum >= 20.0 else {
+                            done(nil, nil, nil)
+                            return
+                        }
+                        let basketPct = pSum / wSum
+                        let fundRatio: Double = {
+                            if let jj = assetFundPct, jj > 0 {
+                                return min(1.0, max(jj, wSum) / 100.0)
+                            }
+                            return min(1.0, wSum / 100.0)
+                        }()
+                        let estPct = basketPct * fundRatio
+                        let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
+                        done(estPct, estNav, timeText)
+                    }
+                }
+
+                // 复用三通道重仓股解析器（支持 A股/北交/港股/美股ADR/韩股/台股）
+                // 并按真实股票总仓位 GP 折算：∑(pct_i × w_i) / ∑w_i × min(1, max(GP, ∑w_i) / 100)
+                // 避免 50% 股票 + 50% 现金的混合基金被按 100% 满仓高估
+                let computeTopHoldings: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                    guard !stocksRaw.isEmpty else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw)
+                    var wSum = 0.0
+                    var pSum = 0.0
+                    for h in resolved where h.quote.price > 0 || abs(h.quote.changePercent) > 0.0001 {
+                        guard h.weightPct > 0 else { continue }
+                        wSum += h.weightPct
+                        pSum += h.quote.changePercent * h.weightPct
+                    }
+                    // 等权重/宽基指数前十大权重合计不足 30% 时严禁归一化代表全基金（如 008401 合计仅 ~2.5%）
+                    guard wSum >= 30.0 else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    let equitySleevePct = pSum / wSum
+                    let exposureFactor: Double = {
+                        if let gp = assetStockPct, gp > 0 {
+                            return min(1.0, max(gp, wSum) / 100.0)
+                        }
+                        return 1.0
+                    }()
+                    let stockPct = equitySleevePct * exposureFactor
+                    if isQDII && !name.contains("美元") {
+                        fetchYahooDailyPctForEstimate(symbol: "USDCNY=X") { fxPct in
+                            let fx = fxPct ?? 0
+                            let estPct = ((1.0 + stockPct / 100.0) * (1.0 + fx / 100.0) - 1.0) * 100.0
                             let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
-                            completion(estPct, estNav, timeText)
-                        } else {
-                            fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, timeText: timeText, completion: completion)
+                            done(estPct, estNav, timeText)
                         }
-                    }.resume()
+                    } else {
+                        let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + stockPct / 100.0) : nil
+                        done(stockPct, estNav, timeText)
+                    }
+                }
+
+                // 指数基金股票仓位系数（有真实 GP 则用真实占比，否则被动指数默认 0.95 剔除约 5% 现金留存）
+                let indexExposure: Double = {
+                    if let gp = assetStockPct, gp > 50, gp <= 105 {
+                        return min(1.0, gp / 100.0)
+                    }
+                    return isPassiveIndex ? 0.95 : 1.0
+                }()
+
+                // 1) 被动指数 / 等权重 / ETF 联接：
+                //    若有明确联接 ETF（如 014520 持有 513690 占比 94.43%），优先按「联接 ETF 实时涨跌 × 持仓占比」折算；
+                //    否则走「跟踪指数 × 仓位系数 + 汇率 -> fundgz -> 重仓股(wSum>=30%)」
+                if isPassiveIndex {
+                    let runIndexThenRest: () -> Void = {
+                        fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText) { pct, estNav, estTime in
+                            if pct != nil {
+                                completion(pct, estNav, estTime)
+                            } else {
+                                fetchFundGZFallback { gzPct, gzNav, gzTime in
+                                    if gzPct != nil {
+                                        completion(gzPct, gzNav, gzTime)
+                                    } else {
+                                        computeTopHoldings(completion)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !linkedETFs.isEmpty {
+                        fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                            if etfPct != nil {
+                                completion(etfPct, etfNav, etfTime)
+                            } else {
+                                runIndexThenRest()
+                            }
+                        }
+                    } else {
+                        runIndexThenRest()
+                    }
                     return
                 }
-            }
 
-            fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, timeText: timeText, completion: completion)
-        }
+                // 2) 主动混合/股票/主动 QDII（如 539002 建信新兴市场混合QDII、960033）：
+                //    重仓股(3通道含美/韩/台/港/A，覆盖>=30%，按 GP 仓位折算) -> 持仓ETF(FOF) -> fundgz -> 跟踪指数
+                computeTopHoldings { pct, estNav, estTime in
+                    if pct != nil {
+                        completion(pct, estNav, estTime)
+                    } else if !linkedETFs.isEmpty {
+                        fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                            if etfPct != nil {
+                                completion(etfPct, etfNav, etfTime)
+                            } else {
+                                fetchFundGZFallback(completion)
+                            }
+                        }
+                    } else {
+                        fetchFundGZFallback { gzPct, gzNav, gzTime in
+                            if gzPct != nil {
+                                completion(gzPct, gzNav, gzTime)
+                            } else if !upperIdx.isEmpty {
+                                fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText, completion: completion)
+                            } else {
+                                completion(nil, nil, nil)
+                            }
+                        }
+                    }
+                }
+            }
     }
 
-    /// 跟踪指数涨跌幅 × 对应外汇汇率涨跌幅（如富时100 × GBP/CNY、纳指100 × USD/CNY），多通道回退 Yahoo/新浪/东财
+    /// 解析 Yahoo 1d 日K 获取严格上一交易日涨跌幅（禁止把 range=5d 的 chartPreviousClose 当昨收）
+    private static func fetchYahooDailyPctForEstimate(symbol: String, done: @escaping (Double?) -> Void) {
+        guard let enc = symbol.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=5d")
+        else {
+            done(nil)
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let chart = root["chart"] as? [String: Any],
+                  let arr = chart["result"] as? [[String: Any]],
+                  let first = arr.first,
+                  let meta = first["meta"] as? [String: Any],
+                  let px = meta["regularMarketPrice"] as? Double, px > 0
+            else {
+                done(nil)
+                return
+            }
+            let rawCloses = (((first["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first?["close"] as? [Any]) ?? []
+            let closes = rawCloses.compactMap { v -> Double? in
+                if let d = v as? Double, d > 0 { return d }
+                if let n = v as? NSNumber, n.doubleValue > 0 { return n.doubleValue }
+                return nil
+            }
+            let prev: Double? = {
+                if let p = meta["previousClose"] as? Double, p > 0 { return p }
+                if closes.count >= 2 { return closes[closes.count - 2] }
+                return nil
+            }()
+            guard let prev, prev > 0 else {
+                done(nil)
+                return
+            }
+            done((px - prev) / prev * 100.0)
+        }.resume()
+    }
+
+    /// 跟踪指数涨跌幅 × 股票仓位系数 × 对应外汇汇率涨跌幅（如标普500等权 RSP × 0.93 × USD/CNY、富时100 × 0.95 × GBP/CNY）
     private static func fetchIndexPlusFXEstimate(
         indexCode: String?,
         fundName: String,
         nav: Double?,
+        exposureFactor: Double = 1.0,
         timeText: String,
         completion: @escaping (_ estPct: Double?, _ estNav: Double?, _ estTime: String?) -> Void
     ) {
@@ -799,28 +1041,72 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         let isRMB = !fundName.contains("美元")
         let quoteItem: MarketQuote?
         let fxSymbol: String?
+        let yahooFallbackSymbol: String?
 
-        if upper.contains("FTSE") || upper == "UKX" || fundName.contains("富时100") {
+        if upper.contains("SPW") || upper.contains("EQW") || (fundName.contains("标普") && fundName.contains("等权")) {
+            quoteItem = MarketQuote(id: "usRSP", code: "RSP", name: "标普500等权重ETF", shortName: "标普等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "RSP"
+        } else if fundName.contains("标普") && fundName.contains("生物") {
+            quoteItem = MarketQuote(id: "usXBI", code: "XBI", name: "标普生物科技ETF", shortName: "标普生物", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "XBI"
+        } else if fundName.contains("标普") && fundName.contains("油气") {
+            quoteItem = MarketQuote(id: "usXOP", code: "XOP", name: "标普油气ETF", shortName: "标普油气", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "XOP"
+        } else if fundName.contains("纳斯达克") && fundName.contains("生物") {
+            quoteItem = MarketQuote(id: "usIBB", code: "IBB", name: "纳斯达克生物科技ETF", shortName: "纳指生物", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "IBB"
+        } else if upper.contains("FTSE") || upper == "UKX" || fundName.contains("富时100") {
             quoteItem = MarketQuote(id: "em_100_FTSE", code: "FTSE", name: "英国富时100", shortName: "富时100", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "GBPCNY=X" : nil
-        } else if upper.contains("NDX") || fundName.contains("纳斯达克") || fundName.contains("纳指") {
+            yahooFallbackSymbol = "^FTSE"
+        } else if upper.contains("NDX") || fundName.contains("纳斯达克100") || fundName.contains("纳指100") || (fundName.contains("纳斯达克") && !fundName.contains("科技")) || (fundName.contains("纳指") && !fundName.contains("科技")) {
             quoteItem = MarketQuote(id: "usNDX", code: "NDX", name: "纳斯达克100", shortName: "纳指100", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "USDCNY=X" : nil
-        } else if upper.contains("SPX") || upper.contains("GSPC") || fundName.contains("标普") {
+            yahooFallbackSymbol = "^NDX"
+        } else if upper.contains("SPX") || upper.contains("GSPC") || fundName.contains("标普500") {
+            // 仅精准匹配标普500指数，避免将标普油气/生物/消费等行业基金误映射到 SPX
             quoteItem = MarketQuote(id: "usINX", code: "SPX", name: "标普500", shortName: "标普500", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "^GSPC"
         } else if upper.contains("N225") || fundName.contains("日经") {
             quoteItem = MarketQuote(id: "em_100_N225", code: "N225", name: "日经225", shortName: "日经225", kind: .index, region: .jp, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "JPYCNY=X" : nil
-        } else if upper.contains("HSI") || fundName.contains("恒生") {
+            yahooFallbackSymbol = "^N225"
+        } else if upper.contains("HSTECH") || fundName.contains("恒生科技") {
+            quoteItem = MarketQuote(id: "hkHSTECH", code: "HSTECH", name: "恒生科技", shortName: "恒生科技", kind: .index, region: .hk, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "HKDCNY=X" : nil
+            yahooFallbackSymbol = nil
+        } else if upper.contains("HSCEI") || fundName.contains("恒生国企") || fundName.contains("恒生中国企业") {
+            quoteItem = MarketQuote(id: "hkHSCEI", code: "HSCEI", name: "恒生国企指数", shortName: "恒生国企", kind: .index, region: .hk, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "HKDCNY=X" : nil
+            yahooFallbackSymbol = "^HSCE"
+        } else if upper.contains("HSI") || fundName.contains("恒生指数") {
+            // 仅精准匹配恒生指数，避免将恒生医疗/消费/红利等子行业指数误映射到 HSI
             quoteItem = MarketQuote(id: "hkHSI", code: "HSI", name: "恒生指数", shortName: "恒指", kind: .index, region: .hk, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "HKDCNY=X" : nil
+            yahooFallbackSymbol = "^HSI"
+        } else if upper.count == 6, upper.hasPrefix("899") {
+            // 北证50 等北交所指数（如 899050 -> bj899050）
+            quoteItem = MarketQuote(id: "bj\(upper)", code: upper, name: upper, shortName: upper, kind: .index, region: .cnSZ, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = nil
+            yahooFallbackSymbol = nil
+        } else if upper.count == 6, upper.hasPrefix("93") {
+            // 中证指数（如 930914 港股高股息 -> sh930914）
+            quoteItem = MarketQuote(id: "sh\(upper)", code: upper, name: upper, shortName: upper, kind: .index, region: .cnSH, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = nil
+            yahooFallbackSymbol = nil
         } else if upper.count == 6, upper.hasPrefix("0") {
             quoteItem = MarketQuote(id: "sh\(upper)", code: upper, name: upper, shortName: upper, kind: .index, region: .cnSH, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = nil
+            yahooFallbackSymbol = nil
         } else if upper.count == 6, upper.hasPrefix("3") {
             quoteItem = MarketQuote(id: "sz\(upper)", code: upper, name: upper, shortName: upper, kind: .index, region: .cnSZ, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = nil
+            yahooFallbackSymbol = nil
         } else {
             completion(nil, nil, nil)
             return
@@ -839,29 +1125,23 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         MarketService.shared.fetchLiveQuotes(for: [target]) { updated in
             if let q = updated.first, q.price > 0 || q.changePercent != 0 {
                 idxPct = q.changePercent
+                fg.leave()
+            } else if let ySym = yahooFallbackSymbol {
+                fetchYahooDailyPctForEstimate(symbol: ySym) { pct in
+                    idxPct = pct
+                    fg.leave()
+                }
+            } else {
+                fg.leave()
             }
-            fg.leave()
         }
 
-        if let fxSym = fxSymbol,
-           let enc = fxSym.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-           let fxURL = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(enc)?interval=1d&range=5d")
-        {
+        if let fxSym = fxSymbol {
             fg.enter()
-            var req = URLRequest(url: fxURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
-            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
-            URLSession.shared.dataTask(with: req) { data, _, _ in
-                defer { fg.leave() }
-                guard let data,
-                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let chart = root["chart"] as? [String: Any],
-                      let arr = chart["result"] as? [[String: Any]],
-                      let meta = arr.first?["meta"] as? [String: Any],
-                      let px = meta["regularMarketPrice"] as? Double, px > 0,
-                      let prev = (meta["previousClose"] as? Double) ?? (meta["chartPreviousClose"] as? Double), prev > 0
-                else { return }
-                fxPct = (px - prev) / prev * 100.0
-            }.resume()
+            fetchYahooDailyPctForEstimate(symbol: fxSym) { pct in
+                if let pct { fxPct = pct }
+                fg.leave()
+            }
         }
 
         fg.notify(queue: .global(qos: .userInitiated)) {
@@ -869,8 +1149,9 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                 completion(nil, nil, nil)
                 return
             }
-            // 汇率叠加公式：(1 + 指数涨跌) * (1 + 汇率涨跌) - 1
-            let estPct = ((1.0 + idxPct / 100.0) * (1.0 + fxPct / 100.0) - 1.0) * 100.0
+            // 指数涨跌按实际股票仓位系数折算，再叠加汇率：(1 + 指数涨跌 × 仓位系数) × (1 + 汇率涨跌) - 1
+            let scaledIdxPct = idxPct * exposureFactor
+            let estPct = ((1.0 + scaledIdxPct / 100.0) * (1.0 + fxPct / 100.0) - 1.0) * 100.0
             let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
             completion(estPct, estNav, timeText)
         }
@@ -2280,6 +2561,24 @@ final class MarketFundSearchViewController: UIViewController {
         case committedResult
     }
 
+    private let useModernHotBoardStyle: Bool
+    private let modernHotChipsContainer = UIView()
+    private var modernHotChipsHeightConstraint: NSLayoutConstraint?
+    private let modernHotBoardSection = UIView()
+    private let modernHotBoardTabs = FundSegmentedPillsView(items: ["热门", "飙升", "稳健"], selectedIndex: 0, layoutMode: .compact)
+    private let modernHotBoardCard = FundCardContainerView(cornerRadius: 18, showsShadow: true)
+    private let modernHotBoardListStack = UIStackView()
+    private var modernSelectedBoardTab = 0
+    private weak var searchPillView: UIView?
+
+    init(useModernHotBoardStyle: Bool = false) {
+        self.useModernHotBoardStyle = useModernHotBoardStyle
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     private let topBar = UIView()
     private let searchField = UITextField()
     private let clearBtn = UIButton(type: .system)
@@ -2313,7 +2612,7 @@ final class MarketFundSearchViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = MarketTheme.pageBackground
+        view.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.pageBackground : MarketTheme.pageBackground
 
         setupLayout()
         rebuildHistory()
@@ -2332,9 +2631,21 @@ final class MarketFundSearchViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !didAutoFocus, mode == .discovery {
+        if !useModernHotBoardStyle, !didAutoFocus, mode == .discovery {
             didAutoFocus = true
             searchField.becomeFirstResponder()
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if useModernHotBoardStyle, traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            searchPillView?.backgroundColor = FundSurfaceTheme.cardBackground
+            searchPillView?.layer.borderColor = FundSurfaceTheme.accentColor.resolvedColor(with: traitCollection).cgColor
+            modernHotBoardCard.refreshChrome()
+            rebuildModernHotChips()
+            rebuildHistory()
+            rebuildModernHotBoard()
         }
     }
 
@@ -2348,6 +2659,9 @@ final class MarketFundSearchViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutHistoryChips()
+        if useModernHotBoardStyle {
+            layoutModernHotChips()
+        }
     }
 
     private func setupLayout() {
@@ -2365,17 +2679,19 @@ final class MarketFundSearchViewController: UIViewController {
         }, for: .touchUpInside)
 
         let pill = UIView()
-        pill.backgroundColor = MarketTheme.cardBackground
+        pill.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.cardBackground : MarketTheme.cardBackground
         pill.layer.cornerRadius = 19
-        pill.layer.borderWidth = 1.4
-        pill.layer.borderColor = MarketTheme.primaryColor.cgColor
+        pill.layer.borderWidth = 1.35
+        pill.layer.borderColor = (useModernHotBoardStyle ? FundSurfaceTheme.accentColor : MarketTheme.primaryColor)
+            .resolvedColor(with: traitCollection).cgColor
         pill.translatesAutoresizingMaskIntoConstraints = false
+        searchPillView = pill
 
         let lens = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)))
         lens.tintColor = .secondaryLabel
         lens.translatesAutoresizingMaskIntoConstraints = false
 
-        searchField.placeholder = "搜索"
+        searchField.placeholder = useModernHotBoardStyle ? "搜索基金名称 / 代码" : "搜索"
         searchField.font = .systemFont(ofSize: 15)
         searchField.textColor = .label
         searchField.returnKeyType = .search
@@ -2480,12 +2796,18 @@ final class MarketFundSearchViewController: UIViewController {
             quickHotRow.leadingAnchor.constraint(equalTo: quickWrap.leadingAnchor, constant: 14),
             quickHotRow.trailingAnchor.constraint(equalTo: quickWrap.trailingAnchor, constant: -14),
         ])
-        discoveryStack.addArrangedSubview(quickWrap)
+        if useModernHotBoardStyle {
+            discoveryStack.addArrangedSubview(buildModernHotChipsSection())
+        } else {
+            discoveryStack.addArrangedSubview(quickWrap)
+        }
 
         // 搜索历史
-        let hTitle = UILabel(); hTitle.text = "搜索历史"; hTitle.font = .systemFont(ofSize: 15.5, weight: .semibold)
+        let hTitle = UILabel()
+        hTitle.text = useModernHotBoardStyle ? "最近搜索" : "搜索历史"
+        hTitle.font = .systemFont(ofSize: 15.5, weight: .semibold)
         let trash = UIButton(type: .system)
-        trash.setImage(UIImage(systemName: "trash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .regular)), for: .normal)
+        trash.setImage(UIImage(systemName: "trash", withConfiguration: UIImage.SymbolConfiguration(pointSize: useModernHotBoardStyle ? 12.5 : 10.5, weight: .regular)), for: .normal)
         trash.tintColor = .tertiaryLabel
         trash.addTarget(self, action: #selector(clearHistory), for: .touchUpInside)
         let hRow = UIStackView(arrangedSubviews: [hTitle, UIView(), trash])
@@ -2508,23 +2830,27 @@ final class MarketFundSearchViewController: UIViewController {
         ])
         discoveryStack.addArrangedSubview(historySection)
 
-        // 可左右滑动的 5 张榜单卡片（最近浏览 / 热搜基金 / 综合收益好品 / 长期优短期牛好品 / 热门定投好品）
-        boardsScroll.showsHorizontalScrollIndicator = false
-        boardsScroll.alwaysBounceHorizontal = true
-        boardsScroll.translatesAutoresizingMaskIntoConstraints = false
-        boardsStack.axis = .horizontal
-        boardsStack.spacing = 12
-        boardsStack.alignment = .top
-        boardsStack.translatesAutoresizingMaskIntoConstraints = false
-        boardsScroll.addSubview(boardsStack)
-        NSLayoutConstraint.activate([
-            boardsStack.topAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.topAnchor),
-            boardsStack.leadingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.leadingAnchor, constant: 14),
-            boardsStack.trailingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.trailingAnchor, constant: -14),
-            boardsStack.bottomAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.bottomAnchor),
-            boardsStack.heightAnchor.constraint(equalTo: boardsScroll.frameLayoutGuide.heightAnchor),
-        ])
-        discoveryStack.addArrangedSubview(boardsScroll)
+        // 可左右滑动的 5 张榜单卡片（默认）；首页入口启用方案 B 垂直「基金热搜榜」
+        if useModernHotBoardStyle {
+            discoveryStack.addArrangedSubview(buildModernHotBoardSection())
+        } else {
+            boardsScroll.showsHorizontalScrollIndicator = false
+            boardsScroll.alwaysBounceHorizontal = true
+            boardsScroll.translatesAutoresizingMaskIntoConstraints = false
+            boardsStack.axis = .horizontal
+            boardsStack.spacing = 12
+            boardsStack.alignment = .top
+            boardsStack.translatesAutoresizingMaskIntoConstraints = false
+            boardsScroll.addSubview(boardsStack)
+            NSLayoutConstraint.activate([
+                boardsStack.topAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.topAnchor),
+                boardsStack.leadingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.leadingAnchor, constant: 14),
+                boardsStack.trailingAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.trailingAnchor, constant: -14),
+                boardsStack.bottomAnchor.constraint(equalTo: boardsScroll.contentLayoutGuide.bottomAnchor),
+                boardsStack.heightAnchor.constraint(equalTo: boardsScroll.frameLayoutGuide.heightAnchor),
+            ])
+            discoveryStack.addArrangedSubview(boardsScroll)
+        }
 
         // 图7：实时输入联想表
         suggestTableView.backgroundColor = MarketTheme.cardBackground
@@ -2660,8 +2986,12 @@ final class MarketFundSearchViewController: UIViewController {
         let visible = historyExpanded ? items : Array(items.prefix(5))
         for w in visible {
             let chip = UIControl()
-            chip.backgroundColor = MarketTheme.cardBackground
-            chip.layer.cornerRadius = 8
+            chip.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.subtleFill : MarketTheme.cardBackground
+            chip.layer.cornerRadius = useModernHotBoardStyle ? 15 : 8
+            if useModernHotBoardStyle {
+                chip.layer.borderWidth = 1.0
+                chip.layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
+            }
             chip.clipsToBounds = true
             let lbl = UILabel()
             lbl.text = w
@@ -2748,6 +3078,10 @@ final class MarketFundSearchViewController: UIViewController {
     }
 
     private func rebuildBoards() {
+        if useModernHotBoardStyle {
+            rebuildModernHotBoard()
+            return
+        }
         boardsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
         // 第 1 张：最近浏览（30天内浏览过，真实近一年涨跌幅，对齐图1）
@@ -2810,6 +3144,209 @@ final class MarketFundSearchViewController: UIViewController {
                 headerTint: warmTint,
                 rows: Array(rows.prefix(10))
             ))
+        }
+    }
+
+    // MARK: - 方案 B：基金首页专属新版搜索发现页（大家都在搜 + 基金热搜榜）
+
+    private func buildModernHotChipsSection() -> UIView {
+        let wrap = UIView()
+        let title = UILabel()
+        title.text = "大家都在搜"
+        title.font = .systemFont(ofSize: 15.5, weight: .semibold)
+        title.textColor = .label
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        modernHotChipsContainer.translatesAutoresizingMaskIntoConstraints = false
+        let hC = modernHotChipsContainer.heightAnchor.constraint(equalToConstant: 72)
+        modernHotChipsHeightConstraint = hC
+
+        wrap.addSubview(title)
+        wrap.addSubview(modernHotChipsContainer)
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 6),
+            title.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 14),
+            title.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+
+            modernHotChipsContainer.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
+            modernHotChipsContainer.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 14),
+            modernHotChipsContainer.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+            modernHotChipsContainer.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            hC,
+        ])
+        rebuildModernHotChips()
+        return wrap
+    }
+
+    private func rebuildModernHotChips() {
+        modernHotChipsContainer.subviews.forEach { $0.removeFromSuperview() }
+        let items: [(title: String, isHot: Bool)] = [
+            ("芯片半导体", true),
+            ("纳斯达克", true),
+            ("红利低波", false),
+            ("中证白酒", false),
+            ("债券基金", false),
+            ("黄金ETF", false),
+        ]
+        for item in items {
+            let chip = UIControl()
+            chip.backgroundColor = FundSurfaceTheme.subtleFill
+            chip.layer.cornerRadius = 15
+            chip.layer.borderWidth = 1.0
+            chip.layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
+
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.alignment = .center
+            stack.spacing = 4
+            stack.isUserInteractionEnabled = false
+            stack.translatesAutoresizingMaskIntoConstraints = false
+
+            if item.isHot {
+                let flame = UIImageView(image: UIImage(
+                    systemName: "flame.fill",
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+                ))
+                flame.tintColor = UIColor(red: 0.96, green: 0.42, blue: 0.28, alpha: 1)
+                stack.addArrangedSubview(flame)
+            }
+
+            let lbl = UILabel()
+            lbl.text = item.title
+            lbl.font = .systemFont(ofSize: 12.5, weight: .medium)
+            lbl.textColor = .label
+            stack.addArrangedSubview(lbl)
+
+            chip.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 12),
+                stack.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -12),
+                stack.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+            ])
+            chip.addAction(UIAction { [weak self] _ in
+                self?.triggerCommittedSearch(item.title)
+            }, for: .touchUpInside)
+            modernHotChipsContainer.addSubview(chip)
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        layoutModernHotChips()
+    }
+
+    private func layoutModernHotChips() {
+        let maxW = modernHotChipsContainer.bounds.width
+        guard maxW > 0, !modernHotChipsContainer.subviews.isEmpty else { return }
+        var x: CGFloat = 0, y: CGFloat = 0
+        let hGap: CGFloat = 8, vGap: CGFloat = 8, rowH: CGFloat = 31
+        for sub in modernHotChipsContainer.subviews {
+            let size = sub.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            let w = min(ceil(size.width), maxW)
+            if x > 0, x + w > maxW {
+                x = 0
+                y += rowH + vGap
+            }
+            sub.frame = CGRect(x: x, y: y, width: w, height: rowH)
+            x += w + hGap
+        }
+        modernHotChipsHeightConstraint?.constant = y + rowH
+    }
+
+    private func buildModernHotBoardSection() -> UIView {
+        let headerRow = UIStackView()
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = UILabel()
+        titleLbl.text = "基金热搜榜"
+        titleLbl.font = .systemFont(ofSize: 16, weight: .bold)
+        titleLbl.textColor = .label
+
+        modernHotBoardTabs.onSelectionChanged = { [weak self] idx in
+            self?.modernSelectedBoardTab = idx
+            self?.rebuildModernHotBoard()
+        }
+
+        headerRow.addArrangedSubview(titleLbl)
+        headerRow.addArrangedSubview(UIView())
+        headerRow.addArrangedSubview(modernHotBoardTabs)
+
+        modernHotBoardListStack.axis = .vertical
+        modernHotBoardListStack.translatesAutoresizingMaskIntoConstraints = false
+        modernHotBoardCard.contentContainer.addSubview(modernHotBoardListStack)
+        NSLayoutConstraint.activate([
+            modernHotBoardListStack.topAnchor.constraint(equalTo: modernHotBoardCard.contentContainer.topAnchor, constant: 2),
+            modernHotBoardListStack.leadingAnchor.constraint(equalTo: modernHotBoardCard.contentContainer.leadingAnchor),
+            modernHotBoardListStack.trailingAnchor.constraint(equalTo: modernHotBoardCard.contentContainer.trailingAnchor),
+            modernHotBoardListStack.bottomAnchor.constraint(equalTo: modernHotBoardCard.contentContainer.bottomAnchor, constant: -2),
+        ])
+
+        modernHotBoardCard.translatesAutoresizingMaskIntoConstraints = false
+        modernHotBoardSection.addSubview(headerRow)
+        modernHotBoardSection.addSubview(modernHotBoardCard)
+        NSLayoutConstraint.activate([
+            headerRow.topAnchor.constraint(equalTo: modernHotBoardSection.topAnchor, constant: 4),
+            headerRow.leadingAnchor.constraint(equalTo: modernHotBoardSection.leadingAnchor, constant: 14),
+            headerRow.trailingAnchor.constraint(equalTo: modernHotBoardSection.trailingAnchor, constant: -14),
+
+            modernHotBoardCard.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 10),
+            modernHotBoardCard.leadingAnchor.constraint(equalTo: modernHotBoardSection.leadingAnchor, constant: 14),
+            modernHotBoardCard.trailingAnchor.constraint(equalTo: modernHotBoardSection.trailingAnchor, constant: -14),
+            modernHotBoardCard.bottomAnchor.constraint(equalTo: modernHotBoardSection.bottomAnchor),
+        ])
+        return modernHotBoardSection
+    }
+
+    private func rebuildModernHotBoard() {
+        modernHotBoardListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let sourceRows: [(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]
+        switch modernSelectedBoardTab {
+        case 1:
+            let base = liveBoards[2].isEmpty ? liveBoards[0] : liveBoards[2]
+            sourceRows = base.sorted { $0.metricValue > $1.metricValue }
+        case 2:
+            sourceRows = liveBoards[1]
+        default:
+            sourceRows = liveBoards[0]
+        }
+
+        let rows: [(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]
+        if sourceRows.isEmpty {
+            rows = MarketService.shared.hotFundsCatalog.map {
+                ($0, MarketTheme.formatPercent($0.changePercent), $0.changePercent, "\($0.code) | 热门基金")
+            }
+        } else {
+            rows = Array(sourceRows.prefix(8))
+        }
+
+        for (idx, item) in rows.enumerated() {
+            let tag: String?
+            if item.descText.contains("债") || item.quote.name.contains("债") { tag = "债基" }
+            else if item.quote.name.contains("QDII") || item.quote.name.contains("标普") || item.quote.name.contains("纳指") { tag = "QDII" }
+            else if item.descText.contains("指数") || item.quote.name.contains("指数") { tag = "指数" }
+            else if item.quote.name.contains("混合") || item.descText.contains("混合") { tag = "混合" }
+            else { tag = nil }
+
+            let row = FundModernQuoteRowView(
+                rank: idx + 1,
+                rankUseHotPalette: true,
+                title: item.quote.name,
+                subtitle: item.quote.code,
+                tagText: tag,
+                seed: item.quote.id,
+                navText: nil,
+                changeText: item.metricText,
+                changeValue: item.metricValue,
+                badgeStyle: .soft,
+                showSparkline: false,
+                showDivider: idx < rows.count - 1
+            )
+            row.onTap = { [weak self] in
+                MarketStore.shared.addFundSearchHistory(item.quote.name)
+                MarketStore.shared.recordFundBrowse(item.quote)
+                self?.navigationController?.pushViewController(MarketFundDetailViewController(quote: item.quote), animated: true)
+            }
+            modernHotBoardListStack.addArrangedSubview(row)
         }
     }
 
