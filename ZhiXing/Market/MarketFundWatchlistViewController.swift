@@ -459,6 +459,13 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
         mktDropdown.backgroundColor = MarketTheme.cardBackground
         mktDropdown.layer.cornerRadius = 18
+        mktDropdown.clipsToBounds = true
+        mktDropdown.zx_configureGlassSurface(
+            cornerRadius: 18,
+            level: .modal,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         mktDropdown.isHidden = true
         mktDropdown.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(mktDropdown)
@@ -729,6 +736,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                     for f in fofs {
                         guard let fc = (f["FCODE"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                               fc.count == 6,
+                              !fc.hasPrefix("519"),
                               fc.hasPrefix("51") || fc.hasPrefix("56") || fc.hasPrefix("58") || fc.hasPrefix("15")
                         else { continue }
                         let w = Double("\(f["JZBL"] ?? "")")
@@ -2920,6 +2928,7 @@ final class MarketFundSearchViewController: UIViewController {
         searchField.text = ""
         currentKeyword = ""
         results = []
+        suggestTableView.backgroundView = nil
         setMode(.discovery)
         rebuildHistory()
     }
@@ -2927,6 +2936,7 @@ final class MarketFundSearchViewController: UIViewController {
     @objc private func textFieldDidChange() {
         let kw = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         currentKeyword = kw
+        suggestTableView.backgroundView = nil
         if kw.isEmpty {
             setMode(.discovery)
             rebuildHistory()
@@ -2954,6 +2964,7 @@ final class MarketFundSearchViewController: UIViewController {
     }
 
     private func fetchResults(keyword: String, committed: Bool) {
+        suggestTableView.backgroundView = nil
         MarketService.shared.searchFunds(keyword: keyword) { [weak self] items in
             guard let self, self.currentKeyword == keyword else { return }
             self.results = items
@@ -2961,6 +2972,13 @@ final class MarketFundSearchViewController: UIViewController {
                 self.renderCommittedResults()
             } else {
                 self.suggestTableView.reloadData()
+                if items.isEmpty {
+                    self.suggestTableView.backgroundColor = .clear
+                    self.suggestTableView.backgroundView = MarketSearchEmptyCardView.makeTableBackgroundContainer()
+                } else {
+                    self.suggestTableView.backgroundColor = AppGlassTheme.isEnabled ? .clear : MarketTheme.cardBackground
+                    self.suggestTableView.backgroundView = nil
+                }
             }
             let codes = items.prefix(12).map(\.code).filter { self.briefCache[$0] == nil }
             if !codes.isEmpty {
@@ -3571,20 +3589,7 @@ final class MarketFundSearchViewController: UIViewController {
     private func renderCommittedResults() {
         resultStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let primary = results.first else {
-            let empty = UILabel()
-            empty.text = "未找到相关基金产品"
-            empty.font = .systemFont(ofSize: 14)
-            empty.textColor = .secondaryLabel
-            empty.textAlignment = .center
-            let wrap = UIView()
-            empty.translatesAutoresizingMaskIntoConstraints = false
-            wrap.addSubview(empty)
-            NSLayoutConstraint.activate([
-                empty.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 60),
-                empty.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -60),
-                empty.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            ])
-            resultStack.addArrangedSubview(wrap)
+            resultStack.addArrangedSubview(MarketSearchEmptyCardView())
             return
         }
 

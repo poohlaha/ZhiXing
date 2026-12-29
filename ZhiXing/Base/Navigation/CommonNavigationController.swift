@@ -31,6 +31,18 @@ class CommonNavigationController:
             name: AppFontManager.didChangeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassOrThemeChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassOrThemeChanged),
+            name: AppTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     deinit {
@@ -53,6 +65,13 @@ class CommonNavigationController:
 
         for controller in viewControllers where controller.isViewLoaded {
             AppFontManager.shared.apply(to: controller.view)
+        }
+    }
+
+    @objc private func handleGlassOrThemeChanged() {
+        setupNavigationBarAppearance()
+        for controller in viewControllers where controller.isViewLoaded {
+            AppGlassTheme.applyAutoGlassIfEligible(to: controller)
         }
     }
 
@@ -86,6 +105,7 @@ class CommonNavigationController:
         }
 
         AppFontManager.shared.apply(to: viewController.view)
+        AppGlassTheme.applyAutoGlassIfEligible(to: viewController)
     }
 
     func navigationController(
@@ -95,6 +115,7 @@ class CommonNavigationController:
     ) {
         interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
         AppFontManager.shared.apply(to: viewController.view)
+        AppGlassTheme.applyAutoGlassIfEligible(to: viewController)
         NotificationCenter.default.post(name: Self.didUpdateStackNotification, object: self)
     }
 
@@ -125,38 +146,54 @@ class CommonNavigationController:
     // MARK: - 导航栏外观
 
     private func setupNavigationBarAppearance() {
-        let appearance = UINavigationBarAppearance()
-
-        appearance.configureWithDefaultBackground()
-
-        // 标题样式（随全局字体大小缩放）
-        appearance.titleTextAttributes = [
+        let titleAttrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: UIColor.label,
             .font: UIFont.systemFont(
                 ofSize: AppFontManager.shared.scaledSize(17),
                 weight: .semibold
             ),
         ]
-
-        // 大标题样式
-        appearance.largeTitleTextAttributes = [
+        let largeTitleAttrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: UIColor.label,
         ]
 
-        // 统一导航栏背景
-        navigationBar.standardAppearance = appearance
-        navigationBar.scrollEdgeAppearance = appearance
-        navigationBar.compactAppearance = appearance
+        if AppGlassTheme.isEnabled {
+            let standard = UINavigationBarAppearance()
+            standard.configureWithTransparentBackground()
+            standard.backgroundEffect = AppGlassTheme.blurEffect(level: .elevated)
+            standard.backgroundColor = UIColor { tc in
+                tc.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.055, green: 0.075, blue: 0.13, alpha: 0.56)
+                    : UIColor.white.withAlphaComponent(0.46)
+            }
+            standard.shadowColor = .clear
+            standard.titleTextAttributes = titleAttrs
+            standard.largeTitleTextAttributes = largeTitleAttrs
+
+            let scrollEdge = UINavigationBarAppearance()
+            scrollEdge.configureWithTransparentBackground()
+            scrollEdge.shadowColor = .clear
+            scrollEdge.titleTextAttributes = titleAttrs
+            scrollEdge.largeTitleTextAttributes = largeTitleAttrs
+
+            navigationBar.standardAppearance = standard
+            navigationBar.scrollEdgeAppearance = scrollEdge
+            navigationBar.compactAppearance = standard
+            navigationBar.isTranslucent = true
+        } else {
+            let appearance = UINavigationBarAppearance()
+            appearance.configureWithDefaultBackground()
+            appearance.titleTextAttributes = titleAttrs
+            appearance.largeTitleTextAttributes = largeTitleAttrs
+            appearance.shadowColor = .clear
+
+            navigationBar.standardAppearance = appearance
+            navigationBar.scrollEdgeAppearance = appearance
+            navigationBar.compactAppearance = appearance
+        }
 
         // 导航栏默认图标颜色
         navigationBar.tintColor = .label
-
-        // 不显示阴影分割线
-        appearance.shadowColor = .clear
-
-        navigationBar.standardAppearance = appearance
-        navigationBar.scrollEdgeAppearance = appearance
-        navigationBar.compactAppearance = appearance
     }
 
     // MARK: - 配置导航栏
@@ -241,11 +278,14 @@ class CommonNavigationController:
         action: NavigationAction,
         horizontalAlignment: UIControl.ContentHorizontalAlignment = .center
     ) -> UIBarButtonItem {
-        let button = UIButton(type: .system)
+        let isBack = action.imageName == "chevron.backward"
+        let button: UIButton = isBack
+            ? GlassNavBarBackButton(defaultAlignment: horizontalAlignment)
+            : UIButton(type: .system)
 
         let configuration = UIImage.SymbolConfiguration(
-            pointSize: action.pointSize,
-            weight: action.weight
+            pointSize: isBack ? 15.5 : action.pointSize,
+            weight: isBack ? .semibold : action.weight
         )
 
         let image = UIImage(
@@ -254,7 +294,9 @@ class CommonNavigationController:
         )
 
         button.setImage(image, for: .normal)
-        button.contentHorizontalAlignment = horizontalAlignment
+        if !isBack {
+            button.contentHorizontalAlignment = horizontalAlignment
+        }
 
         button.tintColor = action.tintColor
 
@@ -263,8 +305,8 @@ class CommonNavigationController:
         button.frame = CGRect(
             x: 0,
             y: 0,
-            width: 36,
-            height: 36
+            width: isBack ? 34 : 36,
+            height: isBack ? 34 : 36
         )
 
         button.addAction(
@@ -275,5 +317,53 @@ class CommonNavigationController:
         )
 
         return UIBarButtonItem(customView: button)
+    }
+}
+
+/// 支持「实体 ↔ 液态玻璃」自动切换的导航栏圆形返回按钮
+private final class GlassNavBarBackButton: UIButton {
+    private let defaultAlignment: UIControl.ContentHorizontalAlignment
+
+    init(defaultAlignment: UIControl.ContentHorizontalAlignment) {
+        self.defaultAlignment = defaultAlignment
+        super.init(frame: CGRect(x: 0, y: 0, width: 34, height: 34))
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(refreshGlassStyle),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        refreshGlassStyle()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            refreshGlassStyle()
+        }
+    }
+
+    @objc private func refreshGlassStyle() {
+        if AppGlassTheme.isEnabled {
+            contentHorizontalAlignment = .center
+            layer.cornerRadius = 17
+            layer.cornerCurve = .continuous
+            backgroundColor = AppGlassTheme.cardTintColor(level: .elevated)
+            layer.borderWidth = 1.0
+            layer.borderColor = AppGlassTheme.cardBorderColor(level: .regular).resolvedColor(with: traitCollection).cgColor
+        } else {
+            contentHorizontalAlignment = defaultAlignment
+            layer.cornerRadius = 0
+            backgroundColor = .clear
+            layer.borderWidth = 0
+            layer.borderColor = nil
+        }
     }
 }

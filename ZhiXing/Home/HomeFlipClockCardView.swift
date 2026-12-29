@@ -30,6 +30,13 @@ final class HomeFlipClockCardView: UIView {
         super.init(frame: frame)
         setupUI()
         updateTime(animated: false)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(refreshGlassBezel),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        refreshGlassBezel()
     }
 
     @available(*, unavailable)
@@ -37,6 +44,13 @@ final class HomeFlipClockCardView: UIView {
 
     deinit {
         stopTicking()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func refreshGlassBezel() {
+        bezelView.layer.borderColor = (AppGlassTheme.isEnabled
+            ? UIColor.white.withAlphaComponent(0.24)
+            : UIColor.white.withAlphaComponent(0.10)).cgColor
     }
 
     override func didMoveToWindow() {

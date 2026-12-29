@@ -41,15 +41,22 @@ final class InteractionStyleSettingsViewController: UIViewController, UITableVie
         view.addSubview(previewOverlay)
 
         previewCard.backgroundColor = .systemBackground
-        previewCard.layer.cornerRadius = 20
+        previewCard.layer.cornerRadius = 22
         previewCard.layer.shadowColor = UIColor.black.cgColor
         previewCard.layer.shadowOpacity = 0.20
         previewCard.layer.shadowRadius = 18
         previewCard.layer.shadowOffset = CGSize(width: 0, height: 8)
         previewCard.clipsToBounds = true
+        previewCard.zx_configureGlassSurface(
+            cornerRadius: 22,
+            level: .modal,
+            solidBackground: .systemBackground,
+            showsShadow: false
+        )
         previewCard.translatesAutoresizingMaskIntoConstraints = false
         previewOverlay.addSubview(previewCard)
 
+        previewLoadingView.usesTransparentBackground = true
         previewLoadingView.translatesAutoresizingMaskIntoConstraints = false
         previewCard.addSubview(previewLoadingView)
 
@@ -67,8 +74,8 @@ final class InteractionStyleSettingsViewController: UIViewController, UITableVie
 
             previewCard.centerXAnchor.constraint(equalTo: previewOverlay.centerXAnchor),
             previewCard.centerYAnchor.constraint(equalTo: previewOverlay.centerYAnchor),
-            previewCard.widthAnchor.constraint(equalToConstant: 240),
-            previewCard.heightAnchor.constraint(equalToConstant: 210),
+            previewCard.widthAnchor.constraint(equalToConstant: 248),
+            previewCard.heightAnchor.constraint(equalToConstant: 230),
 
             previewLoadingView.topAnchor.constraint(equalTo: previewCard.topAnchor, constant: 12),
             previewLoadingView.leadingAnchor.constraint(equalTo: previewCard.leadingAnchor),
@@ -83,17 +90,21 @@ final class InteractionStyleSettingsViewController: UIViewController, UITableVie
 
     private func showLoadingPreview(_ style: LoadingStyle) {
         previewDismissTask?.cancel()
-        previewTitleLabel.text = "\(style.title) · 点击任意处关闭"
+        previewTitleLabel.text = "\(style.title) · 加载中"
+        previewCard.zx_refreshGlassSurfaceIfNeeded()
         previewOverlay.isHidden = false
-        previewLoadingView.startAnimating()
+        previewLoadingView.startPreviewSimulation(style: style) { [weak self] in
+            guard let self else { return }
+            self.previewTitleLabel.text = "\(style.title) · 加载完成"
+            let task = DispatchWorkItem { [weak self] in
+                self?.dismissPreview()
+            }
+            self.previewDismissTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: task)
+        }
         UIView.animate(withDuration: 0.2) {
             self.previewOverlay.alpha = 1
         }
-        let task = DispatchWorkItem { [weak self] in
-            self?.dismissPreview()
-        }
-        previewDismissTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: task)
     }
 
     @objc private func dismissPreview() {

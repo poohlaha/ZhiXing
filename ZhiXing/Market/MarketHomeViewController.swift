@@ -122,8 +122,22 @@ final class MarketHomeViewController: UIViewController {
 
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreChanged), name: MarketStore.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleUSCustomChanged), name: MarketUSCustomStore.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleGlassThemeChanged), name: AppGlassTheme.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+
+    @objc private func handleGlassThemeChanged() {
+        view.backgroundColor = AppGlassTheme.isEnabled
+            ? AppGlassTheme.pageBackgroundColor
+            : UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? .systemGroupedBackground
+                    : UIColor(red: 0.965, green: 0.969, blue: 0.976, alpha: 1)
+            }
+        AppGlassTheme.ensureBackdrop(in: view).refreshAppearance()
+        pinnedHeaderCoverView.refreshAppearance()
+        renderAll()
     }
 
     deinit {
@@ -301,7 +315,9 @@ final class MarketHomeViewController: UIViewController {
     // MARK: - 页面布局
 
     private func setupLayout() {
-        // 顶部柔和天蓝渐隐氛围背景（贴合屏幕顶端，透过透明导航栏延伸至状态栏）
+        AppGlassTheme.ensureBackdrop(in: view)
+
+        // 顶部柔和天蓝渐隐氛围背景（贴合屏幕顶端，透过透明导航栏延伸至状态栏；液态玻璃开启时自动隐藏让位给 L0 弥散背景）
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
 
@@ -3045,7 +3061,14 @@ final class MarketHomeViewController: UIViewController {
     private func makeCard() -> UIView {
         let v = UIView()
         v.backgroundColor = MarketTheme.cardBackground
-        v.layer.cornerRadius = 14
+        v.layer.cornerRadius = 16
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(
+            cornerRadius: 16,
+            level: .regular,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         return v
     }
 
@@ -3322,28 +3345,57 @@ final class MarketDotsRefreshHeaderView: UIView {
 
 private final class MarketScrolledHeaderCoverView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
+    private let blurView = UIVisualEffectView(effect: nil)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        blurView.isUserInteractionEnabled = false
+        blurView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blurView)
+        NSLayoutConstraint.activate([
+            blurView.topAnchor.constraint(equalTo: topAnchor),
+            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
         if let grad = layer as? CAGradientLayer {
             grad.startPoint = CGPoint(x: 0.5, y: 0.0)
             grad.endPoint = CGPoint(x: 0.5, y: 1.0)
             grad.locations = [0.0, 0.55, 1.0]
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAppearance), name: AppGlassTheme.didChangeNotification, object: nil)
         updateColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateColors()
     }
 
+    @objc func refreshAppearance() {
+        updateColors()
+    }
+
     private func updateColors() {
         guard let grad = layer as? CAGradientLayer else { return }
+        if AppGlassTheme.isEnabled {
+            blurView.isHidden = false
+            blurView.effect = AppGlassTheme.blurEffect(level: .elevated)
+            let tint = traitCollection.userInterfaceStyle == .dark
+                ? UIColor(red: 0.055, green: 0.075, blue: 0.13, alpha: 0.58)
+                : UIColor.white.withAlphaComponent(0.52)
+            grad.colors = [tint.cgColor, tint.withAlphaComponent(0.32).cgColor, UIColor.clear.cgColor]
+            return
+        }
+        blurView.isHidden = true
         if traitCollection.userInterfaceStyle == .dark {
             let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
             let bg = UIColor.systemGroupedBackground.resolvedColor(with: traitCollection)
@@ -3375,11 +3427,20 @@ final class MarketSkyHeaderBackdropView: UIView {
             grad.endPoint = CGPoint(x: 0.5, y: 1.0)
             grad.locations = [0.0, 0.24, 0.42, 0.80, 1.0]
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(handleGlassChanged), name: AppGlassTheme.didChangeNotification, object: nil)
         updateColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleGlassChanged() {
+        updateColors()
+    }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
@@ -3387,7 +3448,9 @@ final class MarketSkyHeaderBackdropView: UIView {
     }
 
     private func updateColors() {
-        guard let grad = layer as? CAGradientLayer else { return }
+        // 全局液态玻璃开启时自动让位给 L0 弥散背景，关闭时完整恢复天蓝渐变
+        isHidden = AppGlassTheme.isEnabled
+        guard !isHidden, let grad = layer as? CAGradientLayer else { return }
         if traitCollection.userInterfaceStyle == .dark {
             let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
             grad.colors = [

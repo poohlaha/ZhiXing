@@ -76,6 +76,11 @@ final class DarkModeSettingsViewController: UIViewController {
         updateManualSelectionUI()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
 
@@ -274,7 +279,6 @@ final class DarkModeSettingsViewController: UIViewController {
         )
 
         manualModeCard.addRow(normalRow)
-        manualModeCard.addSeparator()
         manualModeCard.addRow(darkRow)
 
         contentStackView.addArrangedSubview(manualModeCard)

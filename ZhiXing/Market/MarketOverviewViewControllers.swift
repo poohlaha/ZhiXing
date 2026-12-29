@@ -915,6 +915,13 @@ final class MarketSectorCapitalViewController: UIViewController {
         let v = UIView()
         v.backgroundColor = MarketTheme.cardBackground
         v.layer.cornerRadius = 15
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(
+            cornerRadius: 15,
+            level: .regular,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         return v
     }
 

@@ -115,12 +115,12 @@ enum LoadingStyle: String, CaseIterable {
     var subtitle: String {
         switch self {
         case .brandShimmer: return "居中「知行」品牌文字从左向右扫光"
-        case .bouncingDots: return "凹槽内三颗彩色圆球依次高弹回落"
-        case .glowingRing: return "发光渐变圆弧围绕刻度环旋转流光"
-        case .jellyBlob: return "果冻 Q 弹呼吸摇晃，俏皮吞球动画"
-        case .waterDropFill: return "水滴落下，圆形容器内波浪注满上涨"
-        case .bloomingPetals: return "渐变半透明花瓣围绕中心柔和绽放"
-        case .rocketLaunch: return "火箭蓄力微晃，尾焰脉动喷射升空"
+        case .bouncingDots: return "凹槽内三颗彩色圆球高弹回落，满百展现页面"
+        case .glowingRing: return "发光渐变圆弧随百分比从 0% 顺时针充满圆环"
+        case .jellyBlob: return "糖球从正上方落下被果冻顶凹吞并，Q 弹满百"
+        case .waterDropFill: return "立体水滴落入玻璃球溅起水花，波浪注满 100%"
+        case .bloomingPetals: return "渐变花瓣随加载进度一瓣一瓣弹性绽放"
+        case .rocketLaunch: return "底部三段蓄力条全部充满后，火箭点火发射升空"
         }
     }
 

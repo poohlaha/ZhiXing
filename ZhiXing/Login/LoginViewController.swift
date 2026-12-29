@@ -31,6 +31,7 @@ final class LoginViewController: UIViewController {
     // MARK: - 背景图层与装饰
 
     private let backgroundGradientLayer = CAGradientLayer()
+    private let meshBackdropView = AppMeshBackdropView()
     private let topGlowView = UIView()
     private let bottomGlowView = UIView()
 
@@ -86,6 +87,21 @@ final class LoginViewController: UIViewController {
         setupGestures()
         applyThemeColors()
         applyMode(animated: false)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassThemeChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleGlassThemeChanged() {
+        applyThemeColors()
     }
 
     override func viewDidLayoutSubviews() {
@@ -121,6 +137,15 @@ final class LoginViewController: UIViewController {
         backgroundGradientLayer.startPoint = CGPoint(x: 0.1, y: 0.0)
         backgroundGradientLayer.endPoint = CGPoint(x: 0.9, y: 1.0)
         view.layer.insertSublayer(backgroundGradientLayer, at: 0)
+
+        meshBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(meshBackdropView)
+        NSLayoutConstraint.activate([
+            meshBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            meshBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            meshBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            meshBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
 
         topGlowView.layer.cornerRadius = 130
         topGlowView.isUserInteractionEnabled = false
@@ -530,6 +555,14 @@ final class LoginViewController: UIViewController {
 
     private func applyThemeColors() {
         let isDark = traitCollection.userInterfaceStyle == .dark
+        let glassOn = AppGlassTheme.isEnabled
+        meshBackdropView.refreshAppearance()
+        backgroundGradientLayer.isHidden = glassOn
+        topGlowView.isHidden = glassOn
+        bottomGlowView.isHidden = glassOn
+        if glassOn {
+            view.backgroundColor = AppGlassTheme.pageBackgroundColor
+        }
 
         if isDark {
             backgroundGradientLayer.colors = [
@@ -543,14 +576,26 @@ final class LoginViewController: UIViewController {
                 UIColor(red: 59 / 255.0, green: 91 / 255.0, blue: 255 / 255.0, alpha: 0.16)
 
             let cardBg = UIColor(red: 28 / 255.0, green: 28 / 255.0, blue: 36 / 255.0, alpha: 0.88)
-            let cardBorder = UIColor.white.withAlphaComponent(0.10).cgColor
-            phoneCardView.backgroundColor = cardBg
-            phoneCardView.layer.borderColor = cardBorder
-            biometricCardView.backgroundColor = cardBg
-            biometricCardView.layer.borderColor = cardBorder
+            let cardBorder = UIColor.white.withAlphaComponent(0.10)
+            phoneCardView.zx_configureGlassSurface(
+                cornerRadius: 24,
+                level: .elevated,
+                solidBackground: cardBg,
+                solidBorderColor: cardBorder,
+                solidBorderWidth: 1,
+                showsShadow: true
+            )
+            biometricCardView.zx_configureGlassSurface(
+                cornerRadius: 24,
+                level: .elevated,
+                solidBackground: cardBg,
+                solidBorderColor: cardBorder,
+                solidBorderWidth: 1,
+                showsShadow: true
+            )
 
-            phoneInputContainer.backgroundColor = UIColor.white.withAlphaComponent(0.06)
-            phoneInputContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
+            phoneInputContainer.backgroundColor = UIColor.white.withAlphaComponent(glassOn ? 0.09 : 0.06)
+            phoneInputContainer.layer.borderColor = UIColor.white.withAlphaComponent(glassOn ? 0.18 : 0.12).cgColor
         } else {
             backgroundGradientLayer.colors = [
                 UIColor(red: 245 / 255.0, green: 242 / 255.0, blue: 251 / 255.0, alpha: 1).cgColor,
@@ -563,16 +608,30 @@ final class LoginViewController: UIViewController {
                 UIColor(red: 147 / 255.0, green: 197 / 255.0, blue: 253 / 255.0, alpha: 0.30)
 
             let cardBg = UIColor.white.withAlphaComponent(0.90)
-            let cardBorder = UIColor.white.cgColor
-            phoneCardView.backgroundColor = cardBg
-            phoneCardView.layer.borderColor = cardBorder
-            biometricCardView.backgroundColor = cardBg
-            biometricCardView.layer.borderColor = cardBorder
+            let cardBorder = UIColor.white
+            phoneCardView.zx_configureGlassSurface(
+                cornerRadius: 24,
+                level: .elevated,
+                solidBackground: cardBg,
+                solidBorderColor: cardBorder,
+                solidBorderWidth: 1,
+                showsShadow: true
+            )
+            biometricCardView.zx_configureGlassSurface(
+                cornerRadius: 24,
+                level: .elevated,
+                solidBackground: cardBg,
+                solidBorderColor: cardBorder,
+                solidBorderWidth: 1,
+                showsShadow: true
+            )
 
-            phoneInputContainer.backgroundColor =
-                UIColor(red: 243 / 255.0, green: 244 / 255.0, blue: 248 / 255.0, alpha: 1)
-            phoneInputContainer.layer.borderColor =
-                UIColor.black.withAlphaComponent(0.05).cgColor
+            phoneInputContainer.backgroundColor = glassOn
+                ? UIColor.white.withAlphaComponent(0.45)
+                : UIColor(red: 243 / 255.0, green: 244 / 255.0, blue: 248 / 255.0, alpha: 1)
+            phoneInputContainer.layer.borderColor = (glassOn
+                ? UIColor.white.withAlphaComponent(0.65)
+                : UIColor.black.withAlphaComponent(0.05)).cgColor
         }
     }
 

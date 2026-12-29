@@ -7,517 +7,585 @@
 
 import UIKit
 
-/// 我的页面控制器
-/// 负责展示个人资料、应用设置等个人中心内容
-final class MineViewController: UIViewController {
-    // MARK: - 页面组件
+/// 「我的」页面控制器（统一重构版：实体与液态玻璃双模式共享同一清晰层次，全面兼容浅色与深色模式）
+/// - 顶部铺满皮肤氛围横幅（保留皮肤中心纯色/渐变/壁纸/相册图，并向下方柔和羽化融合）
+/// - 顶部标题栏 + 圆形消息通知 / 其他设置按钮
+/// - 悬浮半透个人资料卡 + 3×2 快捷工具卡 + 常用设置直达卡（含全局液态玻璃开关与通透度调节）
+final class MineViewController: UIViewController, UIScrollViewDelegate {
+    // MARK: - 背景与顶部皮肤层
 
-    /// 顶部个人资料区域
-    /// 包含头像、昵称和右上角设置按钮
-    /// 该区域固定在页面顶部，不参与滚动
-    private let headerView = UIView()
-
-    /// 顶部皮肤背景层（支持纯色、渐变、内置壁纸与自定义相册图片）
+    private let meshBackdropView = AppMeshBackdropView()
+    private let headerSkinContainer = UIView()
     private let headerSkinBackdropView = MineHeaderSkinBackdropView()
+    private let headerSkinFadeMask = CAGradientLayer()
+    private var headerSkinHeightConstraint: NSLayoutConstraint?
+    private var headerSkinTopConstraint: NSLayoutConstraint?
+    private let baseHeaderSkinHeight: CGFloat = 312
 
-    /// 用户头像
-    private let avatarImageView = UIImageView()
+    // MARK: - 滚动与主容器
 
-    /// 用户昵称
-    private let nicknameLabel = UILabel()
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
+    private let mainStackView = UIStackView()
 
-    /// 脱敏手机号
-    private let phoneLabel = UILabel()
+    // MARK: - 顶部栏
 
-    /// 个人资料右侧箭头
-    private let profileArrow = UIImageView()
-
-    /// 右上角消息通知按钮（位于设置按钮左侧）
+    private let pageTitleLabel = UILabel()
     private let messageButton = UIButton(type: .system)
-
-    /// 消息未读红点
     private let messageUnreadDotView = UIView()
-
-    /// 右上角设置按钮
     private let settingButton = UIButton(type: .system)
 
-    /// 下方浅色背景容器
-    /// 顶部左右两侧使用圆角，并向上覆盖蓝色区域
-    private let contentContainerView = UIView()
+    // MARK: - 个人资料悬浮卡
 
-    /// 下方独立滚动视图
-    private let scrollView = UIScrollView()
+    private let profileCardView = UIView()
+    private let profileSolidBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let profileSolidTintView = UIView()
+    private let avatarImageView = UIImageView()
+    private let nicknameLabel = UILabel()
+    private let phoneLabel = UILabel()
+    private let profilePillView = UIView()
+    private let profilePillTextLabel = UILabel()
+    private let profilePillArrowView = UIImageView()
 
-    /// 滚动视图内部内容容器
-    private let scrollContentView = UIView()
+    // MARK: - 顶部皮肤快捷切换栏（跟随主题 + 精选壁纸）
 
-    /// 功能分组卡片纵向容器
-    private let cardsStackView = UIStackView()
+    private let skinQuickTitleLabel = UILabel()
+    private let skinQuickScrollView = UIScrollView()
+    private let skinQuickStack = UIStackView()
+    private var skinQuickOptions: [(title: String, skin: MineHeaderSkin)] = []
+    private var skinQuickButtons: [UIButton] = []
 
-    /// 我的待办未完成数量角标
+    // MARK: - 工具卡（3×2）
+
+    private let toolsCardView = UIView()
     private let todoBadgeLabel = UILabel()
+    private var toolIconContainers: [(view: UIView, accent: UIColor)] = []
+
+    // MARK: - 快捷设置卡
+
+    private let quickSettingsCard = SettingsCardView()
+    private var glassSwitchRow: SettingsRowView!
+    private let intensityRowContainer = UIView()
+    private let intensitySeparator = UIView()
+    private var intensityPillsView: FundSegmentedPillsView!
+    private var skinRow: SettingsRowView!
+    private var themeColorRow: SettingsRowView!
+    private var darkModeRow: SettingsRowView!
+    private var fontSizeRow: SettingsRowView!
+    private var monitorRow: SettingsRowView!
+    private var otherSettingsRow: SettingsRowView!
 
     // MARK: - 生命周期
 
-    /// 页面加载完成后调用
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        // 清空当前页面标题，避免设置页面的返回按钮显示 Mine 等文字
         navigationItem.title = ""
-
-        // 设置页面基础属性
-        setupView()
-
-        // 创建页面布局
-        setupUI()
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(updateProfileInfo),
-            name: AuthSessionManager.profileDidChangeNotification,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(updateTodoBadge),
-            name: HomeTodoDataStore.didChangeNotification,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(updateMessageUnreadDot),
-            name: AppMessageDataStore.didChangeNotification,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(updateHeaderSkin),
-            name: MineHeaderSkinManager.didChangeNotification,
-            object: nil
-        )
+        setupBaseAppearance()
+        setupBackgroundAndScrollView()
+        setupTopBar()
+        setupProfileCard()
+        setupSkinQuickBar()
+        setupToolsCard()
+        setupQuickSettingsCard()
+        registerObservers()
+        refreshAllStates()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
 
-    // MARK: - 页面初始化
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
 
-    /// 设置页面基础外观
-    private func setupView() {
-        // 设置页面背景色
-        view.backgroundColor = .systemBackground
+        navigationController?.setNavigationBarHidden(true, animated: animated)
+        TodoNotificationManager.shared.syncDeliveredNotifications()
+        refreshAllStates()
+    }
 
-        // 隐藏系统导航栏，使用自定义顶部区域
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        updateDarkModeRowStatus()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        headerSkinFadeMask.frame = headerSkinContainer.bounds
+        CATransaction.commit()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            refreshGlassAndThemeAppearance()
+            updateDarkModeRowStatus()
+        }
+    }
+
+    // MARK: - 通知监听
+
+    private func registerObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(updateProfileInfo), name: AuthSessionManager.profileDidChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateTodoBadge), name: HomeTodoDataStore.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateMessageUnreadDot), name: AppMessageDataStore.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateHeaderSkin), name: MineHeaderSkinManager.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleGlassOrThemeChanged), name: AppGlassTheme.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleGlassOrThemeChanged), name: AppTheme.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateFontSizeRowStatus), name: AppFontManager.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateMonitorRowStatus), name: FloatingMonitorStore.didChangeNotification, object: nil)
+    }
+
+    private func refreshAllStates() {
+        updateHeaderSkin()
+        updateProfileInfo()
+        updateTodoBadge()
+        updateMessageUnreadDot()
+        updateGlassRowsState(animated: false)
+        updateThemeColorRowStatus()
+        updateDarkModeRowStatus()
+        updateFontSizeRowStatus()
+        updateMonitorRowStatus()
+        refreshGlassAndThemeAppearance()
+    }
+
+    // MARK: - 基础外观与背景层
+
+    private func setupBaseAppearance() {
+        view.backgroundColor = AppGlassTheme.isEnabled
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
         navigationController?.setNavigationBarHidden(true, animated: false)
     }
 
-    /// 初始化页面 UI
-    private func setupUI() {
-        setupHeaderView()
-        setupSettingButton()
-        setupProfileView()
-        setupContentContainer()
-        setupScrollView()
-        setupFunctionCards()
-    }
-
-    // MARK: - 顶部个人资料区域
-
-    /// 创建顶部区域
-    /// 背景从屏幕顶部延伸，覆盖状态栏
-    private func setupHeaderView() {
-        // 使用全局主题主色作为默认底色，并叠加可自定义的皮肤背景层
-        headerView.backgroundColor = AppTheme.primaryColor
-        headerView.clipsToBounds = true
-
-        headerView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(headerView)
-
-        headerSkinBackdropView.translatesAutoresizingMaskIntoConstraints = false
-        headerView.addSubview(headerSkinBackdropView)
-
+    private func setupBackgroundAndScrollView() {
+        // L0 液态玻璃弥散光斑层（关闭玻璃态时自动隐藏）
+        meshBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(meshBackdropView)
         NSLayoutConstraint.activate([
-            // 顶部背景延伸到屏幕最上方
-            headerView.topAnchor.constraint(
-                equalTo: view.topAnchor
-            ),
-
-            // 左右铺满屏幕
-            headerView.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor
-            ),
-            headerView.trailingAnchor.constraint(
-                equalTo: view.trailingAnchor
-            ),
-
-            headerSkinBackdropView.topAnchor.constraint(equalTo: headerView.topAnchor),
-            headerSkinBackdropView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
-            headerSkinBackdropView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
-            headerSkinBackdropView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
+            meshBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            meshBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            meshBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            meshBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        updateHeaderSkin()
+        // 顶部皮肤氛围横幅（铺满状态栏并向下柔和羽化过渡，完整兼容皮肤中心所有样式）
+        headerSkinContainer.isUserInteractionEnabled = false
+        headerSkinContainer.clipsToBounds = true
+        headerSkinContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerSkinContainer)
+
+        headerSkinBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        headerSkinContainer.addSubview(headerSkinBackdropView)
+
+        headerSkinFadeMask.colors = [
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.45).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        headerSkinFadeMask.locations = [0.0, 0.54, 0.80, 1.0]
+        headerSkinFadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
+        headerSkinFadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+        headerSkinContainer.layer.mask = headerSkinFadeMask
+
+        let topConstraint = headerSkinContainer.topAnchor.constraint(equalTo: view.topAnchor)
+        let heightConstraint = headerSkinContainer.heightAnchor.constraint(equalToConstant: baseHeaderSkinHeight)
+        headerSkinTopConstraint = topConstraint
+        headerSkinHeightConstraint = heightConstraint
+
+        NSLayoutConstraint.activate([
+            topConstraint,
+            headerSkinContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerSkinContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            heightConstraint,
+
+            headerSkinBackdropView.topAnchor.constraint(equalTo: headerSkinContainer.topAnchor),
+            headerSkinBackdropView.leadingAnchor.constraint(equalTo: headerSkinContainer.leadingAnchor),
+            headerSkinBackdropView.trailingAnchor.constraint(equalTo: headerSkinContainer.trailingAnchor),
+            headerSkinBackdropView.bottomAnchor.constraint(equalTo: headerSkinContainer.bottomAnchor),
+        ])
+
+        // 主滚动容器
+        scrollView.backgroundColor = .clear
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceVertical = true
+        scrollView.delegate = self
+        scrollView.contentInsetAdjustmentBehavior = .automatic
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollView)
+
+        scrollContentView.backgroundColor = .clear
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
+        mainStackView.axis = .vertical
+        mainStackView.spacing = 14
+        mainStackView.alignment = .fill
+        mainStackView.translatesAutoresizingMaskIntoConstraints = false
+        scrollContentView.addSubview(mainStackView)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            scrollContentView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            scrollContentView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            scrollContentView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            scrollContentView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            scrollContentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+
+            mainStackView.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: 8),
+            mainStackView.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+            mainStackView.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            mainStackView.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -108),
+        ])
     }
 
-    /// 刷新顶部皮肤背景
-    @objc private func updateHeaderSkin() {
-        headerSkinBackdropView.apply(skin: MineHeaderSkinManager.shared.currentSkin())
+    // 滚动视差与下拉拉伸皮肤横幅
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let offsetY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        if offsetY < 0 {
+            headerSkinTopConstraint?.constant = 0
+            headerSkinHeightConstraint?.constant = baseHeaderSkinHeight - offsetY
+        } else {
+            headerSkinTopConstraint?.constant = -min(offsetY * 0.65, baseHeaderSkinHeight)
+            headerSkinHeightConstraint?.constant = baseHeaderSkinHeight
+        }
     }
 
-    /// 创建右上角消息通知按钮（左侧）与设置按钮（右侧）
-    private func setupSettingButton() {
-        // 1. 设置按钮（最右侧）
-        settingButton.setImage(
-            UIImage(systemName: "gearshape"),
-            for: .normal
-        )
-        settingButton.tintColor = .white
-        settingButton.accessibilityLabel = "设置"
-        settingButton.translatesAutoresizingMaskIntoConstraints = false
-        settingButton.addTarget(
-            self,
-            action: #selector(openSettings),
-            for: .touchUpInside
-        )
+    // MARK: - 顶部标题与圆形工具按钮
 
-        // 2. 消息通知按钮（位于设置按钮左侧，带未读红点）
-        messageButton.setImage(
-            UIImage(systemName: "bell"),
-            for: .normal
-        )
-        messageButton.tintColor = .white
-        messageButton.accessibilityLabel = "消息中心"
-        messageButton.translatesAutoresizingMaskIntoConstraints = false
-        messageButton.addTarget(
-            self,
-            action: #selector(openMessageCenter),
-            for: .touchUpInside
-        )
+    private func setupTopBar() {
+        let barView = UIView()
+        barView.translatesAutoresizingMaskIntoConstraints = false
+
+        pageTitleLabel.text = "我的"
+        pageTitleLabel.font = .systemFont(ofSize: 28, weight: .bold)
+        pageTitleLabel.textColor = .white
+        pageTitleLabel.layer.shadowColor = UIColor.black.cgColor
+        pageTitleLabel.layer.shadowOpacity = 0.22
+        pageTitleLabel.layer.shadowRadius = 4
+        pageTitleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        pageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        configureHeaderCircleButton(messageButton, systemName: "bell", accessibilityLabel: "消息中心", action: #selector(openMessageCenter))
+        configureHeaderCircleButton(settingButton, systemName: "gearshape", accessibilityLabel: "其他设置", action: #selector(openSettings))
 
         messageUnreadDotView.backgroundColor = .systemRed
         messageUnreadDotView.layer.cornerRadius = 4
+        messageUnreadDotView.layer.borderWidth = 1.2
+        messageUnreadDotView.layer.borderColor = UIColor.white.cgColor
         messageUnreadDotView.isUserInteractionEnabled = false
         messageUnreadDotView.isHidden = true
         messageUnreadDotView.translatesAutoresizingMaskIntoConstraints = false
         messageButton.addSubview(messageUnreadDotView)
 
-        headerView.addSubview(messageButton)
-        headerView.addSubview(settingButton)
+        barView.addSubview(pageTitleLabel)
+        barView.addSubview(messageButton)
+        barView.addSubview(settingButton)
 
         NSLayoutConstraint.activate([
-            // 设置按钮放在顶部第一行，与下方个人资料区留出充足间距
-            settingButton.topAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.topAnchor,
-                constant: 4
-            ),
-            settingButton.trailingAnchor.constraint(
-                equalTo: headerView.trailingAnchor,
-                constant: -16
-            ),
-            settingButton.widthAnchor.constraint(equalToConstant: 44),
-            settingButton.heightAnchor.constraint(equalToConstant: 44),
+            barView.heightAnchor.constraint(equalToConstant: 44),
 
-            // 消息按钮紧靠设置按钮左侧
-            messageButton.centerYAnchor.constraint(equalTo: settingButton.centerYAnchor),
-            messageButton.trailingAnchor.constraint(
-                equalTo: settingButton.leadingAnchor,
-                constant: -2
-            ),
-            messageButton.widthAnchor.constraint(equalToConstant: 44),
-            messageButton.heightAnchor.constraint(equalToConstant: 44),
+            pageTitleLabel.leadingAnchor.constraint(equalTo: barView.leadingAnchor, constant: 4),
+            pageTitleLabel.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
 
-            messageUnreadDotView.topAnchor.constraint(equalTo: messageButton.topAnchor, constant: 10),
-            messageUnreadDotView.trailingAnchor.constraint(equalTo: messageButton.trailingAnchor, constant: -10),
+            settingButton.trailingAnchor.constraint(equalTo: barView.trailingAnchor),
+            settingButton.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
+            settingButton.widthAnchor.constraint(equalToConstant: 38),
+            settingButton.heightAnchor.constraint(equalToConstant: 38),
+
+            messageButton.trailingAnchor.constraint(equalTo: settingButton.leadingAnchor, constant: -10),
+            messageButton.centerYAnchor.constraint(equalTo: barView.centerYAnchor),
+            messageButton.widthAnchor.constraint(equalToConstant: 38),
+            messageButton.heightAnchor.constraint(equalToConstant: 38),
+
+            messageUnreadDotView.topAnchor.constraint(equalTo: messageButton.topAnchor, constant: 7),
+            messageUnreadDotView.trailingAnchor.constraint(equalTo: messageButton.trailingAnchor, constant: -7),
             messageUnreadDotView.widthAnchor.constraint(equalToConstant: 8),
             messageUnreadDotView.heightAnchor.constraint(equalToConstant: 8),
         ])
 
-        updateMessageUnreadDot()
+        mainStackView.addArrangedSubview(barView)
     }
 
-    // MARK: - 个人资料区域
+    private func configureHeaderCircleButton(_ button: UIButton, systemName: String, accessibilityLabel: String, action: Selector) {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        button.setImage(UIImage(systemName: systemName, withConfiguration: cfg), for: .normal)
+        button.tintColor = .white
+        button.backgroundColor = UIColor.white.withAlphaComponent(0.20)
+        button.layer.cornerRadius = 19
+        button.layer.cornerCurve = .continuous
+        button.layer.borderWidth = 1.0
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        button.accessibilityLabel = accessibilityLabel
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: action, for: .touchUpInside)
+    }
 
-    /// 创建头像、昵称和个人资料箭头
-    private func setupProfileView() {
-        // 默认用户头像（圆角矩形）
-        avatarImageView.tintColor = .white
-        avatarImageView.backgroundColor = .clear
-        avatarImageView.layer.cornerRadius = 14
+    // MARK: - 悬浮个人资料卡
+
+    private func setupProfileCard() {
+        profileCardView.layer.cornerRadius = 20
+        profileCardView.layer.cornerCurve = .continuous
+        profileCardView.clipsToBounds = true
+        profileCardView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 实体模式下也采用轻透毛玻璃压在皮肤横幅上，保证头像、昵称与「资料 ›」在任何皮肤下清晰易读
+        profileSolidBlurView.isUserInteractionEnabled = false
+        profileSolidBlurView.translatesAutoresizingMaskIntoConstraints = false
+        profileSolidTintView.isUserInteractionEnabled = false
+        profileSolidTintView.translatesAutoresizingMaskIntoConstraints = false
+        profileCardView.addSubview(profileSolidBlurView)
+        profileCardView.addSubview(profileSolidTintView)
+
+        avatarImageView.contentMode = .scaleAspectFill
+        avatarImageView.layer.cornerRadius = 15
+        avatarImageView.layer.cornerCurve = .continuous
+        avatarImageView.layer.borderWidth = 1.5
+        avatarImageView.layer.borderColor = UIColor.white.withAlphaComponent(0.65).cgColor
         avatarImageView.clipsToBounds = true
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
 
-        // 用户昵称
-        nicknameLabel.textColor = .white
-        nicknameLabel.font = .systemFont(
-            ofSize: 20,
-            weight: .semibold
-        )
+        nicknameLabel.font = .systemFont(ofSize: 19, weight: .bold)
+        nicknameLabel.textColor = .label
         nicknameLabel.numberOfLines = 1
 
-        // 脱敏手机号（小字）
-        phoneLabel.textColor = UIColor.white.withAlphaComponent(0.78)
-        phoneLabel.font = .systemFont(ofSize: 13)
+        phoneLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        phoneLabel.textColor = .secondaryLabel
         phoneLabel.numberOfLines = 1
 
-        let profileTextStackView = UIStackView(
-            arrangedSubviews: [
-                nicknameLabel,
-                phoneLabel,
-            ]
-        )
-        profileTextStackView.axis = .vertical
-        profileTextStackView.alignment = .leading
-        profileTextStackView.spacing = 4
-        profileTextStackView.translatesAutoresizingMaskIntoConstraints = false
+        let textStack = UIStackView(arrangedSubviews: [nicknameLabel, phoneLabel])
+        textStack.axis = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 4
+        textStack.isUserInteractionEnabled = false
+        textStack.translatesAutoresizingMaskIntoConstraints = false
 
-        // 个人资料右侧箭头
-        profileArrow.image = UIImage(
-            systemName: "chevron.right"
-        )
-        profileArrow.tintColor = .white
-        profileArrow.contentMode = .scaleAspectFit
-        profileArrow.translatesAutoresizingMaskIntoConstraints = false
+        profilePillView.layer.cornerRadius = 15
+        profilePillView.layer.cornerCurve = .continuous
+        profilePillView.clipsToBounds = true
+        profilePillView.isUserInteractionEnabled = false
+        profilePillView.translatesAutoresizingMaskIntoConstraints = false
 
-        // 添加到顶部区域
-        headerView.addSubview(avatarImageView)
-        headerView.addSubview(profileTextStackView)
-        headerView.addSubview(profileArrow)
+        profilePillTextLabel.text = "资料"
+        profilePillTextLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        profilePillTextLabel.textColor = .secondaryLabel
+        profilePillTextLabel.setContentHuggingPriority(.required, for: .horizontal)
+        profilePillTextLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        profilePillTextLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        NSLayoutConstraint.activate([
-            // 头像位于设置行下方，避免与设置按钮热区重叠
-            avatarImageView.topAnchor.constraint(
-                equalTo: settingButton.bottomAnchor,
-                constant: 14
-            ),
-            avatarImageView.leadingAnchor.constraint(
-                equalTo: headerView.leadingAnchor,
-                constant: 22
-            ),
-            avatarImageView.bottomAnchor.constraint(
-                equalTo: headerView.bottomAnchor,
-                constant: -42
-            ),
-            avatarImageView.widthAnchor.constraint(
-                equalToConstant: 60
-            ),
-            avatarImageView.heightAnchor.constraint(
-                equalToConstant: 60
-            ),
+        profilePillArrowView.image = UIImage(systemName: "chevron.right")
+        profilePillArrowView.tintColor = SettingsStyle.arrowColor
+        profilePillArrowView.contentMode = .scaleAspectFit
+        profilePillArrowView.translatesAutoresizingMaskIntoConstraints = false
 
-            // 昵称与手机号位于头像右侧居中
-            profileTextStackView.leadingAnchor.constraint(
-                equalTo: avatarImageView.trailingAnchor,
-                constant: 14
-            ),
-            profileTextStackView.centerYAnchor.constraint(
-                equalTo: avatarImageView.centerYAnchor
-            ),
-            profileTextStackView.trailingAnchor.constraint(
-                lessThanOrEqualTo: profileArrow.leadingAnchor,
-                constant: -12
-            ),
+        profilePillView.addSubview(profilePillTextLabel)
+        profilePillView.addSubview(profilePillArrowView)
 
-            // 箭头固定在整个顶部区域最右侧
-            profileArrow.trailingAnchor.constraint(
-                equalTo: headerView.trailingAnchor,
-                constant: -24
-            ),
-            profileArrow.centerYAnchor.constraint(
-                equalTo: avatarImageView.centerYAnchor
-            ),
-            profileArrow.widthAnchor.constraint(
-                equalToConstant: 12
-            ),
-            profileArrow.heightAnchor.constraint(
-                equalToConstant: 16
-            ),
-        ])
+        profileCardView.addSubview(avatarImageView)
+        profileCardView.addSubview(textStack)
+        profileCardView.addSubview(profilePillView)
 
-        // 点击个人资料整行（头像 / 昵称 / 右侧箭头）进入个人资料页
-        let profileTapButton = UIButton(type: .custom)
-        profileTapButton.backgroundColor = .clear
-        profileTapButton.translatesAutoresizingMaskIntoConstraints = false
-        profileTapButton.addTarget(
-            self,
-            action: #selector(openProfile),
-            for: .touchUpInside
-        )
-        headerView.addSubview(profileTapButton)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(openProfile))
+        profileCardView.addGestureRecognizer(tap)
+        profileCardView.isUserInteractionEnabled = true
 
         NSLayoutConstraint.activate([
-            profileTapButton.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
-            profileTapButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
-            profileTapButton.topAnchor.constraint(equalTo: avatarImageView.topAnchor, constant: -4),
-            profileTapButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: 6),
+            profileSolidBlurView.topAnchor.constraint(equalTo: profileCardView.topAnchor),
+            profileSolidBlurView.leadingAnchor.constraint(equalTo: profileCardView.leadingAnchor),
+            profileSolidBlurView.trailingAnchor.constraint(equalTo: profileCardView.trailingAnchor),
+            profileSolidBlurView.bottomAnchor.constraint(equalTo: profileCardView.bottomAnchor),
+
+            profileSolidTintView.topAnchor.constraint(equalTo: profileCardView.topAnchor),
+            profileSolidTintView.leadingAnchor.constraint(equalTo: profileCardView.leadingAnchor),
+            profileSolidTintView.trailingAnchor.constraint(equalTo: profileCardView.trailingAnchor),
+            profileSolidTintView.bottomAnchor.constraint(equalTo: profileCardView.bottomAnchor),
+
+            avatarImageView.topAnchor.constraint(equalTo: profileCardView.topAnchor, constant: 16),
+            avatarImageView.bottomAnchor.constraint(equalTo: profileCardView.bottomAnchor, constant: -16),
+            avatarImageView.leadingAnchor.constraint(equalTo: profileCardView.leadingAnchor, constant: 16),
+            avatarImageView.widthAnchor.constraint(equalToConstant: 56),
+            avatarImageView.heightAnchor.constraint(equalToConstant: 56),
+
+            textStack.leadingAnchor.constraint(equalTo: avatarImageView.trailingAnchor, constant: 14),
+            textStack.centerYAnchor.constraint(equalTo: avatarImageView.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: profilePillView.leadingAnchor, constant: -10),
+
+            profilePillView.trailingAnchor.constraint(equalTo: profileCardView.trailingAnchor, constant: -14),
+            profilePillView.centerYAnchor.constraint(equalTo: avatarImageView.centerYAnchor),
+            profilePillView.heightAnchor.constraint(equalToConstant: 30),
+
+            profilePillTextLabel.leadingAnchor.constraint(equalTo: profilePillView.leadingAnchor, constant: 11),
+            profilePillTextLabel.centerYAnchor.constraint(equalTo: profilePillView.centerYAnchor),
+
+            profilePillArrowView.leadingAnchor.constraint(equalTo: profilePillTextLabel.trailingAnchor, constant: 5),
+            profilePillArrowView.trailingAnchor.constraint(equalTo: profilePillView.trailingAnchor, constant: -10),
+            profilePillArrowView.centerYAnchor.constraint(equalTo: profilePillView.centerYAnchor),
+            profilePillArrowView.widthAnchor.constraint(equalToConstant: 8),
+            profilePillArrowView.heightAnchor.constraint(equalToConstant: 14),
         ])
 
-        // 确保顶部按钮层级始终在最上方，不被个人资料点击层拦截
-        headerView.bringSubviewToFront(messageButton)
-        headerView.bringSubviewToFront(settingButton)
+        profileCardView.zx_configureGlassSurface(
+            cornerRadius: 20,
+            level: .elevated,
+            solidBackground: .clear,
+            showsShadow: false
+        )
 
-        updateProfileInfo()
+        mainStackView.addArrangedSubview(profileCardView)
     }
 
-    /// 刷新顶部头像、昵称与脱敏手机号
-    @objc private func updateProfileInfo() {
-        let session = AuthSessionManager.shared
+    // MARK: - 顶部皮肤快捷切换栏（跟随主题 + 皮肤中心全部精选壁纸）
 
-        avatarImageView.image = session.avatarImage ?? AuthSessionManager.defaultAvatarImage
-        avatarImageView.contentMode = .scaleAspectFill
+    private func setupSkinQuickBar() {
+        let bar = UIView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
 
-        nicknameLabel.text = session.displayNickname
+        skinQuickTitleLabel.text = "顶部皮肤:"
+        skinQuickTitleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        skinQuickTitleLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        skinQuickTitleLabel.layer.shadowColor = UIColor.black.cgColor
+        skinQuickTitleLabel.layer.shadowOpacity = 0.25
+        skinQuickTitleLabel.layer.shadowRadius = 3
+        skinQuickTitleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        skinQuickTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        skinQuickTitleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        skinQuickTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let maskedPhone = session.maskedPhoneNumber
-        phoneLabel.text = maskedPhone
-        phoneLabel.isHidden = maskedPhone.isEmpty
-    }
+        skinQuickScrollView.showsHorizontalScrollIndicator = false
+        skinQuickScrollView.backgroundColor = .clear
+        skinQuickScrollView.translatesAutoresizingMaskIntoConstraints = false
 
-    // MARK: - 下方内容区域
+        skinQuickStack.axis = .horizontal
+        skinQuickStack.alignment = .center
+        skinQuickStack.spacing = 7
+        skinQuickStack.translatesAutoresizingMaskIntoConstraints = false
+        skinQuickScrollView.addSubview(skinQuickStack)
 
-    /// 创建下方浅色背景容器
-    /// 容器向上覆盖蓝色区域一部分
-    /// 只有顶部左右两个角设置圆角
-    private func setupContentContainer() {
-        contentContainerView.backgroundColor = SettingsStyle.pageBackgroundColor
-        contentContainerView.layer.cornerRadius = 24
-
-        // 只设置顶部两个圆角
-        contentContainerView.layer.maskedCorners = [
-            .layerMinXMinYCorner,
-            .layerMaxXMinYCorner,
+        var options: [(title: String, skin: MineHeaderSkin)] = [
+            ("跟随主题", .default),
         ]
+        for wall in MineHeaderSkinCatalog.wallpaperSkins {
+            options.append((wall.name, wall))
+        }
+        skinQuickOptions = options
+        skinQuickButtons.removeAll()
 
-        contentContainerView.clipsToBounds = true
-        contentContainerView.translatesAutoresizingMaskIntoConstraints = false
+        for (idx, item) in options.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.setTitle(item.title, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .semibold)
+            btn.layer.cornerRadius = 13
+            btn.layer.cornerCurve = .continuous
+            btn.applyContentInsets(UIEdgeInsets(top: 5, left: 11, bottom: 5, right: 11))
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(handleSkinQuickPillTapped(_:)), for: .touchUpInside)
+            skinQuickButtons.append(btn)
+            skinQuickStack.addArrangedSubview(btn)
+        }
 
-        // 添加到主页面
-        // 由于顶部区域已经先添加，因此浅色区域会覆盖蓝色区域底部
-        view.addSubview(contentContainerView)
+        bar.addSubview(skinQuickTitleLabel)
+        bar.addSubview(skinQuickScrollView)
 
         NSLayoutConstraint.activate([
-            // 向上覆盖蓝色区域 24pt
-            contentContainerView.topAnchor.constraint(
-                equalTo: headerView.bottomAnchor,
-                constant: -24
-            ),
+            bar.heightAnchor.constraint(equalToConstant: 30),
 
-            // 左右铺满屏幕
-            contentContainerView.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor
-            ),
-            contentContainerView.trailingAnchor.constraint(
-                equalTo: view.trailingAnchor
-            ),
+            skinQuickTitleLabel.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 4),
+            skinQuickTitleLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
 
-            // 延伸到页面底部
-            contentContainerView.bottomAnchor.constraint(
-                equalTo: view.bottomAnchor
-            ),
+            skinQuickScrollView.leadingAnchor.constraint(equalTo: skinQuickTitleLabel.trailingAnchor, constant: 8),
+            skinQuickScrollView.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            skinQuickScrollView.topAnchor.constraint(equalTo: bar.topAnchor),
+            skinQuickScrollView.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+
+            skinQuickStack.topAnchor.constraint(equalTo: skinQuickScrollView.contentLayoutGuide.topAnchor),
+            skinQuickStack.leadingAnchor.constraint(equalTo: skinQuickScrollView.contentLayoutGuide.leadingAnchor),
+            skinQuickStack.trailingAnchor.constraint(equalTo: skinQuickScrollView.contentLayoutGuide.trailingAnchor, constant: -2),
+            skinQuickStack.bottomAnchor.constraint(equalTo: skinQuickScrollView.contentLayoutGuide.bottomAnchor),
+            skinQuickStack.heightAnchor.constraint(equalTo: skinQuickScrollView.frameLayoutGuide.heightAnchor),
         ])
+
+        mainStackView.addArrangedSubview(bar)
     }
 
-    // MARK: - 滚动区域
-
-    /// 创建下方独立滚动视图
-    /// 顶部个人资料区域不参与滚动
-    private func setupScrollView() {
-        scrollView.backgroundColor = .clear
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.alwaysBounceVertical = true
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-
-        contentContainerView.addSubview(scrollView)
-
-        NSLayoutConstraint.activate([
-            // 滚动视图填满下方容器
-            scrollView.topAnchor.constraint(
-                equalTo: contentContainerView.topAnchor
-            ),
-            scrollView.leadingAnchor.constraint(
-                equalTo: contentContainerView.leadingAnchor
-            ),
-            scrollView.trailingAnchor.constraint(
-                equalTo: contentContainerView.trailingAnchor
-            ),
-            scrollView.bottomAnchor.constraint(
-                equalTo: contentContainerView.bottomAnchor
-            ),
-        ])
-
-        // 创建滚动内容容器
-        scrollContentView.backgroundColor = .clear
-        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
-
-        scrollView.addSubview(scrollContentView)
-
-        NSLayoutConstraint.activate([
-            // 内容容器绑定滚动视图的内容区域
-            scrollContentView.topAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.topAnchor
-            ),
-            scrollContentView.leadingAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.leadingAnchor
-            ),
-            scrollContentView.trailingAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.trailingAnchor
-            ),
-            scrollContentView.bottomAnchor.constraint(
-                equalTo: scrollView.contentLayoutGuide.bottomAnchor
-            ),
-
-            // 内容容器宽度与滚动视图保持一致
-            scrollContentView.widthAnchor.constraint(
-                equalTo: scrollView.frameLayoutGuide.widthAnchor
-            ),
-        ])
+    @objc private func handleSkinQuickPillTapped(_ sender: UIButton) {
+        let idx = sender.tag
+        guard skinQuickOptions.indices.contains(idx) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        MineHeaderSkinManager.shared.applySkin(skinQuickOptions[idx].skin)
     }
 
-    // MARK: - 功能分组卡片（数据管理 / 效率工具）
+    private func updateSkinQuickPillsVisual() {
+        let currentId = MineHeaderSkinManager.shared.currentSkin().id
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let inactiveBg = isDark
+            ? UIColor.white.withAlphaComponent(0.14)
+            : UIColor(red: 0.16, green: 0.20, blue: 0.30, alpha: 0.42)
+        for (idx, btn) in skinQuickButtons.enumerated() {
+            let active = skinQuickOptions.indices.contains(idx) && skinQuickOptions[idx].skin.id == currentId
+            if active {
+                btn.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+                btn.applyForegroundColor(UIColor(red: 0.12, green: 0.14, blue: 0.22, alpha: 1))
+                btn.layer.borderWidth = 0
+            } else {
+                btn.backgroundColor = inactiveBg
+                btn.applyForegroundColor(UIColor.white.withAlphaComponent(0.92))
+                btn.layer.borderWidth = 0.6
+                btn.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+            }
+        }
+    }
 
-    /// 创建功能分组卡片
-    /// - 数据管理：网址管理、模型管理
-    /// - 效率工具：我的待办、分屏工作台、扫一扫、天气
-    private func setupFunctionCards() {
-        cardsStackView.axis = .vertical
-        cardsStackView.spacing = 14
-        cardsStackView.translatesAutoresizingMaskIntoConstraints = false
-        scrollContentView.addSubview(cardsStackView)
+    // MARK: - 3×2 快捷工具卡
 
-        let websiteButton = makeCommonEntryButton(
-            symbolName: "folder",
-            title: "网址管理",
-            action: #selector(openWebsiteManagement)
-        )
-        let modelButton = makeCommonEntryButton(
-            symbolName: "square.stack.3d.up",
-            title: "模型管理",
-            action: #selector(openModelManagement)
-        )
+    private func setupToolsCard() {
+        toolsCardView.layer.cornerRadius = 18
+        toolsCardView.layer.cornerCurve = .continuous
+        toolsCardView.clipsToBounds = true
+        toolsCardView.translatesAutoresizingMaskIntoConstraints = false
 
-        let todoButton = makeCommonEntryButton(
+        let todoButton = makeToolTileButton(
             symbolName: "checklist",
             title: "我的待办",
+            accent: UIColor(red: 0.36, green: 0.43, blue: 0.96, alpha: 1),
             action: #selector(openMyTodos)
         )
-        let splitScreenButton = makeCommonEntryButton(
-            symbolName: "rectangle.split.1x2",
+        let weatherButton = makeToolTileButton(
+            symbolName: "cloud.sun.fill",
+            title: "天气",
+            accent: UIColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 1),
+            action: #selector(openWeather)
+        )
+        let websiteButton = makeToolTileButton(
+            symbolName: "globe",
+            title: "网址管理",
+            accent: UIColor(red: 0.06, green: 0.72, blue: 0.51, alpha: 1),
+            action: #selector(openWebsiteManagement)
+        )
+        let modelButton = makeToolTileButton(
+            symbolName: "sparkles",
+            title: "模型管理",
+            accent: UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1),
+            action: #selector(openModelManagement)
+        )
+        let splitScreenButton = makeToolTileButton(
+            symbolName: "rectangle.split.1x2.fill",
             title: "分屏工作台",
+            accent: UIColor(red: 0.05, green: 0.65, blue: 0.91, alpha: 1),
             action: #selector(openSplitScreen)
         )
-        let scanButton = makeCommonEntryButton(
+        let scanButton = makeToolTileButton(
             symbolName: "qrcode.viewfinder",
             title: "扫一扫",
+            accent: UIColor(red: 0.93, green: 0.28, blue: 0.60, alpha: 1),
             action: #selector(openQRScanner)
-        )
-        let weatherButton = makeCommonEntryButton(
-            symbolName: "cloud.sun",
-            title: "天气",
-            action: #selector(openWeather)
         )
 
         // 我的待办未完成角标
@@ -531,144 +599,233 @@ final class MineViewController: UIViewController {
         todoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
         todoButton.addSubview(todoBadgeLabel)
 
-        let dataCard = makeSectionCard(
-            title: "数据管理",
-            buttons: [websiteButton, modelButton]
-        )
-        let toolsCard = makeSectionCard(
-            title: "效率工具",
-            buttons: [todoButton, splitScreenButton, scanButton, weatherButton]
-        )
+        let row1 = UIStackView(arrangedSubviews: [todoButton, weatherButton, websiteButton])
+        row1.axis = .horizontal
+        row1.distribution = .fillEqually
+        row1.spacing = 6
 
-        cardsStackView.addArrangedSubview(dataCard)
-        cardsStackView.addArrangedSubview(toolsCard)
+        let row2 = UIStackView(arrangedSubviews: [modelButton, splitScreenButton, scanButton])
+        row2.axis = .horizontal
+        row2.distribution = .fillEqually
+        row2.spacing = 6
+
+        let gridStack = UIStackView(arrangedSubviews: [row1, row2])
+        gridStack.axis = .vertical
+        gridStack.spacing = 12
+        gridStack.translatesAutoresizingMaskIntoConstraints = false
+        toolsCardView.addSubview(gridStack)
 
         NSLayoutConstraint.activate([
-            cardsStackView.topAnchor.constraint(
-                equalTo: scrollContentView.topAnchor,
-                constant: 20
-            ),
-            cardsStackView.leadingAnchor.constraint(
-                equalTo: scrollContentView.leadingAnchor,
-                constant: 16
-            ),
-            cardsStackView.trailingAnchor.constraint(
-                equalTo: scrollContentView.trailingAnchor,
-                constant: -16
-            ),
-            cardsStackView.bottomAnchor.constraint(
-                lessThanOrEqualTo: scrollContentView.bottomAnchor,
-                constant: -20
-            ),
+            gridStack.topAnchor.constraint(equalTo: toolsCardView.topAnchor, constant: 16),
+            gridStack.leadingAnchor.constraint(equalTo: toolsCardView.leadingAnchor, constant: 12),
+            gridStack.trailingAnchor.constraint(equalTo: toolsCardView.trailingAnchor, constant: -12),
+            gridStack.bottomAnchor.constraint(equalTo: toolsCardView.bottomAnchor, constant: -16),
 
-            todoBadgeLabel.topAnchor.constraint(equalTo: todoButton.topAnchor, constant: 2),
-            todoBadgeLabel.centerXAnchor.constraint(equalTo: todoButton.centerXAnchor, constant: 18),
+            row1.heightAnchor.constraint(equalToConstant: 70),
+            row2.heightAnchor.constraint(equalToConstant: 70),
+
+            todoBadgeLabel.topAnchor.constraint(equalTo: todoButton.topAnchor, constant: 0),
+            todoBadgeLabel.centerXAnchor.constraint(equalTo: todoButton.centerXAnchor, constant: 20),
             todoBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
             todoBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
         ])
 
-        let contentBottomConstraint = cardsStackView.bottomAnchor.constraint(
-            equalTo: scrollContentView.bottomAnchor,
-            constant: -20
+        toolsCardView.zx_configureGlassSurface(
+            cornerRadius: 18,
+            level: .regular,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
         )
-        contentBottomConstraint.priority = .defaultHigh
-        contentBottomConstraint.isActive = true
 
-        updateTodoBadge()
+        mainStackView.addArrangedSubview(toolsCardView)
     }
 
-    private func makeSectionCard(title: String, buttons: [UIButton]) -> UIView {
-        let cardView = UIView()
-        cardView.backgroundColor = SettingsStyle.cardBackgroundColor
-        cardView.layer.cornerRadius = 18
-        cardView.clipsToBounds = true
-        cardView.translatesAutoresizingMaskIntoConstraints = false
-
-        let titleLabel = UILabel()
-        titleLabel.text = title
-        titleLabel.textColor = .label
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(titleLabel)
-
-        let entriesStackView = UIStackView()
-        entriesStackView.axis = .vertical
-        entriesStackView.spacing = 12
-        entriesStackView.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(entriesStackView)
-
-        let columns = 4
-        var index = 0
-        while index < buttons.count {
-            let end = min(index + columns, buttons.count)
-            var rowViews: [UIView] = Array(buttons[index ..< end])
-            while rowViews.count < columns {
-                rowViews.append(UIView())
-            }
-            let rowStack = UIStackView(arrangedSubviews: rowViews)
-            rowStack.axis = .horizontal
-            rowStack.distribution = .fillEqually
-            rowStack.spacing = 8
-            rowStack.heightAnchor.constraint(equalToConstant: 66).isActive = true
-            entriesStackView.addArrangedSubview(rowStack)
-            index = end
-        }
-
-        NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 18),
-            titleLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 18),
-            titleLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -18),
-
-            entriesStackView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 14),
-            entriesStackView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
-            entriesStackView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
-            entriesStackView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -18),
-        ])
-
-        return cardView
-    }
-
-    private func makeCommonEntryButton(
+    private func makeToolTileButton(
         symbolName: String,
         title: String,
+        accent: UIColor,
         action: Selector
     ) -> UIButton {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: action, for: .touchUpInside)
 
-        let iconImageView = UIImageView(image: UIImage(systemName: symbolName))
-        iconImageView.tintColor = .label
-        iconImageView.contentMode = .scaleAspectFit
-        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+        let iconBox = UIView()
+        iconBox.isUserInteractionEnabled = false
+        iconBox.layer.cornerRadius = 14
+        iconBox.layer.cornerCurve = .continuous
+        iconBox.translatesAutoresizingMaskIntoConstraints = false
+        toolIconContainers.append((iconBox, accent))
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+        let iconView = UIImageView(image: UIImage(systemName: symbolName, withConfiguration: cfg))
+        iconView.tintColor = accent
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconBox.addSubview(iconView)
 
         let titleLabel = UILabel()
         titleLabel.text = title
-        titleLabel.font = .systemFont(ofSize: 13)
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let stackView = UIStackView(arrangedSubviews: [iconImageView, titleLabel])
-        stackView.axis = .vertical
-        stackView.alignment = .center
-        stackView.spacing = 6
-        stackView.isUserInteractionEnabled = false
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-
-        button.addSubview(stackView)
+        let stack = UIStackView(arrangedSubviews: [iconBox, titleLabel])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            stackView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-            stackView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: 28),
-            iconImageView.heightAnchor.constraint(equalToConstant: 28),
+            iconBox.widthAnchor.constraint(equalToConstant: 44),
+            iconBox.heightAnchor.constraint(equalToConstant: 44),
+            iconView.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
+
+            stack.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: button.centerYAnchor),
         ])
 
         return button
     }
 
-    /// 刷新「我的待办」未完成角标
+    // MARK: - 快捷设置卡（液态玻璃开关 + 通透度 + 皮肤/主题/深色/字体/悬浮盯盘 + 其他设置）
+
+    private func setupQuickSettingsCard() {
+        // 1. 液态玻璃开关 + 可折叠「玻璃通透度」子行（合在同一个纵向容器内，折叠时不留多余分隔线）
+        let glassGroupStack = UIStackView()
+        glassGroupStack.axis = .vertical
+        glassGroupStack.spacing = 0
+        glassGroupStack.alignment = .fill
+
+        glassSwitchRow = SettingsRowView(
+            title: "液态玻璃",
+            icon: "sparkles.rectangle.stack",
+            isOn: AppGlassTheme.isEnabled
+        )
+        glassSwitchRow.onSwitchChanged = { [weak self] isOn in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            AppGlassTheme.isEnabled = isOn
+            self?.updateGlassRowsState(animated: true)
+        }
+        glassGroupStack.addArrangedSubview(glassSwitchRow)
+
+        // 通透度选择子行
+        intensityRowContainer.backgroundColor = .clear
+        intensityRowContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        intensitySeparator.backgroundColor = SettingsStyle.separatorColor
+        intensitySeparator.translatesAutoresizingMaskIntoConstraints = false
+        intensityRowContainer.addSubview(intensitySeparator)
+
+        let intensityIcon = UIImageView(image: UIImage(systemName: "slider.horizontal.3"))
+        intensityIcon.tintColor = SettingsStyle.iconColor
+        intensityIcon.contentMode = .scaleAspectFit
+        intensityIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        let intensityLabel = UILabel()
+        intensityLabel.text = "玻璃通透度"
+        intensityLabel.font = SettingsStyle.titleFont
+        intensityLabel.textColor = .label
+        intensityLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let intensityCases = AppGlassIntensity.allCases
+        let currentIdx = intensityCases.firstIndex(of: AppGlassTheme.intensity) ?? 1
+        intensityPillsView = FundSegmentedPillsView(
+            items: intensityCases.map(\.displayName),
+            selectedIndex: currentIdx,
+            layoutMode: .compact
+        )
+        intensityPillsView.translatesAutoresizingMaskIntoConstraints = false
+        intensityPillsView.onSelectionChanged = { idx in
+            guard idx >= 0, idx < intensityCases.count else { return }
+            AppGlassTheme.intensity = intensityCases[idx]
+        }
+
+        intensityRowContainer.addSubview(intensityIcon)
+        intensityRowContainer.addSubview(intensityLabel)
+        intensityRowContainer.addSubview(intensityPillsView)
+
+        NSLayoutConstraint.activate([
+            intensityRowContainer.heightAnchor.constraint(equalToConstant: 54),
+
+            intensitySeparator.topAnchor.constraint(equalTo: intensityRowContainer.topAnchor),
+            intensitySeparator.leadingAnchor.constraint(equalTo: intensityRowContainer.leadingAnchor, constant: 16),
+            intensitySeparator.trailingAnchor.constraint(equalTo: intensityRowContainer.trailingAnchor, constant: -16),
+            intensitySeparator.heightAnchor.constraint(equalToConstant: SettingsStyle.separatorHeight),
+
+            intensityIcon.leadingAnchor.constraint(equalTo: intensityRowContainer.leadingAnchor, constant: SettingsStyle.iconLeadingSpacing),
+            intensityIcon.centerYAnchor.constraint(equalTo: intensityRowContainer.centerYAnchor),
+            intensityIcon.widthAnchor.constraint(equalToConstant: SettingsStyle.iconSize),
+            intensityIcon.heightAnchor.constraint(equalToConstant: SettingsStyle.iconSize),
+
+            intensityLabel.leadingAnchor.constraint(equalTo: intensityIcon.trailingAnchor, constant: SettingsStyle.iconTitleSpacing),
+            intensityLabel.centerYAnchor.constraint(equalTo: intensityRowContainer.centerYAnchor),
+
+            intensityPillsView.trailingAnchor.constraint(equalTo: intensityRowContainer.trailingAnchor, constant: -16),
+            intensityPillsView.centerYAnchor.constraint(equalTo: intensityRowContainer.centerYAnchor),
+            intensityLabel.trailingAnchor.constraint(lessThanOrEqualTo: intensityPillsView.leadingAnchor, constant: -10),
+        ])
+
+        glassGroupStack.addArrangedSubview(intensityRowContainer)
+        quickSettingsCard.addRow(glassGroupStack)
+
+        // 2. 皮肤中心
+        skinRow = SettingsRowView(title: "皮肤中心", icon: "paintpalette")
+        skinRow.onTap = { [weak self] in self?.openSkinCenter() }
+        quickSettingsCard.addRow(skinRow)
+
+        // 3. 主题配色
+        themeColorRow = SettingsRowView(title: "主题配色", icon: "swatchpalette")
+        themeColorRow.onTap = { [weak self] in self?.openThemeColor() }
+        quickSettingsCard.addRow(themeColorRow)
+
+        // 4. 深色模式
+        darkModeRow = SettingsRowView(title: "深色模式", icon: "moon")
+        darkModeRow.onTap = { [weak self] in self?.openDarkMode() }
+        quickSettingsCard.addRow(darkModeRow)
+
+        // 5. 字体与缩放
+        fontSizeRow = SettingsRowView(title: "字体与缩放", icon: "textformat.size")
+        fontSizeRow.onTap = { [weak self] in self?.openFontSize() }
+        quickSettingsCard.addRow(fontSizeRow)
+
+        // 6. 悬浮盯盘
+        monitorRow = SettingsRowView(title: "悬浮盯盘", icon: "waveform.path.ecg")
+        monitorRow.onTap = { [weak self] in self?.openFloatingMonitor() }
+        quickSettingsCard.addRow(monitorRow)
+
+        // 7. 其他设置
+        otherSettingsRow = SettingsRowView(title: "其他设置", icon: "gearshape")
+        otherSettingsRow.setRightText("通知 · 卡片 · 动效 · 通用 · 关于")
+        otherSettingsRow.onTap = { [weak self] in self?.openSettings() }
+        quickSettingsCard.addRow(otherSettingsRow)
+
+        mainStackView.addArrangedSubview(quickSettingsCard)
+    }
+
+    // MARK: - 状态刷新
+
+    @objc private func updateHeaderSkin() {
+        let skin = MineHeaderSkinManager.shared.currentSkin()
+        headerSkinBackdropView.apply(skin: skin)
+        skinRow?.setRightText(skin.id == MineHeaderSkin.default.id ? "跟随主题" : skin.name)
+        updateSkinQuickPillsVisual()
+    }
+
+    @objc private func updateProfileInfo() {
+        let session = AuthSessionManager.shared
+        avatarImageView.image = session.avatarImage ?? AuthSessionManager.defaultAvatarImage
+        nicknameLabel.text = session.displayNickname
+        let maskedPhone = session.maskedPhoneNumber
+        phoneLabel.text = maskedPhone.isEmpty ? "知行 · 个人工作台" : maskedPhone
+    }
+
     @objc private func updateTodoBadge() {
         let count = HomeTodoDataStore.shared.pendingCount()
         if count > 0 {
@@ -679,9 +836,173 @@ final class MineViewController: UIViewController {
         }
     }
 
+    @objc private func updateMessageUnreadDot() {
+        messageUnreadDotView.isHidden = AppMessageDataStore.shared.unreadCount() == 0
+    }
+
+    @objc private func handleGlassOrThemeChanged() {
+        updateGlassRowsState(animated: false)
+        updateThemeColorRowStatus()
+        refreshGlassAndThemeAppearance()
+    }
+
+    private func updateGlassRowsState(animated: Bool) {
+        let enabled = AppGlassTheme.isEnabled
+        if glassSwitchRow.isSwitchOn != enabled {
+            glassSwitchRow.setSwitchOn(enabled, animated: animated)
+        }
+        let idx = AppGlassIntensity.allCases.firstIndex(of: AppGlassTheme.intensity) ?? 1
+        if intensityPillsView.selectedIndex != idx {
+            intensityPillsView.select(index: idx, notify: false)
+        }
+        let shouldHide = !enabled
+        if intensityRowContainer.isHidden != shouldHide {
+            if animated {
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut]) {
+                    self.intensityRowContainer.isHidden = shouldHide
+                    self.intensityRowContainer.alpha = shouldHide ? 0 : 1
+                    self.view.layoutIfNeeded()
+                }
+            } else {
+                intensityRowContainer.isHidden = shouldHide
+                intensityRowContainer.alpha = shouldHide ? 0 : 1
+            }
+        }
+    }
+
+    private func updateThemeColorRowStatus() {
+        themeColorRow?.setRightText(AppTheme.currentDisplayName)
+    }
+
+    private func updateDarkModeRowStatus() {
+        let followSystem = UserDefaults.standard.bool(forKey: "appFollowSystemDarkMode")
+        let darkModeEnabled = UserDefaults.standard.bool(forKey: "appDarkModeEnabled")
+        if followSystem {
+            darkModeRow?.setRightText("跟随系统")
+        } else {
+            darkModeRow?.setRightText(darkModeEnabled ? "深色模式" : "浅色模式")
+        }
+    }
+
+    @objc private func updateFontSizeRowStatus() {
+        fontSizeRow?.setRightText(AppFontManager.shared.currentLevelName)
+    }
+
+    @objc private func updateMonitorRowStatus() {
+        let store = FloatingMonitorStore.shared
+        let hasBall = store.isEnabled
+        let hasIsland = store.showInDynamicIsland
+        let text: String
+        switch (hasIsland, hasBall) {
+        case (true, true): text = "灵动岛 + 悬浮球"
+        case (true, false): text = "仅灵动岛"
+        case (false, true): text = "仅悬浮球"
+        case (false, false): text = "已关闭"
+        }
+        monitorRow?.setRightText(text)
+    }
+
+    private func refreshGlassAndThemeAppearance() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let glassOn = AppGlassTheme.isEnabled
+
+        view.backgroundColor = glassOn
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
+        meshBackdropView.refreshAppearance()
+
+        // 个人资料卡：玻璃态交由 AppGlassBackingView 渲染；实体态采用柔和半透白/深灰磨砂贴合顶部皮肤横幅
+        profileSolidBlurView.isHidden = glassOn
+        profileSolidTintView.isHidden = glassOn
+        if !glassOn {
+            profileSolidBlurView.effect = UIBlurEffect(style: isDark ? .systemMaterialDark : .systemChromeMaterialLight)
+            profileSolidTintView.backgroundColor = isDark
+                ? UIColor(red: 0.11, green: 0.12, blue: 0.16, alpha: 0.68)
+                : UIColor.white.withAlphaComponent(0.76)
+            profileCardView.layer.borderWidth = 1.0
+            profileCardView.layer.borderColor = (isDark
+                ? UIColor.white.withAlphaComponent(0.14)
+                : UIColor.white.withAlphaComponent(0.75)).cgColor
+        }
+        profileCardView.zx_refreshGlassSurfaceIfNeeded()
+
+        profilePillView.backgroundColor = glassOn
+            ? AppGlassTheme.subtleFillColor()
+            : (isDark ? UIColor.white.withAlphaComponent(0.10) : UIColor.black.withAlphaComponent(0.06))
+        updateSkinQuickPillsVisual()
+
+        // 工具图标底块柔和着色
+        for item in toolIconContainers {
+            let alpha: CGFloat = isDark ? (glassOn ? 0.24 : 0.20) : (glassOn ? 0.14 : 0.11)
+            item.view.backgroundColor = item.accent.withAlphaComponent(alpha)
+        }
+        toolsCardView.zx_refreshGlassSurfaceIfNeeded()
+        quickSettingsCard.zx_refreshGlassSurfaceIfNeeded()
+        glassSwitchRow?.setIconTintColor(glassOn ? AppTheme.primaryColor : SettingsStyle.iconColor)
+    }
+
     // MARK: - 页面跳转
 
-    /// 打开二维码扫描页面
+    private func pushWithNavigationBar(_ viewController: UIViewController) {
+        viewController.hidesBottomBarWhenPushed = true
+        navigationController?.setNavigationBarHidden(false, animated: true)
+        navigationController?.pushViewController(viewController, animated: true)
+    }
+
+    @objc private func openProfile() {
+        pushWithNavigationBar(ProfileViewController())
+    }
+
+    @objc private func openMessageCenter() {
+        pushWithNavigationBar(MessageCenterViewController())
+    }
+
+    @objc private func openSettings() {
+        pushWithNavigationBar(SettingsViewController())
+    }
+
+    @objc private func openSkinCenter() {
+        pushWithNavigationBar(SkinCenterViewController())
+    }
+
+    @objc private func openThemeColor() {
+        pushWithNavigationBar(ThemeColorSettingsViewController())
+    }
+
+    @objc private func openDarkMode() {
+        pushWithNavigationBar(DarkModeSettingsViewController())
+    }
+
+    @objc private func openFontSize() {
+        pushWithNavigationBar(FontSizeSettingsViewController())
+    }
+
+    @objc private func openFloatingMonitor() {
+        pushWithNavigationBar(FloatingMonitorManageViewController())
+    }
+
+    @objc private func openMyTodos() {
+        pushWithNavigationBar(MyTodosViewController())
+    }
+
+    @objc private func openWeather() {
+        let weatherVC = WeatherViewController()
+        weatherVC.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(weatherVC, animated: true)
+    }
+
+    @objc private func openWebsiteManagement() {
+        pushWithNavigationBar(WebsiteManagementViewController())
+    }
+
+    @objc private func openModelManagement() {
+        pushWithNavigationBar(ModelManagementViewController())
+    }
+
+    @objc private func openSplitScreen() {
+        pushWithNavigationBar(SplitScreenViewController(presentationMode: .pushedStandard))
+    }
+
     @objc private func openQRScanner() {
         let scannerVC = QRScannerViewController()
         scannerVC.modalPresentationStyle = .fullScreen
@@ -706,116 +1027,5 @@ final class MineViewController: UIViewController {
         }
 
         present(scannerVC, animated: true)
-    }
-
-    /// 打开模型管理页面
-    @objc private func openModelManagement() {
-        let modelManagementVC = ModelManagementViewController()
-
-        // 推入下一级页面时隐藏底部 TabBar
-        modelManagementVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            modelManagementVC,
-            animated: true
-        )
-    }
-
-    /// 打开网址管理页面
-    @objc private func openWebsiteManagement() {
-        let websiteManagementVC = WebsiteManagementViewController()
-
-        // 推入下一级页面时隐藏底部 TabBar
-        websiteManagementVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            websiteManagementVC,
-            animated: true
-        )
-    }
-
-    /// 打开天气页面
-    @objc private func openWeather() {
-        let weatherVC = WeatherViewController()
-        weatherVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            weatherVC,
-            animated: true
-        )
-    }
-
-    /// 打开分屏工作台页面（传统 Push 方式进入，保留公共返回按钮）
-    @objc private func openSplitScreen() {
-        let splitVC = SplitScreenViewController(presentationMode: .pushedStandard)
-        splitVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            splitVC,
-            animated: true
-        )
-    }
-
-    /// 打开我的待办页面
-    @objc private func openMyTodos() {
-        let myTodosVC = MyTodosViewController()
-        myTodosVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            myTodosVC,
-            animated: true
-        )
-    }
-
-    /// 刷新消息中心未读红点
-    @objc private func updateMessageUnreadDot() {
-        messageUnreadDotView.isHidden = AppMessageDataStore.shared.unreadCount() == 0
-    }
-
-    /// 打开消息中心页面
-    @objc private func openMessageCenter() {
-        let messageVC = MessageCenterViewController()
-        messageVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            messageVC,
-            animated: true
-        )
-    }
-
-    /// 打开设置页面
-    @objc private func openSettings() {
-        let settingsVC = SettingsViewController()
-
-        // 推入下一级页面时隐藏底部 TabBar
-        settingsVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            settingsVC,
-            animated: true
-        )
-    }
-
-    /// 打开个人资料页面
-    @objc private func openProfile() {
-        let profileVC = ProfileViewController()
-        profileVC.hidesBottomBarWhenPushed = true
-
-        navigationController?.pushViewController(
-            profileVC,
-            animated: true
-        )
-    }
-
-    /// 页面即将显示时隐藏系统导航栏并刷新个人资料
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-
-        navigationController?.setNavigationBarHidden(true, animated: animated)
-        TodoNotificationManager.shared.syncDeliveredNotifications()
-        updateHeaderSkin()
-        updateProfileInfo()
-        updateTodoBadge()
-        updateMessageUnreadDot()
     }
 }

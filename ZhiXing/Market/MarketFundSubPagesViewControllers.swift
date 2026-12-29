@@ -2223,7 +2223,12 @@ final class FundHoldingsFullViewController: UIViewController {
     }
 
     private func makeCard() -> UIView {
-        let v = UIView(); v.backgroundColor = MarketTheme.cardBackground; v.layer.cornerRadius = 15; return v
+        let v = UIView()
+        v.backgroundColor = MarketTheme.cardBackground
+        v.layer.cornerRadius = 15
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(cornerRadius: 15, level: .regular, solidBackground: MarketTheme.cardBackground, showsShadow: false)
+        return v
     }
 
     private func pin(_ sub: UIView, in parent: UIView, inset: CGFloat) {
@@ -2853,7 +2858,12 @@ final class FundProfileFullViewController: UIViewController {
     }
 
     private func makeCard() -> UIView {
-        let v = UIView(); v.backgroundColor = MarketTheme.cardBackground; v.layer.cornerRadius = 15; return v
+        let v = UIView()
+        v.backgroundColor = MarketTheme.cardBackground
+        v.layer.cornerRadius = 15
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(cornerRadius: 15, level: .regular, solidBackground: MarketTheme.cardBackground, showsShadow: false)
+        return v
     }
 
     private func pin(_ sub: UIView, in parent: UIView, inset: CGFloat) {
@@ -4806,7 +4816,14 @@ final class FundManagerDetailViewController: UIViewController {
 
     private func makeTitle(_ t: String) -> UILabel { let l = UILabel(); l.text = t; l.font = .systemFont(ofSize: 17.5, weight: .regular); return l }
     private func makeSub(_ t: String) -> UILabel { let l = UILabel(); l.text = t; l.font = .systemFont(ofSize: 11.5); l.textColor = .secondaryLabel; return l }
-    private func makeCard() -> UIView { let v = UIView(); v.backgroundColor = MarketTheme.cardBackground; v.layer.cornerRadius = 14; return v }
+    private func makeCard() -> UIView {
+        let v = UIView()
+        v.backgroundColor = MarketTheme.cardBackground
+        v.layer.cornerRadius = 14
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(cornerRadius: 14, level: .regular, solidBackground: MarketTheme.cardBackground, showsShadow: false)
+        return v
+    }
     private func pin(_ sub: UIView, in parent: UIView, inset: CGFloat) {
         NSLayoutConstraint.activate([
             sub.topAnchor.constraint(equalTo: parent.topAnchor, constant: inset),
@@ -5374,6 +5391,9 @@ final class FundCompareSelectViewController: UIViewController {
             displayedFunds = cachedRecentList
         }
         tableView.reloadData()
+        tableView.backgroundView = (!keyword.isEmpty && displayedFunds.isEmpty)
+            ? MarketSearchEmptyCardView.makeTableBackgroundContainer()
+            : nil
         renderBottomBar()
     }
 

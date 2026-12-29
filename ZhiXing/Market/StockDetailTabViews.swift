@@ -14,6 +14,13 @@ enum StockDetailUI {
         let card = UIView()
         card.backgroundColor = MarketTheme.cardBackground
         card.layer.cornerRadius = 15
+        card.clipsToBounds = true
+        card.zx_configureGlassSurface(
+            cornerRadius: 15,
+            level: .regular,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 10

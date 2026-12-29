@@ -64,6 +64,11 @@ final class FontSizeSettingsViewController: UIViewController {
         updateFontPreview()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+    }
+
     // MARK: - 导航栏
 
     /// 设置统一导航栏
@@ -87,6 +92,13 @@ final class FontSizeSettingsViewController: UIViewController {
     private func setupSettingCard() {
         settingCardView.backgroundColor = SettingsStyle.cardBackgroundColor
         settingCardView.layer.cornerRadius = SettingsStyle.cardCornerRadius
+        settingCardView.clipsToBounds = true
+        settingCardView.zx_configureGlassSurface(
+            cornerRadius: SettingsStyle.cardCornerRadius,
+            level: .regular,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
+        )
         settingCardView.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(settingCardView)

@@ -716,6 +716,12 @@ final class MarketFundDetailViewController: UIViewController {
 
     private func setupBottomBar() {
         bottomBar.backgroundColor = MarketTheme.cardBackground
+        bottomBar.zx_configureGlassSurface(
+            cornerRadius: 0,
+            level: .elevated,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
 
@@ -3385,6 +3391,13 @@ final class MarketFundDetailViewController: UIViewController {
         let v = UIView()
         v.backgroundColor = MarketTheme.cardBackground
         v.layer.cornerRadius = 15
+        v.clipsToBounds = true
+        v.zx_configureGlassSurface(
+            cornerRadius: 15,
+            level: .regular,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         return v
     }
 

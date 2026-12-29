@@ -10,10 +10,13 @@ import UIKit
 /// 基金模块浅色 / 深色双模式设计 Token 与可复用组件
 /// 采用实体分层卡片 + 1px 细描边 + 微渐变方案，后续全局切换液态玻璃时只需替换 `FundCardContainerView` 与 `FundSurfaceTheme` 底层材质。
 enum FundSurfaceTheme {
-    /// 页面底色（浅：#F4F5F9 / 深：#0C0E14）
+    /// 页面底色（液态玻璃态采用柔雾弥散底色；实体态：浅 #F4F5F9 / 深 #0C0E14）
     static var pageBackground: UIColor {
         UIColor { tc in
-            tc.userInterfaceStyle == .dark
+            if AppGlassTheme.isEnabled {
+                return AppGlassTheme.pageBackgroundColor.resolvedColor(with: tc)
+            }
+            return tc.userInterfaceStyle == .dark
                 ? UIColor(red: 0.047, green: 0.055, blue: 0.078, alpha: 1)
                 : UIColor(red: 0.957, green: 0.961, blue: 0.976, alpha: 1)
         }
@@ -40,7 +43,10 @@ enum FundSurfaceTheme {
     /// 胶囊 / 筛选槽位 / 浅底标签填充
     static var subtleFill: UIColor {
         UIColor { tc in
-            tc.userInterfaceStyle == .dark
+            if AppGlassTheme.isEnabled {
+                return AppGlassTheme.subtleFillColor().resolvedColor(with: tc)
+            }
+            return tc.userInterfaceStyle == .dark
                 ? UIColor(red: 0.122, green: 0.141, blue: 0.200, alpha: 1)
                 : UIColor(red: 0.941, green: 0.949, blue: 0.973, alpha: 1)
         }
@@ -48,11 +54,7 @@ enum FundSurfaceTheme {
 
     /// 列表内部分隔线
     static var divider: UIColor {
-        UIColor { tc in
-            tc.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.08)
-                : UIColor(red: 0.902, green: 0.910, blue: 0.941, alpha: 1)
-        }
+        AppGlassTheme.dividerColor
     }
 
     /// 动态主题强调色（深色模式下若为默认薰衣草紫自动微提亮，自定义主题色则原样跟随）
@@ -202,6 +204,7 @@ enum FundSurfaceTheme {
 
 class FundCardContainerView: UIView {
     private let clipView = UIView()
+    private let glassBackingView: AppGlassBackingView
     private let gradientLayer = CAGradientLayer()
     private var washColorsProvider: ((UITraitCollection) -> [UIColor])?
     private var customBorderColor: UIColor?
@@ -214,6 +217,7 @@ class FundCardContainerView: UIView {
     init(cornerRadius: CGFloat = 18, showsShadow: Bool = true) {
         self.cornerRadiusValue = cornerRadius
         self.showsShadow = showsShadow
+        self.glassBackingView = AppGlassBackingView(level: .regular, cornerRadius: cornerRadius)
         super.init(frame: .zero)
         backgroundColor = FundSurfaceTheme.cardBackground
 
@@ -223,23 +227,47 @@ class FundCardContainerView: UIView {
         clipView.clipsToBounds = true
         clipView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(clipView)
+
+        glassBackingView.isHidden = !AppGlassTheme.isEnabled
+        glassBackingView.translatesAutoresizingMaskIntoConstraints = false
+        clipView.addSubview(glassBackingView)
+
         NSLayoutConstraint.activate([
             clipView.topAnchor.constraint(equalTo: topAnchor),
             clipView.leadingAnchor.constraint(equalTo: leadingAnchor),
             clipView.trailingAnchor.constraint(equalTo: trailingAnchor),
             clipView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            glassBackingView.topAnchor.constraint(equalTo: clipView.topAnchor),
+            glassBackingView.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
+            glassBackingView.trailingAnchor.constraint(equalTo: clipView.trailingAnchor),
+            glassBackingView.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
         ])
 
         gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
         gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
         gradientLayer.isHidden = true
-        clipView.layer.insertSublayer(gradientLayer, at: 0)
+        clipView.layer.insertSublayer(gradientLayer, above: glassBackingView.layer)
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassThemeChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
         refreshChrome()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleGlassThemeChanged() {
+        refreshChrome()
+    }
 
     func setGradientWash(
         start: CGPoint = CGPoint(x: 0.0, y: 0.0),
@@ -261,7 +289,7 @@ class FundCardContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         gradientLayer.frame = clipView.bounds
-        if showsShadow && traitCollection.userInterfaceStyle != .dark {
+        if showsShadow && (AppGlassTheme.isEnabled || traitCollection.userInterfaceStyle != .dark) {
             layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadiusValue).cgPath
         } else {
             layer.shadowPath = nil
@@ -276,14 +304,40 @@ class FundCardContainerView: UIView {
     }
 
     func refreshChrome() {
-        backgroundColor = FundSurfaceTheme.cardBackground
-        FundSurfaceTheme.applyCardChrome(
-            to: layer,
-            traitCollection: traitCollection,
-            cornerRadius: cornerRadiusValue,
-            borderColor: customBorderColor,
-            showsShadow: showsShadow
-        )
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        if AppGlassTheme.isEnabled {
+            backgroundColor = .clear
+            glassBackingView.isHidden = false
+            glassBackingView.refresh(
+                level: .regular,
+                cornerRadius: cornerRadiusValue,
+                maskedCorners: [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            )
+            layer.cornerRadius = cornerRadiusValue
+            layer.cornerCurve = .continuous
+            layer.borderWidth = 1.0
+            layer.borderColor = (customBorderColor ?? AppGlassTheme.cardBorderColor(level: .regular))
+                .resolvedColor(with: traitCollection).cgColor
+            if showsShadow {
+                layer.shadowColor = UIColor.black.cgColor
+                layer.shadowOpacity = isDark ? 0.34 : 0.075
+                layer.shadowRadius = isDark ? 20 : 12
+                layer.shadowOffset = CGSize(width: 0, height: isDark ? 8 : 4)
+                layer.masksToBounds = false
+            } else {
+                layer.shadowOpacity = 0
+            }
+        } else {
+            glassBackingView.isHidden = true
+            backgroundColor = FundSurfaceTheme.cardBackground
+            FundSurfaceTheme.applyCardChrome(
+                to: layer,
+                traitCollection: traitCollection,
+                cornerRadius: cornerRadiusValue,
+                borderColor: customBorderColor,
+                showsShadow: showsShadow
+            )
+        }
         if let provider = washColorsProvider {
             gradientLayer.colors = provider(traitCollection).map { $0.resolvedColor(with: traitCollection).cgColor }
         }
@@ -615,10 +669,26 @@ final class FundSegmentedPillsView: UIView {
 
         setItems(items, selectedIndex: self.selectedIndex)
         refreshBorder()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleGlassChanged() {
+        backgroundColor = FundSurfaceTheme.subtleFill
+        refreshBorder()
+        updateSelectionAppearance()
+    }
 
     func setItems(_ items: [String], selectedIndex: Int) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -675,7 +745,9 @@ final class FundSegmentedPillsView: UIView {
     }
 
     private func refreshBorder() {
-        layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
+        layer.borderColor = (AppGlassTheme.isEnabled
+            ? AppGlassTheme.cardBorderColor(level: .pill)
+            : FundSurfaceTheme.cardBorder).resolvedColor(with: traitCollection).cgColor
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1011,5 +1083,260 @@ final class FundModernQuoteRowView: UIControl {
                 self.backgroundColor = self.isHighlighted ? FundSurfaceTheme.subtleFill : .clear
             }
         }
+    }
+}
+
+// MARK: - 搜索无结果空状态插画卡片（城市剪影 + 暖黄小树 + 3D 蓝色放大镜 + 「前不见古人，后不见来者，看看其他结果」）
+
+final class MarketSearchEmptyCardView: UIView {
+    private let illustrationView = MarketSearchEmptyIllustrationView()
+    private let messageLabel = UILabel()
+
+    init(message: String = "前不见古人，后不见来者，看看其他结果") {
+        super.init(frame: .zero)
+        layer.cornerRadius = 16
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        zx_configureGlassSurface(
+            cornerRadius: 16,
+            level: .regular,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
+
+        illustrationView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(illustrationView)
+
+        messageLabel.text = message
+        messageLabel.font = .systemFont(ofSize: 14.5, weight: .regular)
+        messageLabel.textColor = .secondaryLabel
+        messageLabel.textAlignment = .center
+        messageLabel.numberOfLines = 0
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(messageLabel)
+
+        NSLayoutConstraint.activate([
+            illustrationView.topAnchor.constraint(equalTo: topAnchor, constant: 32),
+            illustrationView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            illustrationView.widthAnchor.constraint(equalToConstant: 140),
+            illustrationView.heightAnchor.constraint(equalToConstant: 98),
+
+            messageLabel.topAnchor.constraint(equalTo: illustrationView.bottomAnchor, constant: 16),
+            messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -32),
+        ])
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            zx_refreshGlassSurfaceIfNeeded()
+        }
+    }
+
+    @objc private func handleGlassChanged() {
+        zx_refreshGlassSurfaceIfNeeded()
+    }
+
+    /// 供 UITableView.backgroundView 直接挂载，顶部留出卡片边距并居中排布
+    static func makeTableBackgroundContainer(
+        message: String = "前不见古人，后不见来者，看看其他结果",
+        topInset: CGFloat = 12,
+        horizontalInset: CGFloat = 14
+    ) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .clear
+        let card = MarketSearchEmptyCardView(message: message)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: host.topAnchor, constant: topInset),
+            card.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: horizontalInset),
+            card.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -horizontalInset),
+        ])
+        return host
+    }
+}
+
+private final class MarketSearchEmptyIllustrationView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setNeedsDisplay()
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let w = rect.width
+        let h = rect.height
+        let space = CGColorSpaceCreateDeviceRGB()
+
+        // 1. 背景浅蓝灰城市楼宇剪影（柔和向上凸起、底部渐隐）
+        let cityTopCol = isDark
+            ? UIColor(red: 0.36, green: 0.44, blue: 0.64, alpha: 0.24)
+            : UIColor(red: 0.87, green: 0.90, blue: 0.96, alpha: 0.72)
+        let cityBotCol = cityTopCol.withAlphaComponent(0.0)
+
+        let skyline = UIBezierPath()
+        let baseY = h * 0.86
+        let buildings: [(x: CGFloat, bw: CGFloat, bh: CGFloat, r: CGFloat)] = [
+            (w * 0.14, w * 0.18, h * 0.44, 4),
+            (w * 0.30, w * 0.22, h * 0.68, 5),
+            (w * 0.50, w * 0.20, h * 0.54, 4),
+            (w * 0.68, w * 0.18, h * 0.40, 4),
+        ]
+        for b in buildings {
+            let r = CGRect(x: b.x, y: baseY - b.bh, width: b.bw, height: b.bh)
+            skyline.append(UIBezierPath(roundedRect: r, cornerRadius: b.r))
+        }
+        ctx.saveGState()
+        skyline.addClip()
+        if let grad = CGGradient(colorsSpace: space, colors: [cityTopCol.cgColor, cityBotCol.cgColor] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: h * 0.16), end: CGPoint(x: 0, y: baseY), options: [])
+        }
+        ctx.restoreGState()
+
+        // 浅色楼宇小窗点缀
+        let winCol = isDark ? UIColor.white.withAlphaComponent(0.10) : UIColor.white.withAlphaComponent(0.70)
+        winCol.setFill()
+        for row in 0 ..< 3 {
+            let wy = baseY - h * 0.52 + CGFloat(row) * 7
+            UIBezierPath(roundedRect: CGRect(x: w * 0.36, y: wy, width: 7, height: 3), cornerRadius: 1.5).fill()
+            UIBezierPath(roundedRect: CGRect(x: w * 0.43, y: wy, width: 5, height: 3), cornerRadius: 1.5).fill()
+        }
+
+        // 2. 左右两棵暖金色小树（左小右大，水滴树冠 + 细树干）
+        func drawTree(cx: CGFloat, baseY: CGFloat, crownW: CGFloat, crownH: CGFloat, trunkH: CGFloat) {
+            let trunkCol = isDark
+                ? UIColor(red: 0.72, green: 0.56, blue: 0.32, alpha: 0.75)
+                : UIColor(red: 0.78, green: 0.62, blue: 0.34, alpha: 0.85)
+            trunkCol.setStroke()
+            let trunk = UIBezierPath()
+            trunk.move(to: CGPoint(x: cx, y: baseY))
+            trunk.addLine(to: CGPoint(x: cx, y: baseY - trunkH))
+            trunk.lineWidth = 2.0
+            trunk.lineCapStyle = .round
+            trunk.stroke()
+
+            let tipY = baseY - trunkH - crownH
+            let bellyY = baseY - trunkH - crownW * 0.46
+            let crown = UIBezierPath()
+            crown.move(to: CGPoint(x: cx, y: tipY))
+            crown.addCurve(
+                to: CGPoint(x: cx + crownW * 0.5, y: bellyY),
+                controlPoint1: CGPoint(x: cx + crownW * 0.36, y: tipY + crownH * 0.35),
+                controlPoint2: CGPoint(x: cx + crownW * 0.52, y: bellyY - crownH * 0.18)
+            )
+            crown.addArc(withCenter: CGPoint(x: cx, y: bellyY), radius: crownW * 0.5, startAngle: 0, endAngle: .pi, clockwise: true)
+            crown.addCurve(
+                to: CGPoint(x: cx, y: tipY),
+                controlPoint1: CGPoint(x: cx - crownW * 0.52, y: bellyY - crownH * 0.18),
+                controlPoint2: CGPoint(x: cx - crownW * 0.36, y: tipY + crownH * 0.35)
+            )
+            crown.close()
+
+            ctx.saveGState()
+            crown.addClip()
+            let c1 = UIColor(red: 1.0, green: 0.84, blue: 0.44, alpha: 1).cgColor
+            let c2 = UIColor(red: 0.96, green: 0.68, blue: 0.24, alpha: 1).cgColor
+            if let g = CGGradient(colorsSpace: space, colors: [c1, c2] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: baseY - trunkH), options: [])
+            }
+            ctx.restoreGState()
+        }
+
+        drawTree(cx: w * 0.23, baseY: baseY - 2, crownW: 11, crownH: 18, trunkH: 6)
+        drawTree(cx: w * 0.77, baseY: baseY - 4, crownW: 16, crownH: 27, trunkH: 9)
+
+        // 3. 地面柔光阴影
+        let shadowRect = CGRect(x: w * 0.25, y: baseY - 4, width: w * 0.50, height: 11)
+        let shadowCol = isDark
+            ? UIColor.black.withAlphaComponent(0.32)
+            : UIColor(red: 0.32, green: 0.46, blue: 0.82, alpha: 0.14)
+        shadowCol.setFill()
+        UIBezierPath(ovalIn: shadowRect).fill()
+
+        // 4. 前景 3D 宝蓝色斜置放大镜
+        let cx = w * 0.49
+        let cy = h * 0.59
+        let rx: CGFloat = 25
+        let ry: CGFloat = 20
+
+        // 放大镜手柄（向右下斜出）
+        ctx.saveGState()
+        let handlePath = UIBezierPath()
+        handlePath.move(to: CGPoint(x: cx + rx * 0.68, y: cy + ry * 0.62))
+        handlePath.addLine(to: CGPoint(x: cx + rx * 1.24, y: cy + ry * 1.18))
+        handlePath.lineWidth = 10.5
+        handlePath.lineCapStyle = .round
+        UIColor(red: 0.20, green: 0.46, blue: 0.96, alpha: 1).setStroke()
+        handlePath.stroke()
+
+        let handleHighlight = UIBezierPath()
+        handleHighlight.move(to: CGPoint(x: cx + rx * 0.70, y: cy + ry * 0.56))
+        handleHighlight.addLine(to: CGPoint(x: cx + rx * 1.22, y: cy + ry * 1.09))
+        handleHighlight.lineWidth = 4.0
+        handleHighlight.lineCapStyle = .round
+        UIColor(red: 0.46, green: 0.72, blue: 1.0, alpha: 0.85).setStroke()
+        handleHighlight.stroke()
+        ctx.restoreGState()
+
+        // 放大镜立体底厚阴影环
+        let backOval = UIBezierPath(ovalIn: CGRect(x: cx - rx, y: cy - ry + 3.5, width: rx * 2, height: ry * 2))
+        backOval.lineWidth = 8.5
+        UIColor(red: 0.16, green: 0.38, blue: 0.88, alpha: 1).setStroke()
+        backOval.stroke()
+
+        // 镜片半透淡蓝白玻璃
+        let lensRect = CGRect(x: cx - rx + 4, y: cy - ry + 4, width: (rx - 4) * 2, height: (ry - 4) * 2)
+        let lensPath = UIBezierPath(ovalIn: lensRect)
+        ctx.saveGState()
+        lensPath.addClip()
+        let l1 = (isDark ? UIColor(red: 0.24, green: 0.34, blue: 0.56, alpha: 0.55) : UIColor.white.withAlphaComponent(0.92)).cgColor
+        let l2 = (isDark ? UIColor(red: 0.14, green: 0.22, blue: 0.40, alpha: 0.35) : UIColor(red: 0.86, green: 0.93, blue: 1.0, alpha: 0.85)).cgColor
+        if let g = CGGradient(colorsSpace: space, colors: [l1, l2] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: cx - rx, y: cy - ry), end: CGPoint(x: cx + rx, y: cy + ry), options: [])
+        }
+        ctx.restoreGState()
+
+        // 放大镜外框（亮宝蓝渐变厚环）
+        let ringRect = CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)
+        let ringPath = UIBezierPath(ovalIn: ringRect)
+        ringPath.lineWidth = 8.2
+        UIColor(red: 0.28, green: 0.56, blue: 1.0, alpha: 1).setStroke()
+        ringPath.stroke()
+
+        // 顶面高光细弧
+        let topSheen = UIBezierPath(ovalIn: ringRect.insetBy(dx: 0.8, dy: 0.8))
+        topSheen.lineWidth = 2.0
+        UIColor(red: 0.62, green: 0.82, blue: 1.0, alpha: 0.72).setStroke()
+        topSheen.stroke()
     }
 }

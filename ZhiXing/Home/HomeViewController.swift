@@ -177,6 +177,9 @@ final class HomeViewController: UIViewController {
     // MARK: - 主滚动骨架
 
     private func setupLayout() {
+        AppGlassTheme.ensureBackdrop(in: view)
+        refreshGlassAppearance()
+
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .onDrag
         scrollView.showsVerticalScrollIndicator = false
@@ -405,7 +408,14 @@ final class HomeViewController: UIViewController {
 
     private func setupSearchSection() {
         searchContainerView.backgroundColor = SettingsStyle.cardBackgroundColor
-        searchContainerView.layer.cornerRadius = 12
+        searchContainerView.layer.cornerRadius = 14
+        searchContainerView.clipsToBounds = true
+        searchContainerView.zx_configureGlassSurface(
+            cornerRadius: 14,
+            level: .pill,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
+        )
         searchContainerView.translatesAutoresizingMaskIntoConstraints = false
 
         let searchIcon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
@@ -443,6 +453,13 @@ final class HomeViewController: UIViewController {
 
         searchResultsCardView.backgroundColor = SettingsStyle.cardBackgroundColor
         searchResultsCardView.layer.cornerRadius = SettingsStyle.cardCornerRadius
+        searchResultsCardView.clipsToBounds = true
+        searchResultsCardView.zx_configureGlassSurface(
+            cornerRadius: SettingsStyle.cardCornerRadius,
+            level: .elevated,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
+        )
         searchResultsCardView.isHidden = true
         searchResultsCardView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -836,8 +853,8 @@ final class HomeViewController: UIViewController {
 
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(handleDayOrForegroundChange),
-            name: UIApplication.willEnterForegroundNotification,
+            selector: #selector(handleGlassThemeChanged),
+            name: AppGlassTheme.didChangeNotification,
             object: nil
         )
 
@@ -1257,8 +1274,34 @@ final class HomeViewController: UIViewController {
 
     private func configureCardAppearance(_ card: UIView) {
         card.backgroundColor = SettingsStyle.cardBackgroundColor
-        card.layer.cornerRadius = SettingsStyle.cardCornerRadius
+        card.layer.cornerRadius = 16
+        card.clipsToBounds = true
+        card.zx_configureGlassSurface(
+            cornerRadius: 16,
+            level: .regular,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
+        )
         card.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @objc private func handleGlassThemeChanged() {
+        refreshGlassAppearance()
+    }
+
+    private func refreshGlassAppearance() {
+        let glassOn = AppGlassTheme.isEnabled
+        view.backgroundColor = glassOn
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
+        AppGlassTheme.ensureBackdrop(in: view).refreshAppearance()
+        heroCardView.layer.borderWidth = glassOn ? 1.0 : 0
+        heroCardView.layer.borderColor = glassOn
+            ? AppGlassTheme.cardBorderColor(level: .elevated).resolvedColor(with: traitCollection).cgColor
+            : nil
+        for card in [searchContainerView, searchResultsCardView, favoritesCardView, todoCardView, aiCardView, readingCardView] {
+            card.zx_refreshGlassSurfaceIfNeeded()
+        }
     }
 
     private func makeCardHeader(

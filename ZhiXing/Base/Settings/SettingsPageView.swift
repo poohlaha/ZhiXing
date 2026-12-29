@@ -11,6 +11,9 @@ import UIKit
 final class SettingsPageView: UIView {
     // MARK: - 页面组件
 
+    /// L0 液态玻璃弥散氛围背景（关闭液态玻璃时自动隐藏）
+    private let meshBackdropView = AppMeshBackdropView()
+
     /// 页面滚动视图
     private let scrollView = UIScrollView()
 
@@ -32,11 +35,20 @@ final class SettingsPageView: UIView {
         setupView()
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     // MARK: - 页面布局
 
     /// 初始化页面背景和滚动布局
     private func setupView() {
-        backgroundColor = SettingsStyle.pageBackgroundColor
+        backgroundColor = AppGlassTheme.isEnabled
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
+
+        meshBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(meshBackdropView)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.showsVerticalScrollIndicator = false
@@ -55,6 +67,11 @@ final class SettingsPageView: UIView {
         contentView.addSubview(stackView)
 
         NSLayoutConstraint.activate([
+            meshBackdropView.topAnchor.constraint(equalTo: topAnchor),
+            meshBackdropView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            meshBackdropView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            meshBackdropView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
             // 滚动区域占满页面
             scrollView.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -86,6 +103,21 @@ final class SettingsPageView: UIView {
                 constant: -SettingsStyle.pageBottomSpacing
             ),
         ])
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(refreshGlassAppearance),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        refreshGlassAppearance()
+    }
+
+    @objc private func refreshGlassAppearance() {
+        backgroundColor = AppGlassTheme.isEnabled
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
+        meshBackdropView.refreshAppearance()
     }
 
     // MARK: - 添加卡片

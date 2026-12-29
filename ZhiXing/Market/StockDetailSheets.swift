@@ -46,6 +46,12 @@ final class StockQuickMarketPopupView: UIView {
         cardView.layer.shadowOpacity = 0.16
         cardView.layer.shadowRadius = 16
         cardView.layer.shadowOffset = CGSize(width: 0, height: 6)
+        cardView.zx_configureGlassSurface(
+            cornerRadius: 18,
+            level: .modal,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: true
+        )
         cardView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
 
@@ -194,6 +200,14 @@ final class StockPankouDropdownView: UIView {
         cardView.backgroundColor = MarketTheme.cardBackground
         cardView.layer.cornerRadius = 18
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        cardView.clipsToBounds = true
+        cardView.zx_configureGlassSurface(
+            cornerRadius: 18,
+            maskedCorners: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner],
+            level: .modal,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         cardView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
 
@@ -421,6 +435,13 @@ final class StockInfoModalViewController: UIViewController {
         let card = UIView()
         card.backgroundColor = MarketTheme.cardBackground
         card.layer.cornerRadius = 20
+        card.clipsToBounds = true
+        card.zx_configureGlassSurface(
+            cornerRadius: 20,
+            level: .modal,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         card.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(card)
 
@@ -731,6 +752,14 @@ final class StockAHPremiumDropdownView: UIView {
         cardView.backgroundColor = MarketTheme.cardBackground
         cardView.layer.cornerRadius = 18
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        cardView.clipsToBounds = true
+        cardView.zx_configureGlassSurface(
+            cornerRadius: 18,
+            maskedCorners: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner],
+            level: .modal,
+            solidBackground: MarketTheme.cardBackground,
+            showsShadow: false
+        )
         cardView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
 

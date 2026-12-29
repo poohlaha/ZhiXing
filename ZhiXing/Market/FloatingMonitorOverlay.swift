@@ -35,6 +35,12 @@ final class FloatingMonitorOverlayController: NSObject {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleThemeChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleMonitorItemsChanged),
             name: FloatingMonitorStore.didChangeNotification,
             object: nil
@@ -674,8 +680,14 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
     }
 
     func refreshTheme() {
-        backgroundColor = MarketTheme.cardBackground
-        layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
+        zx_configureGlassSurface(
+            cornerRadius: 16,
+            level: .elevated,
+            solidBackground: MarketTheme.cardBackground,
+            solidBorderColor: UIColor.separator.withAlphaComponent(0.35),
+            solidBorderWidth: 0.6,
+            showsShadow: true
+        )
         watchlistBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
         manageBtn.setTitleColor(MarketTheme.primaryColor, for: .normal)
     }

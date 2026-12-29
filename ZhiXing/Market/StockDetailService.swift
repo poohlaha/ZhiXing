@@ -1422,6 +1422,8 @@ final class StockDetailService {
                         var prevCumVol = 0.0
                         var prevPrice = Double("\(dayObj["prec"] ?? "")") ?? refPrevClose
                         let isStarMarket = quote.code.hasPrefix("688")
+                        var dayCandles: [MarketCandle] = []
+                        dayCandles.reserveCapacity(rows.count)
                         for line in rows {
                             let parts = line.components(separatedBy: " ")
                             guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { continue }
@@ -1435,7 +1437,7 @@ final class StockDetailService {
                             // 科创板 688 腾讯分时成交量单位为股，换算为手（÷100）
                             let deltaHands = isStarMarket ? (rawDelta / 100.0) : rawDelta
                             prevCumVol = cumVol
-                            allCandles.append(MarketCandle(
+                            dayCandles.append(MarketCandle(
                                 date: label,
                                 open: prevPrice,
                                 close: price,
@@ -1445,6 +1447,13 @@ final class StockDetailService {
                             ))
                             prevPrice = price
                         }
+                        let clampedDay = Self.clampFutureMinuteCandles(
+                            dayCandles,
+                            rawDateYYYYMMDD: rawDate,
+                            isFiveDay: isFiveDay,
+                            shortDate: shortDate
+                        )
+                        allCandles.append(contentsOf: clampedDay)
                     }
 
                     if !allCandles.isEmpty {
@@ -1514,6 +1523,105 @@ final class StockDetailService {
             defaultLabels: defaultLabels,
             completion: completion
         )
+    }
+
+    /// 过滤/合并腾讯分时接口提前以「区间结束分钟」标注的未来分钟点（如 10:56:xx 时推送的 10:57 正在形成柱）
+    /// 仅对当日分时生效，历史交易日与休市回看保持原样；正在形成的 +1~+2 分钟实时柱并入当前分钟，既保真最新现价与成交量，又不出现超前时钟的未来时间
+    static func clampFutureMinuteCandles(
+        _ candles: [MarketCandle],
+        rawDateYYYYMMDD: String,
+        isFiveDay: Bool = false,
+        shortDate: String = "",
+        timeZone: TimeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    ) -> [MarketCandle] {
+        guard !candles.isEmpty, rawDateYYYYMMDD.count == 8 else { return candles }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: Date())
+        let todayYMD = String(format: "%04d%02d%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+        guard rawDateYYYYMMDD == todayYMD else { return candles }
+
+        let nowMin = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        let nowHM = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+        let nowLabel = (isFiveDay && !shortDate.isEmpty) ? "\(shortDate) \(nowHM)" : nowHM
+
+        func parseMinute(from label: String) -> Int? {
+            let hm = label.components(separatedBy: " ").last ?? label
+            let parts = hm.split(separator: ":").compactMap { Int($0) }
+            guard parts.count == 2 else { return nil }
+            return parts[0] * 60 + parts[1]
+        }
+
+        var result: [MarketCandle] = []
+        result.reserveCapacity(candles.count)
+        for c in candles {
+            guard let barMin = parseMinute(from: c.date) else {
+                result.append(c)
+                continue
+            }
+            if barMin <= nowMin {
+                result.append(c)
+                continue
+            }
+            // barMin > nowMin：仅合并紧邻当前时钟的正在形成柱（+1~+2 分钟）
+            guard barMin - nowMin <= 2 else { continue }
+            if let last = result.last,
+               let lastMin = parseMinute(from: last.date),
+               barMin - lastMin <= 2
+            {
+                result[result.count - 1] = MarketCandle(
+                    date: last.date,
+                    open: last.open,
+                    close: c.close,
+                    high: max(last.high, c.high),
+                    low: min(last.low, c.low),
+                    volume: last.volume + c.volume
+                )
+            } else if result.isEmpty || (result.last.flatMap { parseMinute(from: $0.date) }.map { nowMin - $0 <= 2 } ?? false) {
+                result.append(MarketCandle(
+                    date: nowLabel,
+                    open: c.open,
+                    close: c.close,
+                    high: c.high,
+                    low: c.low,
+                    volume: c.volume
+                ))
+            }
+        }
+        return result
+    }
+
+    /// 过滤/合并东方财富 trends2/get 提前以结束分钟标注的未来分钟点（按真实 UTC epoch 分钟比较，跨时区通用）
+    static func appendEastMoneyTrendCandle(
+        _ candle: MarketCandle,
+        barDate: Date?,
+        nowEpochMinute: Int,
+        into result: inout [(candle: MarketCandle, epochMin: Int?)]
+    ) {
+        guard let barDate else {
+            result.append((candle, nil))
+            return
+        }
+        let barEpochMin = Int(floor(barDate.timeIntervalSince1970 / 60.0))
+        if barEpochMin <= nowEpochMinute {
+            result.append((candle, barEpochMin))
+            return
+        }
+        guard barEpochMin - nowEpochMinute <= 2 else { return }
+        if let last = result.last,
+           let lastEpoch = last.epochMin,
+           barEpochMin - lastEpoch <= 2
+        {
+            let merged = MarketCandle(
+                date: last.candle.date,
+                open: last.candle.open,
+                close: candle.close,
+                high: max(last.candle.high, candle.high),
+                low: min(last.candle.low, candle.low),
+                volume: last.candle.volume + candle.volume
+            )
+            result[result.count - 1] = (merged, lastEpoch)
+        }
     }
 
     /// 按精确分钟槽位对齐并前向补齐稀疏分钟，确保横轴进度与真实时钟完全一致；首笔成交之前留空(close=0)，避免画出假水平线
@@ -3101,13 +3209,17 @@ final class StockDetailService {
                 let localMD = DateFormatter()
                 localMD.timeZone = localTZ ?? TimeZone(identifier: "Asia/Shanghai")
                 localMD.dateFormat = "MM-dd"
-                let parsed: [MarketCandle] = trends.compactMap { line in
+                let nowEpochMin = Int(floor(Date().timeIntervalSince1970 / 60.0))
+                var parsedWithEpoch: [(candle: MarketCandle, epochMin: Int?)] = []
+                parsedWithEpoch.reserveCapacity(trends.count)
+                for line in trends {
                     let p = line.components(separatedBy: ",")
-                    guard p.count >= 6, let close = Double(p[2]), close > 0 else { return nil }
+                    guard p.count >= 6, let close = Double(p[2]), close > 0 else { continue }
                     let fullDT = p[0]
+                    let parsedDate = bjFmt.date(from: fullDT)
                     let timeLabel: String
                     let dayPart: String
-                    if let localTZ, let dt = bjFmt.date(from: fullDT) {
+                    if let localTZ, let dt = parsedDate {
                         _ = localTZ
                         dayPart = localMD.string(from: dt)
                         timeLabel = isFiveDay ? localMDHM.string(from: dt) : localHM.string(from: dt)
@@ -3115,11 +3227,15 @@ final class StockDetailService {
                         dayPart = String(fullDT.prefix(10).suffix(5))
                         timeLabel = isFiveDay ? String(fullDT.suffix(11)) : (fullDT.components(separatedBy: " ").last ?? fullDT)
                     }
-                    if isFiveDay, !labels.contains(dayPart) { labels.append(dayPart) }
                     let c = MarketCandle(date: timeLabel, open: prevPrice, close: close, high: Double(p[3]) ?? close, low: Double(p[4]) ?? close, volume: Double(p[5]) ?? 0)
                     prevPrice = close
-                    return c
+                    let beforeCount = parsedWithEpoch.count
+                    Self.appendEastMoneyTrendCandle(c, barDate: parsedDate, nowEpochMinute: nowEpochMin, into: &parsedWithEpoch)
+                    if isFiveDay, parsedWithEpoch.count > beforeCount, !labels.contains(dayPart) {
+                        labels.append(dayPart)
+                    }
                 }
+                let parsed = parsedWithEpoch.map(\.candle)
                 if !parsed.isEmpty {
                     let total = max(parsed.count, slotsPerDay * ndays)
                     DispatchQueue.main.async {
@@ -3719,10 +3835,16 @@ final class StockDetailService {
                 else { return }
 
                 let preClose = self.num(dataObj["preClose"]) ?? 0
-                let parsed: [MarketCandle] = trends.compactMap { line in
+                let bjFmt = DateFormatter()
+                bjFmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+                bjFmt.dateFormat = "yyyy-MM-dd HH:mm"
+                let nowEpochMin = Int(floor(Date().timeIntervalSince1970 / 60.0))
+                var parsedWithEpoch: [(candle: MarketCandle, epochMin: Int?)] = []
+                parsedWithEpoch.reserveCapacity(trends.count)
+                for line in trends {
                     let p = line.components(separatedBy: ",")
-                    guard p.count >= 6, let c = Double(p[2]), c > 0 else { return nil }
-                    return MarketCandle(
+                    guard p.count >= 6, let c = Double(p[2]), c > 0 else { continue }
+                    let candle = MarketCandle(
                         date: p[0].components(separatedBy: " ").last ?? p[0],
                         open: Double(p[1]) ?? c,
                         close: c,
@@ -3730,7 +3852,9 @@ final class StockDetailService {
                         low: Double(p[4]) ?? c,
                         volume: Double(p[5]) ?? 0
                     )
+                    Self.appendEastMoneyTrendCandle(candle, barDate: bjFmt.date(from: p[0]), nowEpochMinute: nowEpochMin, into: &parsedWithEpoch)
                 }
+                let parsed = parsedWithEpoch.map(\.candle)
                 guard let last = parsed.last else { return }
                 let base = preClose > 0 ? preClose : (parsed.first?.open ?? last.close)
                 let change = last.close - base
@@ -3773,7 +3897,7 @@ final class StockDetailService {
                 }
                 var prevCumVol: Double = 0
                 var prevPrice: Double = preClose
-                let parsed: [MarketCandle] = lines.compactMap { line in
+                let rawParsed: [MarketCandle] = lines.compactMap { line in
                     let p = line.components(separatedBy: " ")
                     guard p.count >= 2, let c = Double(p[1]), c > 0 else { return nil }
                     let hhmm = p[0].count == 4 ? "\(p[0].prefix(2)):\(p[0].suffix(2))" : p[0]
@@ -3784,6 +3908,10 @@ final class StockDetailService {
                     prevPrice = c
                     return MarketCandle(date: hhmm, open: openP, close: c, high: max(openP, c), low: min(openP, c), volume: deltaVol)
                 }
+                let parsed = Self.clampFutureMinuteCandles(
+                    rawParsed,
+                    rawDateYYYYMMDD: (dataObj["date"] as? String) ?? ""
+                )
                 guard let last = parsed.last else {
                     eastmoneyFetch()
                     return

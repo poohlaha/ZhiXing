@@ -409,11 +409,26 @@ final class MineHeaderSkinBackdropView: UIView {
             scrimView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrimView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleThemeColorChanged),
+            name: AppTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleThemeColorChanged() {
+        renderVisuals()
     }
 
     override func layoutSubviews() {
@@ -446,7 +461,7 @@ final class MineHeaderSkinBackdropView: UIView {
             imageView.image = nil
             gradientLayer.isHidden = true
             let baseColor = currentSkin.id == MineHeaderSkin.default.id
-                ? AppTheme.defaultColor
+                ? AppTheme.primaryColor
                 : MineHeaderSkinManager.color(fromHex: currentSkin.hexColors.first ?? "#7B74A6")
             backgroundColor = baseColor
 

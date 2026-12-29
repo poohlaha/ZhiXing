@@ -77,6 +77,12 @@ final class CustomTabBarContainerView: UIView {
         super.init(frame: .zero)
         setupHierarchy()
         applyStyleAndColors()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassDidChange),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     @available(*, unavailable)
@@ -84,6 +90,11 @@ final class CustomTabBarContainerView: UIView {
 
     deinit {
         inkDisplayLink?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleGlassDidChange() {
+        refreshTheme()
     }
 
     func update(style: TabBarStyle, selectedIndex: Int, animated: Bool) {
@@ -433,8 +444,9 @@ final class CustomTabBarContainerView: UIView {
     private func applyStyleAndColors() {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let accent = AppTheme.primaryColor
+        let glassOn = AppGlassTheme.isEnabled
 
-        blurView.isHidden = style != .frostedLens && !(style == .spotlight && !isDark)
+        blurView.isHidden = !glassOn && style != .frostedLens && !(style == .spotlight && !isDark)
         bgInnerGroove.isHidden = style != .orbitCenter
         topGlowBar.isHidden = style != .spotlight
         topHaloLayer.isHidden = style != .spotlight
@@ -455,24 +467,32 @@ final class CustomTabBarContainerView: UIView {
 
         let cardLight = UIColor.white.withAlphaComponent(0.96)
         let cardDark = UIColor(red: 0.12, green: 0.13, blue: 0.17, alpha: 0.96)
+        let glassTint = AppGlassTheme.cardTintColor(level: .elevated)
+        let glassBorder = AppGlassTheme.cardBorderColor(level: .elevated).resolvedColor(with: traitCollection).cgColor
+
+        if glassOn {
+            blurView.effect = AppGlassTheme.blurEffect(level: .elevated)
+        }
 
         switch style {
         case .floatingIsland:
-            bgCard.backgroundColor = isDark ? cardDark : cardLight
-            bgCard.layer.borderColor = (isDark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08)).cgColor
-            bgCard.layer.borderWidth = 0.8
-            bgCard.layer.shadowOpacity = isDark ? 0.35 : 0.14
+            bgCard.backgroundColor = glassOn ? glassTint : (isDark ? cardDark : cardLight)
+            bgCard.layer.borderColor = glassOn ? glassBorder : (isDark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08)).cgColor
+            bgCard.layer.borderWidth = glassOn ? 1.0 : 0.8
+            bgCard.layer.shadowOpacity = isDark ? 0.35 : 0.12
 
         case .orbitCenter:
-            // 磁吸：浅色模式下为浅灰凹槽，深色模式下为深黑凹槽
-            bgCard.backgroundColor = isDark
-                ? UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.98)
-                : UIColor(red: 0.90, green: 0.91, blue: 0.94, alpha: 0.96)
-            bgCard.layer.borderColor = (isDark
+            // 磁吸：浅色模式下为浅灰凹槽，深色模式下为深黑凹槽；玻璃态叠加毛玻璃凹槽
+            bgCard.backgroundColor = glassOn
+                ? glassTint
+                : (isDark
+                    ? UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.98)
+                    : UIColor(red: 0.90, green: 0.91, blue: 0.94, alpha: 0.96))
+            bgCard.layer.borderColor = glassOn ? glassBorder : (isDark
                 ? UIColor.white.withAlphaComponent(0.10)
                 : UIColor.black.withAlphaComponent(0.08)).cgColor
             bgCard.layer.borderWidth = 1.0
-            bgCard.layer.shadowOpacity = isDark ? 0.42 : 0.16
+            bgCard.layer.shadowOpacity = isDark ? 0.42 : 0.14
 
             // 凹陷内阴影槽描边
             bgInnerGroove.backgroundColor = .clear
@@ -484,47 +504,51 @@ final class CustomTabBarContainerView: UIView {
         case .spotlight:
             // 聚光：浅色模式浅灰磨砂带边框，深色模式深黑带细边框
             if isDark {
-                bgCard.backgroundColor = UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.95)
-                bgCard.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
+                bgCard.backgroundColor = glassOn
+                    ? UIColor(red: 0.07, green: 0.09, blue: 0.14, alpha: 0.68)
+                    : UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.95)
+                bgCard.layer.borderColor = glassOn ? glassBorder : UIColor.white.withAlphaComponent(0.18).cgColor
                 bgCard.layer.borderWidth = 1.0
                 bgCard.layer.shadowOpacity = 0.42
             } else {
-                bgCard.backgroundColor = UIColor.white.withAlphaComponent(0.86)
-                blurView.effect = UIBlurEffect(style: .systemThinMaterialLight)
-                bgCard.layer.borderColor = UIColor.black.withAlphaComponent(0.10).cgColor
+                bgCard.backgroundColor = glassOn ? glassTint : UIColor.white.withAlphaComponent(0.86)
+                blurView.effect = glassOn ? AppGlassTheme.blurEffect(level: .elevated) : UIBlurEffect(style: .systemThinMaterialLight)
+                bgCard.layer.borderColor = glassOn ? glassBorder : UIColor.black.withAlphaComponent(0.10).cgColor
                 bgCard.layer.borderWidth = 1.0
                 bgCard.layer.shadowOpacity = 0.14
             }
 
         case .frostedLens:
-            bgCard.backgroundColor = isDark
-                ? UIColor.white.withAlphaComponent(0.06)
-                : UIColor.white.withAlphaComponent(0.28)
-            bgCard.layer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.24 : 0.72).cgColor
+            bgCard.backgroundColor = glassOn
+                ? glassTint
+                : (isDark ? UIColor.white.withAlphaComponent(0.06) : UIColor.white.withAlphaComponent(0.28))
+            bgCard.layer.borderColor = glassOn ? glassBorder : UIColor.white.withAlphaComponent(isDark ? 0.24 : 0.72).cgColor
             bgCard.layer.borderWidth = 1.0
             bgCard.layer.shadowOpacity = isDark ? 0.34 : 0.14
-            blurView.effect = UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
+            blurView.effect = glassOn
+                ? AppGlassTheme.blurEffect(level: .elevated)
+                : UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
 
         case .drawerBookmark:
-            drawerTrayView.backgroundColor = isDark
-                ? UIColor(red: 0.13, green: 0.14, blue: 0.18, alpha: 0.96)
-                : UIColor(red: 0.28, green: 0.30, blue: 0.34, alpha: 0.90)
-            drawerTrayView.layer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.10 : 0.28).cgColor
-            drawerTrayView.layer.borderWidth = 0.8
-            drawerLipView.backgroundColor = isDark
-                ? UIColor(red: 0.20, green: 0.21, blue: 0.26, alpha: 1.0)
-                : UIColor.white.withAlphaComponent(0.98)
+            drawerTrayView.backgroundColor = glassOn
+                ? (isDark ? UIColor(red: 0.10, green: 0.12, blue: 0.18, alpha: 0.76) : UIColor(red: 0.24, green: 0.27, blue: 0.36, alpha: 0.72))
+                : (isDark ? UIColor(red: 0.13, green: 0.14, blue: 0.18, alpha: 0.96) : UIColor(red: 0.28, green: 0.30, blue: 0.34, alpha: 0.90))
+            drawerTrayView.layer.borderColor = glassOn ? glassBorder : UIColor.white.withAlphaComponent(isDark ? 0.10 : 0.28).cgColor
+            drawerTrayView.layer.borderWidth = 0.9
+            drawerLipView.backgroundColor = glassOn
+                ? glassTint
+                : (isDark ? UIColor(red: 0.20, green: 0.21, blue: 0.26, alpha: 1.0) : UIColor.white.withAlphaComponent(0.98))
             drawerLipHandle.backgroundColor = isDark
                 ? UIColor.white.withAlphaComponent(0.28)
                 : UIColor.black.withAlphaComponent(0.22)
 
         case .splitIslands:
             for pill in [splitLeftPill, splitRightPill] {
-                pill.backgroundColor = isDark ? cardDark : cardLight
-                pill.layer.borderColor = (isDark
+                pill.backgroundColor = glassOn ? glassTint : (isDark ? cardDark : cardLight)
+                pill.layer.borderColor = glassOn ? glassBorder : (isDark
                     ? UIColor.white.withAlphaComponent(0.14)
                     : UIColor.black.withAlphaComponent(0.06)).cgColor
-                pill.layer.borderWidth = 0.8
+                pill.layer.borderWidth = glassOn ? 1.0 : 0.8
                 pill.layer.shadowOpacity = isDark ? 0.36 : 0.14
             }
             // 双岛外圈：只要极淡一层，稍微看得见就行（无实心白底、无内圈硬边）
@@ -539,12 +563,12 @@ final class CustomTabBarContainerView: UIView {
             outerHaloRing.layer.shadowOffset = CGSize(width: 0, height: 1)
 
         default:
-            bgCard.backgroundColor = isDark ? cardDark : cardLight
-            bgCard.layer.borderColor = (isDark
+            bgCard.backgroundColor = glassOn ? glassTint : (isDark ? cardDark : cardLight)
+            bgCard.layer.borderColor = glassOn ? glassBorder : (isDark
                 ? UIColor.white.withAlphaComponent(0.12)
                 : UIColor.black.withAlphaComponent(0.07)).cgColor
-            bgCard.layer.borderWidth = 0.7
-            bgCard.layer.shadowOpacity = isDark ? 0.36 : 0.14
+            bgCard.layer.borderWidth = glassOn ? 1.0 : 0.7
+            bgCard.layer.shadowOpacity = isDark ? 0.36 : 0.12
         }
 
         // 聚光顶部单条灯带 + 顶部外溢柔光晕

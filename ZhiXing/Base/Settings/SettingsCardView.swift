@@ -28,12 +28,24 @@ final class SettingsCardView: UIView {
         setupView()
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            zx_refreshGlassSurfaceIfNeeded()
+        }
+    }
+
     // MARK: - 页面布局
 
     /// 初始化卡片外观和内部布局
     private func setupView() {
         backgroundColor = SettingsStyle.cardBackgroundColor
         layer.cornerRadius = SettingsStyle.cardCornerRadius
+        layer.cornerCurve = .continuous
         clipsToBounds = true
 
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -50,6 +62,24 @@ final class SettingsCardView: UIView {
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
             stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        zx_configureGlassSurface(
+            cornerRadius: 16,
+            level: .regular,
+            solidBackground: SettingsStyle.cardBackgroundColor,
+            showsShadow: false
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleGlassChanged() {
+        zx_refreshGlassSurfaceIfNeeded()
     }
 
     // MARK: - 添加内容
@@ -114,5 +144,6 @@ final class SettingsCardView: UIView {
             stackView.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        rowCount = 0
     }
 }

@@ -66,10 +66,10 @@ enum MarketTheme {
                 .foregroundColor: UIColor.tertiaryLabel,
             ]
         )
-        tf.backgroundColor = cardBackground
+        tf.backgroundColor = AppGlassTheme.isEnabled ? AppGlassTheme.cardTintColor(level: .pill) : cardBackground
         tf.layer.cornerRadius = 18
         tf.layer.borderWidth = 1.2
-        tf.layer.borderColor = primaryColor.cgColor
+        tf.layer.borderColor = (AppGlassTheme.isEnabled ? AppGlassTheme.cardBorderColor(level: .pill) : primaryColor).cgColor
         tf.clipsToBounds = true
     }
 
@@ -584,10 +584,11 @@ struct MarketQuote: Codable, Equatable, Identifiable {
         isSuspended == true
     }
 
-    /// A 股场内 ETF / LOF（0.001 元最小变动单位，价格展示 3 位小数）
+    /// A 股场内 ETF / LOF（0.001 元最小变动单位，价格展示 3 位小数；排除 519xxx 场外基金）
     var isExchangeETF: Bool {
         guard region == .cnSH || region == .cnSZ else { return false }
         let c = code.filter(\.isNumber)
+        if c.hasPrefix("519") { return false }
         return c.hasPrefix("51") || c.hasPrefix("56") || c.hasPrefix("58")
             || c.hasPrefix("159") || c.hasPrefix("16") || c.hasPrefix("50")
     }

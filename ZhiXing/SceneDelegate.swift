@@ -23,6 +23,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // 确保当前连接的是 UIWindowScene, 如果不是窗口场景，则不继续执行
         guard let windowScene = (scene as? UIWindowScene) else { return }
 
+        // 安装全局液态玻璃 UI 弹窗/页面自动适配钩子
+        AppGlassTheme.installGlobalHooks()
+
         // 创建 App 主窗口，并关联当前场景
         let window = UIWindow(windowScene: windowScene)
         window.tintColor = AppTheme.primaryColor
@@ -138,17 +141,24 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let newTab = MainTabBarController()
         newTab.selectedIndex = selectedIdx
 
-        // 若用户正停留在「我的 -> 设置 -> 主题色」，重建后平滑保留在当前页，避免跳丢
-        if let vcs = newTab.viewControllers,
+        // 若用户正停留在「主题配色」页，重建后平滑保留原导航栈，避免跳丢
+        if let oldNav = oldTab.selectedViewController as? UINavigationController,
+           oldNav.topViewController is ThemeColorSettingsViewController,
+           let vcs = newTab.viewControllers,
            vcs.indices.contains(selectedIdx),
            let nav = vcs[selectedIdx] as? UINavigationController,
            selectedIdx == vcs.count - 1
         {
-            let settingsVC = SettingsViewController()
-            settingsVC.hidesBottomBarWhenPushed = true
+            let hadSettings = oldNav.viewControllers.contains { $0 is SettingsViewController }
             let themeVC = ThemeColorSettingsViewController()
             themeVC.hidesBottomBarWhenPushed = true
-            nav.setViewControllers([nav.viewControllers.first, settingsVC, themeVC].compactMap { $0 }, animated: false)
+            if hadSettings {
+                let settingsVC = SettingsViewController()
+                settingsVC.hidesBottomBarWhenPushed = true
+                nav.setViewControllers([nav.viewControllers.first, settingsVC, themeVC].compactMap { $0 }, animated: false)
+            } else {
+                nav.setViewControllers([nav.viewControllers.first, themeVC].compactMap { $0 }, animated: false)
+            }
         }
 
         UIView.transition(

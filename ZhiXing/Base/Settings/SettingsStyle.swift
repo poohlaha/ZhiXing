@@ -61,14 +61,8 @@ enum SettingsStyle {
 
     // MARK: - 分割线
 
-    /// 设置卡片分割线颜色，自动适配浅色和深色模式
-    static let separatorColor = UIColor { traitCollection in
-        if traitCollection.userInterfaceStyle == .dark {
-            return UIColor.white.withAlphaComponent(0.12)
-        } else {
-            return UIColor.black.withAlphaComponent(0.08)
-        }
-    }
+    /// 设置卡片分割线颜色，自动适配浅色、深色与液态玻璃模式
+    static var separatorColor: UIColor { AppGlassTheme.dividerColor }
 
     /// 分割线高度
     static let separatorHeight: CGFloat = 0.5

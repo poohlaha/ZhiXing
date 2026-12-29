@@ -1131,26 +1131,32 @@ class WebViewController: UIViewController {
         progressView.setProgress(0.1, animated: false)
     }
 
-    /// 隐藏顶部加载进度条
-    private func hideProgressView() {
-        loadingOverlayView.stopAnimating(animated: true)
+    /// 隐藏顶部加载进度条（支持平滑完成 100% 演出后淡出）
+    private func hideProgressView(completeOverlay: Bool = false) {
+        if completeOverlay {
+            loadingOverlayView.completeAndDismiss(animated: true)
+        } else {
+            loadingOverlayView.stopAnimating(animated: true)
+        }
         progressView.isHidden = true
         progressView.alpha = 0
         progressView.setProgress(0, animated: false)
     }
 
-    /// 同步顶部加载进度条
+    /// 同步顶部加载进度条与居中百分比动效
     private func updateLoadingProgress() {
         let progress = Float(webView.estimatedProgress)
+        loadingOverlayView.setProgress(CGFloat(progress))
 
         if progress >= 1.0 {
             progressView.setProgress(1.0, animated: true)
+            loadingOverlayView.completeAndDismiss(animated: true)
 
             UIView.animate(withDuration: 0.2, delay: 0.15, options: []) {
                 self.progressView.alpha = 0
             } completion: { _ in
                 if self.webView.estimatedProgress >= 1.0 {
-                    self.hideProgressView()
+                    self.hideProgressView(completeOverlay: true)
                 }
             }
         } else {
@@ -1200,7 +1206,7 @@ class WebViewController: UIViewController {
 
         hasTimedOut = false
 
-        hideProgressView()
+        hideProgressView(completeOverlay: true)
 
         // 加载结束，恢复刷新操作
         setPageLoading(false)
@@ -1284,7 +1290,7 @@ extension WebViewController: WKNavigationDelegate {
         startLoadingTimeout()
     }
 
-    /// 主框架开始提交内容，页面已经开始显示
+    /// 主框架开始提交内容，页面已开始渲染（居中加载动效持续跟随真实进度至 100% 满格后自然淡出）
     func webView(
         _ webView: WKWebView,
         didCommit _: WKNavigation!
@@ -1295,8 +1301,7 @@ extension WebViewController: WKNavigationDelegate {
         if isRestoredFromReadingWindow {
             setupReadingNavigationBar()
         }
-        // 页面开始渲染后平滑淡出居中过渡动画，顶部进度条继续走到 100%
-        loadingOverlayView.stopAnimating(animated: true)
+        loadingOverlayView.setProgress(CGFloat(max(webView.estimatedProgress, 0.45)))
     }
 
     /// 页面全部加载完成

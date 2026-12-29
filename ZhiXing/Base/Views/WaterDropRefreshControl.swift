@@ -1,12 +1,12 @@
 import UIKit
 
-/// 共享的下拉刷新动效视图（支持「水滴下拉：拉细+断开分离小水珠」与「弹性下拉：主题色弧形顶边回弹」）
+/// 共享的下拉刷新动效视图（支持「水滴下拉：顶部小水滴向下拉长并逐步膨大为饱满大水滴，松手才旋转加载」与「弹性下拉：主题色弧形顶边回弹」）
 final class WaterDropShapeView: UIView {
     private let primaryLayer = CAShapeLayer()
-    private let detachDotLayer = CAShapeLayer()
+    private let specularLayer = CAShapeLayer()
     private let arcLayer = CAShapeLayer()
     private var isSpinning = false
-    private var didBreakDrop = false
+    private var didHitReadyThreshold = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -15,18 +15,20 @@ final class WaterDropShapeView: UIView {
 
         primaryLayer.fillColor = AppTheme.primaryColor.cgColor
         primaryLayer.shadowColor = AppTheme.primaryColor.cgColor
-        primaryLayer.shadowOpacity = 0.20
-        primaryLayer.shadowRadius = 4
-        primaryLayer.shadowOffset = CGSize(width: 0, height: 2)
+        primaryLayer.shadowOpacity = 0.24
+        primaryLayer.shadowRadius = 6
+        primaryLayer.shadowOffset = CGSize(width: 0, height: 3)
         layer.addSublayer(primaryLayer)
 
-        detachDotLayer.fillColor = AppTheme.primaryColor.cgColor
-        detachDotLayer.opacity = 0
-        layer.addSublayer(detachDotLayer)
+        specularLayer.fillColor = UIColor.clear.cgColor
+        specularLayer.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        specularLayer.lineCap = .round
+        specularLayer.lineWidth = 2.0
+        layer.addSublayer(specularLayer)
 
         arcLayer.fillColor = UIColor.clear.cgColor
         arcLayer.strokeColor = UIColor.white.cgColor
-        arcLayer.lineWidth = 2.0
+        arcLayer.lineWidth = 2.1
         arcLayer.lineCap = .round
         arcLayer.strokeStart = 0
         arcLayer.strokeEnd = 0
@@ -50,10 +52,9 @@ final class WaterDropShapeView: UIView {
     @objc private func updateThemeColor() {
         primaryLayer.fillColor = AppTheme.primaryColor.cgColor
         primaryLayer.shadowColor = AppTheme.primaryColor.cgColor
-        detachDotLayer.fillColor = AppTheme.primaryColor.cgColor
     }
 
-    /// 实时跟手更新拉伸进度（0.0 = 隐藏, 0.0~1.0 = 拉动形变）
+    /// 实时跟手更新拉伸进度（0.0 = 隐藏, 0.0~1.0 = 小水滴向下拉并逐步膨大成大水滴，待松手触发加载）
     func setPullProgress(_ raw: CGFloat) {
         let p = min(max(raw, 0), 1.0)
         let style = AppInteractionStyleManager.shared.refreshStyle
@@ -64,11 +65,10 @@ final class WaterDropShapeView: UIView {
 
         guard bounds.width > 10, bounds.height > 10, p > 0.02 else {
             primaryLayer.path = nil
-            detachDotLayer.path = nil
-            detachDotLayer.opacity = 0
+            specularLayer.path = nil
             arcLayer.path = nil
             arcLayer.strokeEnd = 0
-            didBreakDrop = false
+            didHitReadyThreshold = false
             CATransaction.commit()
             return
         }
@@ -81,74 +81,85 @@ final class WaterDropShapeView: UIView {
         CATransaction.commit()
     }
 
-    // MARK: - 样式 A：水滴下拉（精细小水滴 → 越拉越细 → 拉断瞬间分离小水珠落下）
+    // MARK: - 样式 A：水滴下拉（小水滴从上方垂落向下拉 → 随下拉高度不断膨大为饱满大水滴 → 松开后才变圆旋转加载）
 
     private func renderWaterDropPull(progress p: CGFloat) {
         let cx = bounds.width / 2
-        let topR: CGFloat = 11.2 - 1.2 * p
-        let topCy = max(topR + 6, bounds.height * 0.34)
-        primaryLayer.shadowOpacity = 0.22
+        let eased = 1.0 - pow(1.0 - p, 1.35)
 
-        if p >= 0.94 {
-            // 到达阈值：水滴断开，顶部恢复精致小圆球 + 触发小水珠分离坠落
-            let circle = UIBezierPath(arcCenter: CGPoint(x: cx, y: topCy), radius: topR, startAngle: 0, endAngle: .pi * 2, clockwise: true)
-            primaryLayer.path = circle.cgPath
-            if !didBreakDrop {
-                didBreakDrop = true
-                spawnDetachedDroplet(cx: cx, startY: topCy + 30)
+        // 下方水滴球体半径：从小水滴 (4.8pt) 随下拉逐步胀大成饱满大水滴 (14.6pt)
+        let dropR: CGFloat = 4.8 + 9.8 * eased
+        // 顶部尖端随下拉从顶部边缘被拉长成经典正立水滴轮廓（尖端在上、饱满大水滴在下）
+        let topTipY: CGFloat = max(4.0, bounds.height * 0.14)
+        let maxDropCy = max(topTipY + dropR * 1.45, bounds.height - dropR - 6.0)
+        let stretch = dropR * 1.35 + p * min(22.0, max(8.0, maxDropCy - topTipY - dropR * 1.35))
+        let dropCy = min(maxDropCy, topTipY + stretch)
+
+        primaryLayer.shadowOpacity = Float(0.18 + 0.16 * p)
+        primaryLayer.shadowRadius = 4.0 + 4.0 * p
+
+        // 正立水滴贝塞尔轮廓：顶部微圆水滴尖 + 两侧向内收束的水滴腰线 + 底部饱满大圆肚
+        let neckHeight = max(dropR * 0.9, dropCy - topTipY)
+        let tipR: CGFloat = max(1.3, 2.2 - 0.8 * p)
+        let ctrlTopY = topTipY + neckHeight * 0.42
+        let ctrlBotY = dropCy - dropR * 0.56
+        let sideOffset = dropR * (0.98)
+
+        let path = UIBezierPath()
+        // 顶部柔和微尖
+        path.addArc(
+            withCenter: CGPoint(x: cx, y: topTipY + tipR),
+            radius: tipR,
+            startAngle: .pi * 1.15,
+            endAngle: -.pi * 0.15,
+            clockwise: true
+        )
+        // 右侧柔和 S 曲线连到下方大圆右侧
+        path.addCurve(
+            to: CGPoint(x: cx + sideOffset, y: dropCy),
+            controlPoint1: CGPoint(x: cx + tipR + dropR * 0.16, y: ctrlTopY),
+            controlPoint2: CGPoint(x: cx + dropR * 1.04, y: ctrlBotY)
+        )
+        // 下方饱满大圆肚（顺时针 0 → π）
+        path.addArc(
+            withCenter: CGPoint(x: cx, y: dropCy),
+            radius: dropR,
+            startAngle: 0,
+            endAngle: .pi,
+            clockwise: true
+        )
+        // 左侧柔和 S 曲线回到顶部微尖
+        path.addCurve(
+            to: CGPoint(x: cx - tipR * 0.88, y: topTipY + tipR * 0.55),
+            controlPoint1: CGPoint(x: cx - dropR * 1.04, y: ctrlBotY),
+            controlPoint2: CGPoint(x: cx - tipR - dropR * 0.16, y: ctrlTopY)
+        )
+        path.close()
+        primaryLayer.path = path.cgPath
+
+        // 左上角立体水滴高光弧，增强通透质感
+        let specR = max(2.2, dropR * 0.62)
+        let specPath = UIBezierPath(
+            arcCenter: CGPoint(x: cx, y: dropCy),
+            radius: specR,
+            startAngle: .pi * 0.95,
+            endAngle: .pi * 1.32,
+            clockwise: true
+        )
+        specularLayer.path = specPath.cgPath
+        specularLayer.lineWidth = max(1.4, dropR * 0.15)
+
+        // 拉动过程中不旋转，仅在接近满格阈值时轻提示一次触感，等待用户松手才进入加载态
+        arcLayer.path = nil
+        arcLayer.strokeEnd = 0
+        if p >= 0.96 {
+            if !didHitReadyThreshold {
+                didHitReadyThreshold = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             }
         } else {
-            didBreakDrop = false
-            let norm = p / 0.94
-            let bottomR: CGFloat = max(2.0, 9.8 - 7.8 * norm)
-            let stretch = norm * min(38, max(22, bounds.height - topCy - 10))
-            let bottomCy = topCy + stretch
-            let waistW: CGFloat = max(1.4, bottomR * (0.85 - 0.30 * norm))
-            let midY = topCy + (bottomCy - topCy) * 0.56
-
-            let path = UIBezierPath()
-            path.addArc(withCenter: CGPoint(x: cx, y: topCy), radius: topR, startAngle: .pi, endAngle: 0, clockwise: true)
-            path.addQuadCurve(
-                to: CGPoint(x: cx + bottomR, y: bottomCy),
-                controlPoint: CGPoint(x: cx + waistW, y: midY)
-            )
-            path.addArc(withCenter: CGPoint(x: cx, y: bottomCy), radius: bottomR, startAngle: 0, endAngle: .pi, clockwise: true)
-            path.addQuadCurve(
-                to: CGPoint(x: cx - topR, y: topCy),
-                controlPoint: CGPoint(x: cx - waistW, y: midY)
-            )
-            path.close()
-            primaryLayer.path = path.cgPath
+            didHitReadyThreshold = false
         }
-
-        positionArc(center: CGPoint(x: cx, y: topCy), radius: topR * 0.54, strokeEnd: 0.16 + 0.64 * p)
-    }
-
-    private func spawnDetachedDroplet(cx: CGFloat, startY: CGFloat) {
-        let dotR: CGFloat = 2.6
-        detachDotLayer.path = UIBezierPath(arcCenter: CGPoint(x: cx, y: startY), radius: dotR, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
-        detachDotLayer.opacity = 1
-        detachDotLayer.removeAllAnimations()
-
-        let move = CABasicAnimation(keyPath: "transform.translation.y")
-        move.fromValue = 0
-        move.toValue = 26
-        move.duration = 0.32
-        move.timingFunction = CAMediaTimingFunction(name: .easeIn)
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1.0
-        fade.toValue = 0.0
-        fade.duration = 0.32
-        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
-
-        let grp = CAAnimationGroup()
-        grp.animations = [move, fade]
-        grp.duration = 0.32
-        grp.isRemovedOnCompletion = true
-        detachDotLayer.add(grp, forKey: "waterdrop.detach")
-        detachDotLayer.opacity = 0
     }
 
     // MARK: - 样式 B：弹性下拉（主题色顶边拉出平滑弧线，松手回弹平坦并旋转白圈）
@@ -159,6 +170,7 @@ final class WaterDropShapeView: UIView {
         let sideH = max(0, h * (0.42 + 0.36 * p))
         let sag = p * 26.0
         primaryLayer.shadowOpacity = 0
+        specularLayer.path = nil
 
         let path = UIBezierPath()
         path.move(to: .zero)
@@ -186,7 +198,7 @@ final class WaterDropShapeView: UIView {
         arcLayer.strokeEnd = strokeEnd
     }
 
-    /// 触发刷新状态：水滴回弹成圆球 / 弹性顶边弹回水平矩形 + 白色圆环旋转
+    /// 松手触发加载：大水滴收束回弹为圆润水珠 + 白色圆环旋转加载
     func startRefreshingAnimation() {
         let style = AppInteractionStyleManager.shared.refreshStyle
         let w = bounds.width
@@ -204,12 +216,12 @@ final class WaterDropShapeView: UIView {
             arcRadius = 11.0
             primaryLayer.shadowOpacity = 0
         } else {
-            let r: CGFloat = 11.2
+            let r: CGFloat = 13.8
             let cy = h / 2
             targetPath = UIBezierPath(arcCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
             arcCenter = CGPoint(x: cx, y: cy)
             arcRadius = r * 0.54
-            primaryLayer.shadowOpacity = 0.22
+            primaryLayer.shadowOpacity = 0.28
         }
 
         if let prevPath = primaryLayer.path {
@@ -219,14 +231,15 @@ final class WaterDropShapeView: UIView {
             snap.duration = 0.22
             snap.timingFunction = style == .elastic
                 ? CAMediaTimingFunction(controlPoints: 0.22, 1.35, 0.36, 1.0)
-                : CAMediaTimingFunction(name: .easeOut)
+                : CAMediaTimingFunction(controlPoints: 0.25, 1.25, 0.4, 1.0)
             primaryLayer.add(snap, forKey: "refresh.snap")
         }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         primaryLayer.path = targetPath
-        positionArc(center: arcCenter, radius: arcRadius, strokeEnd: 0.78)
+        specularLayer.path = nil
+        positionArc(center: arcCenter, radius: arcRadius, strokeEnd: 0.76)
         CATransaction.commit()
 
         if !isSpinning {
@@ -250,22 +263,23 @@ final class WaterDropShapeView: UIView {
 
     func reset() {
         stopSpinning()
-        didBreakDrop = false
+        didHitReadyThreshold = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         primaryLayer.path = nil
-        detachDotLayer.path = nil
-        detachDotLayer.opacity = 0
+        specularLayer.path = nil
         arcLayer.path = nil
         arcLayer.strokeEnd = 0
         CATransaction.commit()
     }
 }
 
-/// 自定义下拉刷新控件（直接继承 UIRefreshControl，无缝兼容水滴下拉 / 弹性下拉 / 系统默认）
+/// 自定义下拉刷新控件（继承 UIRefreshControl，兼容水滴下拉 / 弹性下拉 / 系统默认，严格实现「拉满成大水滴，松开才开始加载」）
 final class WaterDropRefreshControl: UIRefreshControl {
     private let shapeView = WaterDropShapeView()
-    private var didTriggerHaptic = false
+    private weak var observedScrollView: UIScrollView?
+    private var pendingRefreshOnRelease = false
+    private var isDispatchingDeferredRefresh = false
     private var wasRefreshing = false
 
     override init() {
@@ -285,7 +299,68 @@ final class WaterDropRefreshControl: UIRefreshControl {
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        observedScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handleScrollPan(_:)))
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if observedScrollView !== superview as? UIScrollView {
+            observedScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handleScrollPan(_:)))
+            observedScrollView = superview as? UIScrollView
+            observedScrollView?.panGestureRecognizer.addTarget(self, action: #selector(handleScrollPan(_:)))
+        }
+    }
+
+    /// 拦截系统 UIRefreshControl 在手指未松开时就提前触发的刷新事件（同时覆盖 sendActions 与底层 sendAction 分发），严格延迟到松手才加载
+    override func sendActions(for controlEvents: UIControl.Event) {
+        let custom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
+        if custom,
+           !isDispatchingDeferredRefresh,
+           controlEvents.contains(.valueChanged),
+           let sv = observedScrollView ?? (superview as? UIScrollView),
+           sv.isDragging
+        {
+            pendingRefreshOnRelease = true
+            shapeView.setPullProgress(1.0)
+            return
+        }
+        super.sendActions(for: controlEvents)
+    }
+
+    override func sendAction(_ action: Selector, to target: Any?, for event: UIEvent?) {
+        let custom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
+        if custom,
+           !isDispatchingDeferredRefresh,
+           let sv = observedScrollView ?? (superview as? UIScrollView),
+           sv.isDragging
+        {
+            pendingRefreshOnRelease = true
+            shapeView.setPullProgress(1.0)
+            return
+        }
+        super.sendAction(action, to: target, for: event)
+    }
+
+    @objc private func handleScrollPan(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .ended || pan.state == .cancelled || pan.state == .failed else { return }
+        guard pendingRefreshOnRelease else { return }
+        pendingRefreshOnRelease = false
+
+        // 若用户在松手前向上推回取消了下拉，则取消刷新不触发加载
+        if bounds.height < 42 {
+            wasRefreshing = false
+            shapeView.reset()
+            super.endRefreshing()
+            return
+        }
+
+        // 真正松手：大水滴收束为圆球并开始旋转加载，同时通知页面发起刷新请求
+        wasRefreshing = true
+        shapeView.startRefreshingAnimation()
+        isDispatchingDeferredRefresh = true
+        super.sendActions(for: .valueChanged)
+        isDispatchingDeferredRefresh = false
     }
 
     @objc private func handleStyleChanged() {
@@ -316,26 +391,24 @@ final class WaterDropRefreshControl: UIRefreshControl {
         shapeView.isHidden = false
         shapeView.frame = bounds
 
-        if isRefreshing {
+        let isDragging = (observedScrollView ?? (superview as? UIScrollView))?.isDragging ?? false
+
+        if isRefreshing && !pendingRefreshOnRelease && (!isDragging || wasRefreshing) {
             if !wasRefreshing {
                 wasRefreshing = true
-                if !didTriggerHaptic {
-                    didTriggerHaptic = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
                 shapeView.startRefreshingAnimation()
             }
         } else {
             wasRefreshing = false
-            didTriggerHaptic = false
-            let progress = min(max((bounds.height - 10) / 56.0, 0), 1.0)
-            shapeView.setPullProgress(progress)
+            let rawProgress = min(max((bounds.height - 8) / 60.0, 0), 1.0)
+            shapeView.setPullProgress(pendingRefreshOnRelease ? max(rawProgress, 0.98) : rawProgress)
         }
     }
 
     override func endRefreshing() {
+        pendingRefreshOnRelease = false
+        isDispatchingDeferredRefresh = false
         wasRefreshing = false
-        didTriggerHaptic = false
         shapeView.reset()
         super.endRefreshing()
     }

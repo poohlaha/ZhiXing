@@ -1115,6 +1115,14 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         bottomBar.layer.shadowOpacity = 0.10
         bottomBar.layer.shadowOffset = CGSize(width: 0, height: 4)
         bottomBar.layer.shadowRadius = 12
+        bottomBar.zx_configureGlassSurface(
+            cornerRadius: 31,
+            level: .elevated,
+            solidBackground: MarketTheme.cardBackground,
+            solidBorderColor: UIColor.separator.withAlphaComponent(0.35),
+            solidBorderWidth: 0.5,
+            showsShadow: true
+        )
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
 

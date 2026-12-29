@@ -1258,19 +1258,32 @@ final class MarketService {
                    let trends = dataObj["trends"] as? [String],
                    !trends.isEmpty
                 {
-                    let parsed: [MarketCandle] = trends.compactMap { line in
+                    let bjFmt = DateFormatter()
+                    bjFmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+                    bjFmt.dateFormat = "yyyy-MM-dd HH:mm"
+                    let nowEpochMin = Int(floor(Date().timeIntervalSince1970 / 60.0))
+                    var parsedWithEpoch: [(candle: MarketCandle, epochMin: Int?)] = []
+                    parsedWithEpoch.reserveCapacity(trends.count)
+                    for line in trends {
                         let parts = line.components(separatedBy: ",")
                         // 格式: "2026-12-11 09:30,open,close,high,low,vol,amount,avg"
                         guard parts.count >= 6,
                               let close = Double(parts[2]), close > 0
-                        else { return nil }
+                        else { continue }
                         let timePart = parts[0].components(separatedBy: " ").last ?? parts[0]
                         let open = Double(parts[1]) ?? close
                         let high = Double(parts[3]) ?? close
                         let low = Double(parts[4]) ?? close
                         let vol = Double(parts[5]) ?? 0
-                        return MarketCandle(date: timePart, open: open, close: close, high: high, low: low, volume: vol)
+                        let candle = MarketCandle(date: timePart, open: open, close: close, high: high, low: low, volume: vol)
+                        StockDetailService.appendEastMoneyTrendCandle(
+                            candle,
+                            barDate: bjFmt.date(from: parts[0]),
+                            nowEpochMinute: nowEpochMin,
+                            into: &parsedWithEpoch
+                        )
                     }
+                    let parsed = parsedWithEpoch.map(\.candle)
 
                     if !parsed.isEmpty {
                         DispatchQueue.main.async {
@@ -1311,7 +1324,7 @@ final class MarketService {
 
             var prevCumVol = 0.0
             var prevPrice = quote.prevClose
-            let parsed: [MarketCandle] = rows.compactMap { line in
+            let rawParsed: [MarketCandle] = rows.compactMap { line in
                 let parts = line.components(separatedBy: " ")
                 guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { return nil }
                 let hhmm = parts[0]
@@ -1323,6 +1336,10 @@ final class MarketService {
                 prevPrice = price
                 return candle
             }
+            let parsed = StockDetailService.clampFutureMinuteCandles(
+                rawParsed,
+                rawDateYYYYMMDD: (inner["date"] as? String) ?? ""
+            )
             completion(parsed.isEmpty ? nil : parsed)
         }.resume()
     }
@@ -1554,7 +1571,7 @@ final class MarketService {
 
             var prevCumVol = 0.0
             var prevPrice = quote.prevClose
-            let parsed: [MarketCandle] = rows.compactMap { line in
+            let rawParsed: [MarketCandle] = rows.compactMap { line in
                 let parts = line.components(separatedBy: " ")
                 guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { return nil }
                 let hhmm = parts[0]
@@ -1566,6 +1583,11 @@ final class MarketService {
                 prevPrice = price
                 return candle
             }
+            let parsed = StockDetailService.clampFutureMinuteCandles(
+                rawParsed,
+                rawDateYYYYMMDD: (inner["date"] as? String) ?? "",
+                timeZone: TimeZone(identifier: "America/New_York") ?? .current
+            )
             // 开盘前（如 22:28）腾讯 UsMinute 会短暂清空成单点或水平直线，此时返回 nil 回退昨日完整曲线
             if !MarketRegion.us.isTradingNow() {
                 let minP = parsed.map(\.close).min() ?? 0
@@ -1607,7 +1629,7 @@ final class MarketService {
 
             var prevCumVol = 0.0
             var prevPrice = Double("\(today["prec"] ?? "")") ?? quote.prevClose
-            let parsed: [MarketCandle] = rows.compactMap { line in
+            let rawParsed: [MarketCandle] = rows.compactMap { line in
                 let parts = line.components(separatedBy: " ")
                 guard parts.count >= 2, let price = Double(parts[1]), price > 0 else { return nil }
                 let hhmm = parts[0]
@@ -1619,6 +1641,10 @@ final class MarketService {
                 prevPrice = price
                 return candle
             }
+            let parsed = StockDetailService.clampFutureMinuteCandles(
+                rawParsed,
+                rawDateYYYYMMDD: (today["date"] as? String) ?? ""
+            )
 
             DispatchQueue.main.async {
                 completion(parsed.isEmpty ? fallback : parsed)
@@ -6126,7 +6152,7 @@ final class MarketService {
                         if d < 0 { return String(format: "↓ %.2f%%", d) }
                         return "0.00%"
                     }()
-                    let isETF = fName.uppercased().contains("ETF") || fCode.hasPrefix("15") || fCode.hasPrefix("51") || fCode.hasPrefix("56") || fCode.hasPrefix("58")
+                    let isETF = Self.isExchangeTradedETF(code: fCode, name: fName)
                     heldFunds.append(FundHoldingFund(code: fCode, name: fName, isETF: isETF, weightPct: w, quarterDeltaText: deltaText))
                 }
             } else if let etfCode = (posDict?["ETFCODE"] as? String), !etfCode.isEmpty,
@@ -6531,25 +6557,39 @@ final class MarketService {
     // MARK: - 基金自选真实接口（天天基金实时搜索 / 真实榜单 / 真实基金公告）
 
     /// 判断是否为场内 ETF（仅应在股票/ETF 模块展示，不混入场外基金搜索与基金最近浏览）
+    /// 注意：上交所 519xxx 为场外开放式基金（如 519981 长信标普100、519674 银河创新成长），严禁按 `51` 前缀误杀
     static func isExchangeTradedETF(code: String, name: String) -> Bool {
         let upper = name.uppercased()
-        if upper.contains("ETF"), !upper.contains("联接") { return true }
-        if code.count == 6,
-           code.hasPrefix("159") || code.hasPrefix("51") || code.hasPrefix("56") || code.hasPrefix("588")
-        {
-            return !upper.contains("联接")
-        }
-        return false
+        if upper.contains("联接") { return false }
+        if upper.contains("ETF") { return true }
+        guard code.count == 6 else { return false }
+        if code.hasPrefix("519") { return false }
+        return code.hasPrefix("159")
+            || code.hasPrefix("510") || code.hasPrefix("511") || code.hasPrefix("512") || code.hasPrefix("513")
+            || code.hasPrefix("515") || code.hasPrefix("516") || code.hasPrefix("517") || code.hasPrefix("518")
+            || code.hasPrefix("560") || code.hasPrefix("561") || code.hasPrefix("562") || code.hasPrefix("563")
+            || code.hasPrefix("588")
     }
 
-    /// 天天基金实时搜索（支持代码、名称、拼音，自动过滤场内 ETF，仅返回场外基金）
+    /// 天天基金实时搜索（支持代码、名称、拼音，严格仅返回场外基金，自动过滤债券/股票/指数/场内 ETF 与乱码数字模糊误匹配）
     func searchFunds(keyword: String, completion: @escaping ([MarketQuote]) -> Void) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        guard !trimmed.isEmpty else {
+            DispatchQueue.main.async { completion(self.hotFundsCatalog) }
+            return
+        }
+
+        let isPureDigits = trimmed.allSatisfy(\.isNumber)
+        // 国内公募基金代码均为 6 位数字，超过 6 位的纯数字不可能匹配任何真实基金，直接返回空结果
+        if isPureDigits, trimmed.count > 6 {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx?m=1&key=\(encoded)")
         else {
-            DispatchQueue.main.async { completion(self.hotFundsCatalog) }
+            DispatchQueue.main.async { completion([]) }
             return
         }
 
@@ -6566,13 +6606,28 @@ final class MarketService {
             }
 
             let parsed: [MarketQuote] = datas.prefix(30).compactMap { row in
+                // 仅保留 CATEGORY == 700（基金），过滤东财 ES 兜底返回的 900(债券)、150(深市股票)、200(港股)、600(指数) 等非基金结果
+                let category = (row["CATEGORY"] as? Int) ?? Int((row["CATEGORY"] as? String) ?? "")
+                let categoryDesc = (row["CATEGORYDESC"] as? String) ?? ""
+                let baseInfo = row["FundBaseInfo"] as? [String: Any]
+                guard category == 700 || (categoryDesc == "基金" && baseInfo != nil) else { return nil }
+
                 guard let code = row["CODE"] as? String, !code.isEmpty,
                       let name = row["NAME"] as? String, !name.isEmpty,
                       !Self.isExchangeTradedETF(code: code, name: name)
                 else { return nil }
-                let baseInfo = row["FundBaseInfo"] as? [String: Any]
-                let nav = (baseInfo?["DWJZ"] as? Double) ?? 1.0
-                let fType = (baseInfo?["FTYPE"] as? String) ?? "开放式基金"
+
+                // 纯数字搜索时防止东财 ES 拆字乱序误匹配（如输入 518948 匹配到 184589）
+                if isPureDigits {
+                    if trimmed.count == 6 {
+                        guard code == trimmed || name.contains(trimmed) else { return nil }
+                    } else {
+                        guard code.contains(trimmed) || name.contains(trimmed) else { return nil }
+                    }
+                }
+
+                let nav = Self.parseNumber(baseInfo?["DWJZ"]) ?? 1.0
+                let fType = (baseInfo?["FTYPE"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "开放式基金"
                 if fType.uppercased().contains("ETF"), !fType.contains("联接") { return nil }
                 return MarketQuote(
                     id: "fund_\(code)",

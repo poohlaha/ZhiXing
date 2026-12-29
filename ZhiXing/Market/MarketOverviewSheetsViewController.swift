@@ -244,19 +244,27 @@ class MarketBottomSheetBaseViewController: UIViewController {
         tapBg.cancelsTouchesInView = false
         view.addGestureRecognizer(tapBg)
 
-        sheetContainer.backgroundColor = UIColor { trait in
+        let solidSheetBg = UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? .systemGroupedBackground
                 : UIColor(red: 0.965, green: 0.969, blue: 0.976, alpha: 1)
         }
+        sheetContainer.backgroundColor = solidSheetBg
         sheetContainer.layer.cornerRadius = 22
         sheetContainer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         sheetContainer.clipsToBounds = true
+        sheetContainer.zx_configureGlassSurface(
+            cornerRadius: 22,
+            maskedCorners: [.layerMinXMinYCorner, .layerMaxXMinYCorner],
+            level: .modal,
+            solidBackground: solidSheetBg,
+            showsShadow: false
+        )
         sheetContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(sheetContainer)
 
         let headerBg = UIView()
-        headerBg.backgroundColor = MarketTheme.cardBackground
+        headerBg.backgroundColor = AppGlassTheme.isEnabled ? .clear : MarketTheme.cardBackground
         headerBg.translatesAutoresizingMaskIntoConstraints = false
         sheetContainer.addSubview(headerBg)
 

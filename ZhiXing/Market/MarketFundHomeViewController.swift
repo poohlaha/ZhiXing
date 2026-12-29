@@ -62,6 +62,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreOrThemeChanged), name: MarketStore.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreOrThemeChanged), name: AppTheme.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleGlassThemeChanged), name: AppGlassTheme.didChangeNotification, object: nil)
     }
 
     deinit {
@@ -199,10 +200,20 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         renderContent()
     }
 
+    @objc private func handleGlassThemeChanged() {
+        view.backgroundColor = FundSurfaceTheme.pageBackground
+        AppGlassTheme.ensureBackdrop(in: view).refreshAppearance()
+        pinnedHeaderCoverView.refreshAppearance()
+        applyNavBarChrome()
+        renderContent()
+    }
+
     // MARK: - 页面布局
 
     private func setupLayout() {
-        // 顶部天蓝渐隐氛围背景（与股票首页完全一致，透过透明导航栏延伸至状态栏）
+        AppGlassTheme.ensureBackdrop(in: view)
+
+        // 顶部天蓝渐隐氛围背景（与股票首页完全一致，透过透明导航栏延伸至状态栏；开启液态玻璃后自动切换为弥散背景）
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
 
@@ -774,28 +785,57 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 
 private final class MarketFundScrolledHeaderCoverView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
+    private let blurView = UIVisualEffectView(effect: nil)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        blurView.isUserInteractionEnabled = false
+        blurView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blurView)
+        NSLayoutConstraint.activate([
+            blurView.topAnchor.constraint(equalTo: topAnchor),
+            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
         if let grad = layer as? CAGradientLayer {
             grad.startPoint = CGPoint(x: 0.5, y: 0.0)
             grad.endPoint = CGPoint(x: 0.5, y: 1.0)
             grad.locations = [0.0, 0.55, 1.0]
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAppearance), name: AppGlassTheme.didChangeNotification, object: nil)
         updateColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateColors()
     }
 
+    @objc func refreshAppearance() {
+        updateColors()
+    }
+
     private func updateColors() {
         guard let grad = layer as? CAGradientLayer else { return }
+        if AppGlassTheme.isEnabled {
+            blurView.isHidden = false
+            blurView.effect = AppGlassTheme.blurEffect(level: .elevated)
+            let tint = traitCollection.userInterfaceStyle == .dark
+                ? UIColor(red: 0.055, green: 0.075, blue: 0.13, alpha: 0.58)
+                : UIColor.white.withAlphaComponent(0.52)
+            grad.colors = [tint.cgColor, tint.withAlphaComponent(0.32).cgColor, UIColor.clear.cgColor]
+            return
+        }
+        blurView.isHidden = true
         if traitCollection.userInterfaceStyle == .dark {
             let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
             let bg = FundSurfaceTheme.pageBackground.resolvedColor(with: traitCollection)

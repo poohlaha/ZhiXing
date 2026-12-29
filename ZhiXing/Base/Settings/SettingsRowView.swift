@@ -59,6 +59,10 @@ final class SettingsRowView: UIView {
         setupView(title: "", icon: "", showsArrow: true, showsSwitch: false)
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     // MARK: - 页面布局
 
     /// 初始化设置行
@@ -153,6 +157,12 @@ final class SettingsRowView: UIView {
         if showsSwitch {
             // 开启状态颜色与底部 TabBar 选中颜色保持一致
             switchView.onTintColor = AppTheme.primaryColor
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleThemeChanged),
+                name: AppTheme.didChangeNotification,
+                object: nil
+            )
 
             switchView.translatesAutoresizingMaskIntoConstraints = false
             switchView.addTarget(
@@ -187,11 +197,20 @@ final class SettingsRowView: UIView {
         onSwitchChanged?(switchView.isOn)
     }
 
+    @objc private func handleThemeChanged() {
+        switchView.onTintColor = AppTheme.primaryColor
+    }
+
     // MARK: - 外部设置接口
 
     /// 设置开关状态
-    func setSwitchOn(_ isOn: Bool) {
-        switchView.isOn = isOn
+    func setSwitchOn(_ isOn: Bool, animated: Bool = false) {
+        switchView.setOn(isOn, animated: animated)
+    }
+
+    /// 设置左侧图标颜色
+    func setIconTintColor(_ color: UIColor) {
+        iconView.tintColor = color
     }
 
     /// 设置右侧状态文字

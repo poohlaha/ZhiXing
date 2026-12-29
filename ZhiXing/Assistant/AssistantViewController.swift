@@ -561,15 +561,21 @@ final class AssistantViewController: UIViewController {
 
         containerView.addSubview(overlay)
 
-        // 菜单主体
+        // 菜单主体（液态玻璃开启时自动切换为 L3 玻璃弹层）
         let menuView = UIView()
         menuView.backgroundColor = .secondarySystemGroupedBackground
-        menuView.layer.cornerRadius = 12
+        menuView.layer.cornerRadius = 14
         menuView.layer.masksToBounds = false
         menuView.layer.shadowColor = UIColor.black.cgColor
         menuView.layer.shadowOpacity = 0.15
         menuView.layer.shadowRadius = 12
         menuView.layer.shadowOffset = CGSize(width: 0, height: 4)
+        menuView.zx_configureGlassSurface(
+            cornerRadius: 14,
+            level: .modal,
+            solidBackground: .secondarySystemGroupedBackground,
+            showsShadow: true
+        )
 
         // 使用 frame 定位，不启用 Auto Layout
         menuView.translatesAutoresizingMaskIntoConstraints = true
@@ -800,12 +806,14 @@ final class AssistantViewController: UIViewController {
         progressView.setProgress(0, animated: false)
     }
 
-    /// 同步顶部加载进度条
+    /// 同步顶部加载进度条与居中百分比动效
     private func updateLoadingProgress() {
         let progress = Float(webView.estimatedProgress)
+        loadingOverlayView.setProgress(CGFloat(progress))
 
         if progress >= 1.0 {
             progressView.setProgress(1.0, animated: true)
+            loadingOverlayView.completeAndDismiss(animated: true)
 
             UIView.animate(withDuration: 0.2, delay: 0.15, options: []) {
                 self.progressView.alpha = 0
@@ -1048,9 +1056,9 @@ extension AssistantViewController: WKNavigationDelegate {
         didFinish _: WKNavigation!
     ) {
         Self.transientRetryCounts[ObjectIdentifier(self)] = 0
-        loadingOverlayView.stopAnimating(animated: true)
         errorContainerView.isHidden = true
         webView.isHidden = false
+        loadingOverlayView.completeAndDismiss(animated: true)
     }
 
     func webView(

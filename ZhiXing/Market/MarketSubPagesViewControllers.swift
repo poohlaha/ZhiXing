@@ -1035,6 +1035,7 @@ final class MarketSearchViewController: UIViewController {
 
         discoveryScrollView.isHidden = true
         tableView.isHidden = false
+        tableView.backgroundView = nil
         isSearching = true
         results = []
         tableView.reloadData()
@@ -1045,6 +1046,9 @@ final class MarketSearchViewController: UIViewController {
             self.searchSpinner.stopAnimating()
             // 股票搜索页仅展示股票 / ETF / 指数 / 期货，场外基金在基金搜索页独立搜索
             self.results = items.filter { $0.kind != .fund }
+            self.tableView.backgroundView = self.results.isEmpty
+                ? MarketSearchEmptyCardView.makeTableBackgroundContainer()
+                : nil
             self.tableView.reloadData()
         }
     }
@@ -1067,8 +1071,8 @@ extension MarketSearchViewController: UISearchBarDelegate {
 
 extension MarketSearchViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_: UITableView, titleForHeaderInSection _: Int) -> String? {
-        if isSearching { return nil }
-        return results.isEmpty ? "未找到相关标的，请尝试代码或简称" : "股票 / ETF / 指数（一键加自选）"
+        if isSearching || results.isEmpty { return nil }
+        return "股票 / ETF / 指数（一键加自选）"
     }
 
     func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {

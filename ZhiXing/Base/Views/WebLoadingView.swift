@@ -7,7 +7,7 @@
 
 import UIKit
 
-/// 网页加载中的居中品牌文字扫光过渡视图（参考今日头条从左向右扫光效果）
+/// 网页加载中的居中加载过渡视图（支持知行扫光 + 6 款真实 0%→100% 进度驱动动效，满格完成演出后平滑展现页面）
 final class WebLoadingView: UIView {
     // MARK: - 控件与图层
 
@@ -17,6 +17,13 @@ final class WebLoadingView: UIView {
     private let customLoadingView = LoadingStyleAnimationView()
 
     private var isAnimating = false
+
+    /// 预览卡片内嵌使用时背景保持透明，便于展示玻璃卡片材质
+    var usesTransparentBackground: Bool = false {
+        didSet {
+            updateColors()
+        }
+    }
 
     // MARK: - 初始化
 
@@ -50,15 +57,15 @@ final class WebLoadingView: UIView {
 
         NSLayoutConstraint.activate([
             baseLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            baseLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -24),
+            baseLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -14),
 
             shimmerLabel.centerXAnchor.constraint(equalTo: baseLabel.centerXAnchor),
             shimmerLabel.centerYAnchor.constraint(equalTo: baseLabel.centerYAnchor),
 
             customLoadingView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            customLoadingView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20),
-            customLoadingView.widthAnchor.constraint(equalToConstant: 180),
-            customLoadingView.heightAnchor.constraint(equalToConstant: 140),
+            customLoadingView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4),
+            customLoadingView.widthAnchor.constraint(equalToConstant: 184),
+            customLoadingView.heightAnchor.constraint(equalToConstant: 156),
         ])
 
         // 从左向右扫光遮罩
@@ -119,6 +126,9 @@ final class WebLoadingView: UIView {
 
     private func updateColors() {
         let isDark = traitCollection.userInterfaceStyle == .dark
+        backgroundColor = usesTransparentBackground
+            ? .clear
+            : (AppGlassTheme.isEnabled ? AppGlassTheme.pageBackgroundColor : .systemBackground)
 
         baseLabel.textColor = UIColor.label.withAlphaComponent(isDark ? 0.14 : 0.10)
         shimmerLabel.textColor = UIColor.label.withAlphaComponent(isDark ? 0.38 : 0.30)
@@ -169,7 +179,64 @@ final class WebLoadingView: UIView {
         shimmerMaskLayer.add(animation, forKey: "shimmerSweep")
     }
 
-    /// 停止动画并平滑淡出
+    /// 预览模式：完整播放一次 0% → 100% 真实加载过程及满格完成演出（不循环重复），结束后回调
+    func startPreviewSimulation(style: LoadingStyle, onComplete: @escaping () -> Void) {
+        updateBrandText(AppConfig.appName)
+        updateColors()
+        isHidden = false
+        alpha = 1
+
+        let useBrand = (style == .brandShimmer)
+        baseLabel.isHidden = !useBrand
+        shimmerLabel.isHidden = !useBrand
+        customLoadingView.isHidden = useBrand
+
+        if !useBrand {
+            shimmerMaskLayer.removeAllAnimations()
+            customLoadingView.configure(style: style)
+            isAnimating = true
+            customLoadingView.startPreview(onComplete: onComplete)
+            return
+        }
+
+        customLoadingView.stop()
+        layoutIfNeeded()
+        shimmerMaskLayer.frame = shimmerLabel.bounds
+        isAnimating = true
+
+        let animation = CABasicAnimation(keyPath: "locations")
+        animation.fromValue = [-0.6, -0.3, 0.0]
+        animation.toValue = [1.0, 1.3, 1.6]
+        animation.duration = 1.25
+        animation.repeatCount = 2
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        shimmerMaskLayer.add(animation, forKey: "shimmerSweep")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+            guard let self, self.isAnimating else { return }
+            onComplete()
+        }
+    }
+
+    /// 更新真实页面加载百分比（0.0 ~ 1.0）
+    func setProgress(_ progress: CGFloat) {
+        guard isAnimating, !customLoadingView.isHidden else { return }
+        customLoadingView.setProgress(progress)
+    }
+
+    /// 页面加载完成：让进度平滑冲刺至 100% 并执行满格完成演出（如火箭满条发射），随后平滑淡出展现页面
+    func completeAndDismiss(animated: Bool = true) {
+        guard !isHidden || isAnimating else { return }
+        if customLoadingView.isHidden {
+            stopAnimating(animated: animated)
+            return
+        }
+        customLoadingView.finish { [weak self] in
+            self?.stopAnimating(animated: animated)
+        }
+    }
+
+    /// 立即停止动画并平滑淡出（用于失败/取消/手动关闭）
     func stopAnimating(animated: Bool = true) {
         guard !isHidden || isAnimating else {
             return
@@ -186,7 +253,7 @@ final class WebLoadingView: UIView {
         }
 
         if animated {
-            UIView.animate(withDuration: 0.2) {
+            UIView.animate(withDuration: 0.22) {
                 self.alpha = 0
             } completion: { _ in
                 if !self.isAnimating {

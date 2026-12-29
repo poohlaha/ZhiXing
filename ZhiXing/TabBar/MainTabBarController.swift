@@ -143,6 +143,12 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
             name: AppTheme.didChangeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlassThemeChangedForTabBar),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     private func setupCustomTabBarIfNeeded() {
@@ -182,6 +188,12 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     @objc private func handleAppThemeChangedForTabBar() {
+        setupTabBar()
+        customTabBarView?.refreshTheme()
+    }
+
+    @objc private func handleGlassThemeChangedForTabBar() {
+        setupTabBar()
         customTabBarView?.refreshTheme()
     }
 
@@ -1036,17 +1048,30 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
 
     /// 配置底部 TabBar 外观
     private func setupTabBar() {
-        tabBar.backgroundColor = .systemBackground
         tabBar.tintColor = AppTheme.primaryColor
         tabBar.unselectedItemTintColor = .secondaryLabel
 
-        // 四个 Tab 均匀填满底部宽度
+        // Tab 均匀填满底部宽度
         tabBar.itemPositioning = .fill
 
         let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
-        appearance.backgroundColor = .systemBackground
-        appearance.shadowColor = SettingsStyle.separatorColor
+        if AppGlassTheme.isEnabled {
+            tabBar.backgroundColor = .clear
+            tabBar.isTranslucent = true
+            appearance.configureWithTransparentBackground()
+            appearance.backgroundEffect = AppGlassTheme.blurEffect(level: .elevated)
+            appearance.backgroundColor = UIColor { tc in
+                tc.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.06, green: 0.08, blue: 0.14, alpha: 0.56)
+                    : UIColor.white.withAlphaComponent(0.52)
+            }
+            appearance.shadowColor = AppGlassTheme.cardBorderColor(level: .regular)
+        } else {
+            tabBar.backgroundColor = .systemBackground
+            appearance.configureWithDefaultBackground()
+            appearance.backgroundColor = .systemBackground
+            appearance.shadowColor = SettingsStyle.separatorColor
+        }
 
         appearance.stackedLayoutAppearance.selected.iconColor = AppTheme.primaryColor
         appearance.stackedLayoutAppearance.selected.titleTextAttributes = [
