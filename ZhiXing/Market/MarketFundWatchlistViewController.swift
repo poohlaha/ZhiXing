@@ -102,7 +102,7 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
     private var bondRowStack = UIStackView()
     private var isFetching = false
 
-    // 全屏柔和天蓝背景（与基金首页一致）
+    /// 全屏柔和天蓝背景（与基金首页一致）
     private let skyBackdropView = MarketSkyHeaderBackdropView()
     // 顶部指数 + 3工具卡片
     private let topCard = UIView()
@@ -846,256 +846,256 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
             }.resume()
         }
 
-            if let detailURL {
-                g.enter()
-                URLSession.shared.dataTask(with: makeReq(detailURL)) { data, _, _ in
-                    defer { g.leave() }
+        if let detailURL {
+            g.enter()
+            URLSession.shared.dataTask(with: makeReq(detailURL)) { data, _, _ in
+                defer { g.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let datas = root["Datas"] as? [String: Any],
+                      let idx = datas["INDEXCODE"] as? String, !idx.isEmpty
+                else { return }
+                indexCode = idx
+            }.resume()
+        }
+
+        g.notify(queue: .global(qos: .userInitiated)) {
+            let upperIdx = (indexCode ?? "").uppercased()
+            let isQDII = name.uppercased().contains("QDII")
+            let isPassiveIndex = name.contains("指数") || name.contains("ETF") || name.contains("联接") || name.contains("等权")
+
+            // 天天基金官方盘中估值兜底（国内混合/指数/ETF联接/部分债基）
+            let fetchFundGZFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                guard let url = URL(string: "https://fundgz.1234567.com.cn/js/\(code).js") else {
+                    done(nil, nil, nil)
+                    return
+                }
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+                req.setValue("https://fund.eastmoney.com/", forHTTPHeaderField: "Referer")
+                URLSession.shared.dataTask(with: req) { data, _, _ in
                     guard let data,
-                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let datas = root["Datas"] as? [String: Any],
-                          let idx = datas["INDEXCODE"] as? String, !idx.isEmpty
-                    else { return }
-                    indexCode = idx
+                          let text = String(data: data, encoding: .utf8),
+                          let l = text.firstIndex(of: "{"),
+                          let r = text.lastIndex(of: "}"),
+                          let jsonData = String(text[l ... r]).data(using: .utf8),
+                          let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                          let pctStr = obj["gszzl"] as? String,
+                          let pct = Double(pctStr)
+                    else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    let gsz = (obj["gsz"] as? String).flatMap(Double.init)
+                    let estNav = (gsz ?? 0) > 0 ? gsz : ((nav ?? 0) > 0 ? nav! * (1.0 + pct / 100.0) : nil)
+                    let gzTime = (obj["gztime"] as? String).map { $0.count >= 10 ? String($0.suffix(from: $0.index($0.startIndex, offsetBy: 5)).prefix(5)) : timeText } ?? timeText
+                    done(pct, estNav, gzTime)
                 }.resume()
             }
 
-            g.notify(queue: .global(qos: .userInitiated)) {
-                let upperIdx = (indexCode ?? "").uppercased()
-                let isQDII = name.uppercased().contains("QDII")
-                let isPassiveIndex = name.contains("指数") || name.contains("ETF") || name.contains("联接") || name.contains("等权")
-
-                // 天天基金官方盘中估值兜底（国内混合/指数/ETF联接/部分债基）
-                let fetchFundGZFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
-                    guard let url = URL(string: "https://fundgz.1234567.com.cn/js/\(code).js") else {
-                        done(nil, nil, nil)
-                        return
-                    }
-                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-                    req.setValue("https://fund.eastmoney.com/", forHTTPHeaderField: "Referer")
-                    URLSession.shared.dataTask(with: req) { data, _, _ in
-                        guard let data,
-                              let text = String(data: data, encoding: .utf8),
-                              let l = text.firstIndex(of: "{"),
-                              let r = text.lastIndex(of: "}"),
-                              let jsonData = String(text[l ... r]).data(using: .utf8),
-                              let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                              let pctStr = obj["gszzl"] as? String,
-                              let pct = Double(pctStr)
-                        else {
-                            done(nil, nil, nil)
-                            return
-                        }
-                        let gsz = (obj["gsz"] as? String).flatMap(Double.init)
-                        let estNav = (gsz ?? 0) > 0 ? gsz : ((nav ?? 0) > 0 ? nav! * (1.0 + pct / 100.0) : nil)
-                        let gzTime = (obj["gztime"] as? String).map { $0.count >= 10 ? String($0.suffix(from: $0.index($0.startIndex, offsetBy: 5)).prefix(5)) : timeText } ?? timeText
-                        done(pct, estNav, gzTime)
-                    }.resume()
+            // 联接基金 / FOF 按所持有全部场内 ETF 实时涨跌 × 实际基金持仓占比加权折算
+            // - 单一 ETF 联接（如 014520）：ETF 涨跌 × JJ（94.43%）
+            // - 多只 ETF 的 FOF：∑(ETF_i 涨跌 × w_i) / ∑w_i × min(1, max(JJ, ∑w_i)/100)
+            let fetchLinkedETFFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                guard !linkedETFs.isEmpty else {
+                    done(nil, nil, nil)
+                    return
                 }
-
-                // 联接基金 / FOF 按所持有全部场内 ETF 实时涨跌 × 实际基金持仓占比加权折算
-                // - 单一 ETF 联接（如 014520）：ETF 涨跌 × JJ（94.43%）
-                // - 多只 ETF 的 FOF：∑(ETF_i 涨跌 × w_i) / ∑w_i × min(1, max(JJ, ∑w_i)/100)
-                let fetchLinkedETFFallback: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
-                    guard !linkedETFs.isEmpty else {
+                let quotes: [MarketQuote] = linkedETFs.map { entry in
+                    let isSH = entry.code.hasPrefix("5") || entry.code.hasPrefix("6")
+                    return MarketQuote(
+                        id: isSH ? "sh\(entry.code)" : "sz\(entry.code)",
+                        code: entry.code, name: entry.code, shortName: entry.code,
+                        kind: .stock, region: isSH ? .cnSH : .cnSZ,
+                        price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0,
+                        volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+                    )
+                }
+                let weightByCode = Dictionary(linkedETFs.map { ($0.code, $0.weightPct) }, uniquingKeysWith: { first, _ in first })
+                MarketService.shared.fetchLiveQuotes(for: quotes) { updated in
+                    let liveItems = updated.filter { $0.price > 0 || abs($0.changePercent) > 0.0001 }
+                    guard !liveItems.isEmpty else {
                         done(nil, nil, nil)
                         return
                     }
-                    let quotes: [MarketQuote] = linkedETFs.map { entry in
-                        let isSH = entry.code.hasPrefix("5") || entry.code.hasPrefix("6")
-                        return MarketQuote(
-                            id: isSH ? "sh\(entry.code)" : "sz\(entry.code)",
-                            code: entry.code, name: entry.code, shortName: entry.code,
-                            kind: .stock, region: isSH ? .cnSH : .cnSZ,
-                            price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0,
-                            volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
-                        )
-                    }
-                    let weightByCode = Dictionary(linkedETFs.map { ($0.code, $0.weightPct) }, uniquingKeysWith: { first, _ in first })
-                    MarketService.shared.fetchLiveQuotes(for: quotes) { updated in
-                        let liveItems = updated.filter { $0.price > 0 || abs($0.changePercent) > 0.0001 }
-                        guard !liveItems.isEmpty else {
-                            done(nil, nil, nil)
-                            return
-                        }
-                        if linkedETFs.count == 1, let single = liveItems.first {
-                            let weightFactor: Double = {
-                                if let w = linkedETFs[0].weightPct, w > 0, w <= 105 { return w / 100.0 }
-                                if let jj = assetFundPct, jj > 0, jj <= 105 { return jj / 100.0 }
-                                return name.contains("联接") ? 0.95 : 1.0
-                            }()
-                            let estPct = single.changePercent * weightFactor
-                            let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
-                            done(estPct, estNav, timeText)
-                            return
-                        }
-                        var wSum = 0.0
-                        var pSum = 0.0
-                        for live in liveItems {
-                            guard let w = weightByCode[live.code] ?? nil, w > 0 else { continue }
-                            wSum += w
-                            pSum += live.changePercent * w
-                        }
-                        guard wSum >= 20.0 else {
-                            done(nil, nil, nil)
-                            return
-                        }
-                        let basketPct = pSum / wSum
-                        let fundRatio: Double = {
-                            if let jj = assetFundPct, jj > 0 {
-                                return min(1.0, max(jj, wSum) / 100.0)
-                            }
-                            return min(1.0, wSum / 100.0)
+                    if linkedETFs.count == 1, let single = liveItems.first {
+                        let weightFactor: Double = {
+                            if let w = linkedETFs[0].weightPct, w > 0, w <= 105 { return w / 100.0 }
+                            if let jj = assetFundPct, jj > 0, jj <= 105 { return jj / 100.0 }
+                            return name.contains("联接") ? 0.95 : 1.0
                         }()
-                        let estPct = basketPct * fundRatio
+                        let estPct = single.changePercent * weightFactor
+                        let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
+                        done(estPct, estNav, timeText)
+                        return
+                    }
+                    var wSum = 0.0
+                    var pSum = 0.0
+                    for live in liveItems {
+                        guard let w = weightByCode[live.code] ?? nil, w > 0 else { continue }
+                        wSum += w
+                        pSum += live.changePercent * w
+                    }
+                    guard wSum >= 20.0 else {
+                        done(nil, nil, nil)
+                        return
+                    }
+                    let basketPct = pSum / wSum
+                    let fundRatio: Double = {
+                        if let jj = assetFundPct, jj > 0 {
+                            return min(1.0, max(jj, wSum) / 100.0)
+                        }
+                        return min(1.0, wSum / 100.0)
+                    }()
+                    let estPct = basketPct * fundRatio
+                    let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
+                    done(estPct, estNav, timeText)
+                }
+            }
+
+            // 复用三通道重仓股解析器（支持 A股/北交/港股/美股ADR/韩股/台股）
+            // 并按真实股票总仓位 GP 折算：∑(pct_i × w_i) / ∑w_i × min(1, max(GP, ∑w_i) / 100)
+            // 避免 50% 股票 + 50% 现金的混合基金被按 100% 满仓高估
+            let computeTopHoldings: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
+                guard !stocksRaw.isEmpty else {
+                    done(nil, nil, nil)
+                    return
+                }
+                let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw, fundName: name)
+                var wSum = 0.0
+                var pSum = 0.0
+                for h in resolved where h.quote.price > 0 || abs(h.quote.changePercent) > 0.0001 {
+                    guard h.weightPct > 0 else { continue }
+                    wSum += h.weightPct
+                    pSum += h.quote.changePercent * h.weightPct
+                }
+                // 等权重/宽基指数前十大权重合计不足 30% 时严禁归一化代表全基金（如 008401 合计仅 ~2.5%）
+                guard wSum >= 30.0 else {
+                    done(nil, nil, nil)
+                    return
+                }
+                let equitySleevePct = pSum / wSum
+                let exposureFactor: Double = {
+                    if let gp = assetStockPct, gp > 0 {
+                        return min(1.0, max(gp, wSum) / 100.0)
+                    }
+                    return 1.0
+                }()
+                let stockPct = equitySleevePct * exposureFactor
+                if isQDII, !name.contains("美元") {
+                    let fxSym: String = {
+                        if name.contains("日本") || name.contains("日经") || name.contains("东证") { return "JPYCNY=X" }
+                        if name.contains("英国") || name.contains("富时") { return "GBPCNY=X" }
+                        if name.contains("港") || name.contains("恒生") { return "HKDCNY=X" }
+                        return "USDCNY=X"
+                    }()
+                    fetchFXDailyPctForEstimate(symbol: fxSym) { fxPct in
+                        let fx = fxPct ?? 0
+                        let estPct = ((1.0 + stockPct / 100.0) * (1.0 + fx / 100.0) - 1.0) * 100.0
                         let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
                         done(estPct, estNav, timeText)
                     }
+                } else {
+                    let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + stockPct / 100.0) : nil
+                    done(stockPct, estNav, timeText)
                 }
+            }
 
-                // 复用三通道重仓股解析器（支持 A股/北交/港股/美股ADR/韩股/台股）
-                // 并按真实股票总仓位 GP 折算：∑(pct_i × w_i) / ∑w_i × min(1, max(GP, ∑w_i) / 100)
-                // 避免 50% 股票 + 50% 现金的混合基金被按 100% 满仓高估
-                let computeTopHoldings: (@escaping (Double?, Double?, String?) -> Void) -> Void = { done in
-                    guard !stocksRaw.isEmpty else {
-                        done(nil, nil, nil)
-                        return
-                    }
-                    let resolved = MarketService.shared.resolveFundHoldingStocksSync(from: stocksRaw, fundName: name)
-                    var wSum = 0.0
-                    var pSum = 0.0
-                    for h in resolved where h.quote.price > 0 || abs(h.quote.changePercent) > 0.0001 {
-                        guard h.weightPct > 0 else { continue }
-                        wSum += h.weightPct
-                        pSum += h.quote.changePercent * h.weightPct
-                    }
-                    // 等权重/宽基指数前十大权重合计不足 30% 时严禁归一化代表全基金（如 008401 合计仅 ~2.5%）
-                    guard wSum >= 30.0 else {
-                        done(nil, nil, nil)
-                        return
-                    }
-                    let equitySleevePct = pSum / wSum
-                    let exposureFactor: Double = {
-                        if let gp = assetStockPct, gp > 0 {
-                            return min(1.0, max(gp, wSum) / 100.0)
-                        }
-                        return 1.0
-                    }()
-                    let stockPct = equitySleevePct * exposureFactor
-                    if isQDII && !name.contains("美元") {
-                        let fxSym: String = {
-                            if name.contains("日本") || name.contains("日经") || name.contains("东证") { return "JPYCNY=X" }
-                            if name.contains("英国") || name.contains("富时") { return "GBPCNY=X" }
-                            if name.contains("港") || name.contains("恒生") { return "HKDCNY=X" }
-                            return "USDCNY=X"
-                        }()
-                        fetchFXDailyPctForEstimate(symbol: fxSym) { fxPct in
-                            let fx = fxPct ?? 0
-                            let estPct = ((1.0 + stockPct / 100.0) * (1.0 + fx / 100.0) - 1.0) * 100.0
-                            let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + estPct / 100.0) : nil
-                            done(estPct, estNav, timeText)
-                        }
-                    } else {
-                        let estNav = (nav ?? 0) > 0 ? nav! * (1.0 + stockPct / 100.0) : nil
-                        done(stockPct, estNav, timeText)
-                    }
+            // 指数基金股票仓位系数（有真实 GP 则用真实占比，否则被动指数默认 0.95 剔除约 5% 现金留存）
+            let indexExposure: Double = {
+                if let gp = assetStockPct, gp > 50, gp <= 105 {
+                    return min(1.0, gp / 100.0)
                 }
+                return isPassiveIndex ? 0.95 : 1.0
+            }()
 
-                // 指数基金股票仓位系数（有真实 GP 则用真实占比，否则被动指数默认 0.95 剔除约 5% 现金留存）
-                let indexExposure: Double = {
-                    if let gp = assetStockPct, gp > 50, gp <= 105 {
-                        return min(1.0, gp / 100.0)
-                    }
-                    return isPassiveIndex ? 0.95 : 1.0
-                }()
-
-                // 1) 被动指数 / 等权重 / ETF 联接：
-                //    - QDII 指数/ETF联接（如纳指100联接、纳斯达克科技联接、标普500等权）：场内 A 股 QDII ETF 存在显著溢价/折价，
-                //      严禁直接用场内 ETF 盘中价代表净值，必须优先按「海外跟踪指数 × 仓位系数 + 央行中间价汇率」估算！
-                //    - 非 QDII 国内/港股通 ETF 联接（如 014520 持有 513690 占比 94.43%）：优先按「联接 ETF 实时涨跌 × 持仓占比」折算。
-                if isPassiveIndex {
-                    let runIndexThenRest: () -> Void = {
-                        // 纳斯达克科技市值加权指数（NDXTMC，如 017091/017092/017093）：Yahoo ^NDXT 为等权指数误差较大，
-                        // 直接穿透其标的 ETF（如 159509）前十大美股重仓（合计权重 ~74%：苹果/英伟达/微软/Meta/谷歌/博通等）
-                        // 加权计算真实市值加权涨跌 × 仓位系数 × 央行中间价汇率
-                        if upperIdx.contains("NDXTMC") || (name.contains("纳斯达克科技") && (name.contains("市值") || name.contains("联接") || !linkedETFs.isEmpty)) {
-                            let targetETF = linkedETFs.first?.code ?? "159509"
-                            fetchUnderlyingETFHoldingsEstimate(
-                                etfCode: targetETF,
-                                fundName: name,
-                                nav: nav,
-                                exposureFactor: indexExposure,
-                                timeText: timeText
-                            ) { pct, estNav, estTime in
-                                if pct != nil {
-                                    completion(pct, estNav, estTime)
-                                } else {
-                                    fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText, completion: completion)
-                                }
-                            }
-                            return
-                        }
-                        fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText) { pct, estNav, estTime in
+            // 1) 被动指数 / 等权重 / ETF 联接：
+            //    - QDII 指数/ETF联接（如纳指100联接、纳斯达克科技联接、标普500等权）：场内 A 股 QDII ETF 存在显著溢价/折价，
+            //      严禁直接用场内 ETF 盘中价代表净值，必须优先按「海外跟踪指数 × 仓位系数 + 央行中间价汇率」估算！
+            //    - 非 QDII 国内/港股通 ETF 联接（如 014520 持有 513690 占比 94.43%）：优先按「联接 ETF 实时涨跌 × 持仓占比」折算。
+            if isPassiveIndex {
+                let runIndexThenRest: () -> Void = {
+                    // 纳斯达克科技市值加权指数（NDXTMC，如 017091/017092/017093）：Yahoo ^NDXT 为等权指数误差较大，
+                    // 直接穿透其标的 ETF（如 159509）前十大美股重仓（合计权重 ~74%：苹果/英伟达/微软/Meta/谷歌/博通等）
+                    // 加权计算真实市值加权涨跌 × 仓位系数 × 央行中间价汇率
+                    if upperIdx.contains("NDXTMC") || (name.contains("纳斯达克科技") && (name.contains("市值") || name.contains("联接") || !linkedETFs.isEmpty)) {
+                        let targetETF = linkedETFs.first?.code ?? "159509"
+                        fetchUnderlyingETFHoldingsEstimate(
+                            etfCode: targetETF,
+                            fundName: name,
+                            nav: nav,
+                            exposureFactor: indexExposure,
+                            timeText: timeText
+                        ) { pct, estNav, estTime in
                             if pct != nil {
                                 completion(pct, estNav, estTime)
-                            } else if isQDII && !linkedETFs.isEmpty {
-                                fetchLinkedETFFallback { etfPct, etfNav, etfTime in
-                                    if etfPct != nil {
-                                        completion(etfPct, etfNav, etfTime)
-                                    } else {
-                                        computeTopHoldings(completion)
-                                    }
-                                }
                             } else {
-                                fetchFundGZFallback { gzPct, gzNav, gzTime in
-                                    if gzPct != nil {
-                                        completion(gzPct, gzNav, gzTime)
-                                    } else {
-                                        computeTopHoldings(completion)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !isQDII && !linkedETFs.isEmpty {
-                        fetchLinkedETFFallback { etfPct, etfNav, etfTime in
-                            if etfPct != nil {
-                                completion(etfPct, etfNav, etfTime)
-                            } else {
-                                runIndexThenRest()
-                            }
-                        }
-                    } else {
-                        runIndexThenRest()
-                    }
-                    return
-                }
-
-                // 2) 主动混合/股票/主动 QDII（如 539002 建信新兴市场混合QDII、960033）：
-                //    重仓股(3通道含美/韩/台/港/A，覆盖>=30%，按 GP 仓位折算) -> 持仓ETF(FOF) -> fundgz -> 跟踪指数
-                computeTopHoldings { pct, estNav, estTime in
-                    if pct != nil {
-                        completion(pct, estNav, estTime)
-                    } else if !linkedETFs.isEmpty {
-                        fetchLinkedETFFallback { etfPct, etfNav, etfTime in
-                            if etfPct != nil {
-                                completion(etfPct, etfNav, etfTime)
-                            } else {
-                                fetchFundGZFallback(completion)
-                            }
-                        }
-                    } else {
-                        fetchFundGZFallback { gzPct, gzNav, gzTime in
-                            if gzPct != nil {
-                                completion(gzPct, gzNav, gzTime)
-                            } else if !upperIdx.isEmpty {
                                 fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText, completion: completion)
-                            } else {
-                                completion(nil, nil, nil)
                             }
+                        }
+                        return
+                    }
+                    fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText) { pct, estNav, estTime in
+                        if pct != nil {
+                            completion(pct, estNav, estTime)
+                        } else if isQDII, !linkedETFs.isEmpty {
+                            fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                                if etfPct != nil {
+                                    completion(etfPct, etfNav, etfTime)
+                                } else {
+                                    computeTopHoldings(completion)
+                                }
+                            }
+                        } else {
+                            fetchFundGZFallback { gzPct, gzNav, gzTime in
+                                if gzPct != nil {
+                                    completion(gzPct, gzNav, gzTime)
+                                } else {
+                                    computeTopHoldings(completion)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !isQDII, !linkedETFs.isEmpty {
+                    fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                        if etfPct != nil {
+                            completion(etfPct, etfNav, etfTime)
+                        } else {
+                            runIndexThenRest()
+                        }
+                    }
+                } else {
+                    runIndexThenRest()
+                }
+                return
+            }
+
+            // 2) 主动混合/股票/主动 QDII（如 539002 建信新兴市场混合QDII、960033）：
+            //    重仓股(3通道含美/韩/台/港/A，覆盖>=30%，按 GP 仓位折算) -> 持仓ETF(FOF) -> fundgz -> 跟踪指数
+            computeTopHoldings { pct, estNav, estTime in
+                if pct != nil {
+                    completion(pct, estNav, estTime)
+                } else if !linkedETFs.isEmpty {
+                    fetchLinkedETFFallback { etfPct, etfNav, etfTime in
+                        if etfPct != nil {
+                            completion(etfPct, etfNav, etfTime)
+                        } else {
+                            fetchFundGZFallback(completion)
+                        }
+                    }
+                } else {
+                    fetchFundGZFallback { gzPct, gzNav, gzTime in
+                        if gzPct != nil {
+                            completion(gzPct, gzNav, gzTime)
+                        } else if !upperIdx.isEmpty {
+                            fetchIndexPlusFXEstimate(indexCode: indexCode, fundName: name, nav: nav, exposureFactor: indexExposure, timeText: timeText, completion: completion)
+                        } else {
+                            completion(nil, nil, nil)
                         }
                     }
                 }
             }
+        }
     }
 
     /// 解析 Yahoo 1d 日K 获取严格上一交易日涨跌幅（禁止把 range=5d 的 chartPreviousClose 当昨收）
@@ -1245,7 +1245,11 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         let fxSymbol: String?
         let yahooFallbackSymbol: String?
 
-        if upper.contains("SPW") || upper.contains("EQW") || (fundName.contains("标普") && fundName.contains("等权")) {
+        if (fundName.contains("标普") && fundName.contains("100") && fundName.contains("等权")) || upper.contains("EQWL") || upper.contains("OEXEW") {
+            quoteItem = MarketQuote(id: "usEQWL", code: "EQWL", name: "标普100等权重ETF", shortName: "标普100等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
+            fxSymbol = isRMB ? "USDCNY=X" : nil
+            yahooFallbackSymbol = "EQWL"
+        } else if upper.contains("SPW") || upper.contains("EQW") || (fundName.contains("标普") && fundName.contains("等权")) {
             quoteItem = MarketQuote(id: "usRSP", code: "RSP", name: "标普500等权重ETF", shortName: "标普等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")
             fxSymbol = isRMB ? "USDCNY=X" : nil
             yahooFallbackSymbol = "RSP"
@@ -1825,8 +1829,40 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         // 数据行：左固定名称列 + 右横滑 12 列（纵向与表头完全联动）
         let metaMap = MarketStore.shared.fundWatchMeta
         let holdings = MarketStore.shared.holdings
-        let rowH: CGFloat = 76
-        let totalRowsH = CGFloat(items.count) * rowH
+
+        // 预先计算每只基金的特色标签（持有 / 金选 / 定投 / 高夏普比率 / 低回撤率 / 历史胜率高 等）与动态行高
+        let maxTagLineW = leftColW - 24
+        var rowBadgeRows: [[(String, Bool)]] = []
+        var rowSecondBadgeRows: [[(String, Bool)]] = []
+        var rowHeights: [CGFloat] = []
+
+        let codeMeasureFont = UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        let tagMeasureFont = UIFont.systemFont(ofSize: 10, weight: .medium)
+
+        for fund in items {
+            let perf = perfCache[fund.id]
+            let holding = holdings[fund.id]
+            let badges = computeWatchlistBadges(fund: fund, perf: perf, holding: holding)
+
+            let codeW = (fund.code as NSString).size(withAttributes: [.font: codeMeasureFont]).width
+            var curW = codeW
+            var line1: [(String, Bool)] = []
+            var line2: [(String, Bool)] = []
+            for badge in badges {
+                let bw = (" \(badge.0) " as NSString).size(withAttributes: [.font: tagMeasureFont]).width + 4
+                if line2.isEmpty, curW + bw <= maxTagLineW {
+                    line1.append(badge)
+                    curW += bw
+                } else {
+                    line2.append(badge)
+                }
+            }
+            rowBadgeRows.append(line1)
+            rowSecondBadgeRows.append(line2)
+            rowHeights.append(line2.isEmpty ? 76 : 92)
+        }
+
+        let totalRowsH = rowHeights.reduce(0, +)
 
         let bodyWrap = UIView()
         bodyWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -1848,11 +1884,13 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         rightRowsStack.translatesAutoresizingMaskIntoConstraints = false
         rightBodyScroll.addSubview(rightRowsStack)
 
-        for fund in items {
+        for (rowIdx, fund) in items.enumerated() {
             let perf = perfCache[fund.id]
-            let isHeld = (holdings[fund.id]?.shares ?? 0) > 0
+            let rowH = rowHeights[rowIdx]
+            let line1Badges = rowBadgeRows[rowIdx]
+            let line2Badges = rowSecondBadgeRows[rowIdx]
 
-            // 左列单元格（基金名称 + 代码 + 持有标签）
+            // 左列单元格（基金名称 + 代码 + 支付宝风格特色标签，支持多行自动折行）
             let lCell = UIControl()
             lCell.translatesAutoresizingMaskIntoConstraints = false
             lCell.heightAnchor.constraint(equalToConstant: rowH).isActive = true
@@ -1864,26 +1902,48 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
             nLbl.numberOfLines = 2
             nLbl.lineBreakMode = .byTruncatingTail
 
+            func makeRowTagPill(_ text: String, isGold: Bool) -> UILabel {
+                let tag = UILabel()
+                tag.text = " \(text) "
+                tag.font = .systemFont(ofSize: 10, weight: .medium)
+                let col: UIColor = isGold
+                    ? UIColor(red: 0.78, green: 0.50, blue: 0.08, alpha: 1)
+                    : MarketTheme.primaryColor
+                tag.textColor = col
+                tag.backgroundColor = col.withAlphaComponent(0.11)
+                tag.layer.cornerRadius = 3
+                tag.clipsToBounds = true
+                tag.setContentHuggingPriority(.required, for: .horizontal)
+                tag.setContentCompressionResistancePriority(.required, for: .horizontal)
+                return tag
+            }
+
             let codeRow = UIStackView()
             codeRow.axis = .horizontal; codeRow.alignment = .center; codeRow.spacing = 4
             let cLbl = UILabel()
             cLbl.text = fund.code
             cLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
             cLbl.textColor = .secondaryLabel
+            cLbl.setContentHuggingPriority(.required, for: .horizontal)
+            cLbl.setContentCompressionResistancePriority(.required, for: .horizontal)
             codeRow.addArrangedSubview(cLbl)
-            if isHeld {
-                let holdTag = UILabel()
-                holdTag.text = " 持有 "
-                holdTag.font = .systemFont(ofSize: 10, weight: .medium)
-                holdTag.textColor = MarketTheme.primaryColor
-                holdTag.backgroundColor = MarketTheme.primaryColor.withAlphaComponent(0.10)
-                holdTag.layer.cornerRadius = 3
-                holdTag.clipsToBounds = true
-                codeRow.addArrangedSubview(holdTag)
+            for b in line1Badges {
+                codeRow.addArrangedSubview(makeRowTagPill(b.0, isGold: b.1))
             }
             codeRow.addArrangedSubview(UIView())
 
-            let lStack = UIStackView(arrangedSubviews: [nLbl, codeRow])
+            var leftSubViews: [UIView] = [nLbl, codeRow]
+            if !line2Badges.isEmpty {
+                let line2Row = UIStackView()
+                line2Row.axis = .horizontal; line2Row.alignment = .center; line2Row.spacing = 4
+                for b in line2Badges {
+                    line2Row.addArrangedSubview(makeRowTagPill(b.0, isGold: b.1))
+                }
+                line2Row.addArrangedSubview(UIView())
+                leftSubViews.append(line2Row)
+            }
+
+            let lStack = UIStackView(arrangedSubviews: leftSubViews)
             lStack.axis = .vertical; lStack.spacing = 4
             lStack.isUserInteractionEnabled = false
             lStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2108,6 +2168,66 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
         ])
         ctrl.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
         return ctrl
+    }
+
+    /// 按持仓状态与真实历史业绩推导基金特色标签（对齐支付宝：持有 / 金选 / 定投 / 高夏普比率 / 低回撤率 / 历史胜率高 / 近1年领跑）
+    private func computeWatchlistBadges(
+        fund: MarketQuote,
+        perf: FundWatchPerfData?,
+        holding: MarketHolding?
+    ) -> [(String, Bool)] {
+        var out: [(String, Bool)] = []
+        let isHeld = (holding?.shares ?? 0) > 0
+        if isHeld {
+            out.append(("持有", false))
+        }
+        if let fb = holding?.featureBadge, !fb.isEmpty {
+            let clean = fb.components(separatedBy: "|").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? fb
+            if !clean.isEmpty {
+                out.append((clean, clean.contains("金选")))
+            }
+        }
+        if holding?.isAIP == true {
+            out.append(("定投", false))
+        }
+
+        let name = fund.name
+        let isBond = name.contains("债") || name.contains("利率") || name.contains("存单") || name.contains("货币")
+        let p = perf?.periods ?? [:]
+        let m1 = p[.m1]
+        let m3 = p[.m3]
+        let m6 = p[.m6]
+        let y1 = p[.y1]
+        let y3 = p[.y3]
+        let dayAbs = abs(perf?.dayPct ?? fund.changePercent)
+
+        var quantTags: [String] = []
+        // 1. 高夏普比率（中长期收益稳健突出）
+        if let y1Val = y1, isBond ? y1Val >= 3.5 : y1Val >= 12.0, (m3 ?? 0) > 0, (m6 ?? 0) > 0 {
+            quantTags.append("高夏普比率")
+        }
+        // 2. 低回撤率（债基日波动极低且季度正收益 / 权益基年化稳健且近1月未大跌）
+        if isBond {
+            if dayAbs <= 0.35, (m3 ?? 0) >= 0 || (y1 ?? 0) >= 2.0 {
+                quantTags.append("低回撤率")
+            }
+        } else if let y1Val = y1, y1Val >= 8.0, (m1 ?? 0) >= -2.5 {
+            quantTags.append("低回撤率")
+        }
+        // 3. 历史胜率高（多周期中至少 3 个周期正收益）
+        let posCount = [m1, m3, m6, y1, y3].compactMap { $0 }.filter { $0 > 0 }.count
+        if posCount >= 3 && quantTags.count < 2 {
+            quantTags.append("历史胜率高")
+        }
+        // 4. 近1年领跑
+        if let y1Val = y1, isBond ? y1Val >= 6.0 : y1Val >= 25.0, quantTags.count < 2 {
+            quantTags.append("近1年领跑")
+        }
+
+        for qt in quantTags.prefix(2) where out.count < 3 {
+            out.append((qt, false))
+        }
+        return out
     }
 
     private func makeWatchlistLeftShadow() -> UIView {

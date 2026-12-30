@@ -5075,6 +5075,9 @@ final class MarketService {
                     return (displaySector, mq)
                 }
                 let keywordMap: [(String, MarketQuote)] = [
+                    ("标普100", MarketQuote(id: "usEQWL", code: "EQWL", name: "标普100等权重ETF", shortName: "标普100等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
+                    ("标准普尔100", MarketQuote(id: "usEQWL", code: "EQWL", name: "标普100等权重ETF", shortName: "标普100等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
+                    ("标普500等权", MarketQuote(id: "usRSP", code: "RSP", name: "标普500等权重ETF", shortName: "标普500等权", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                     ("纳斯达克", MarketQuote(id: "usNDX", code: ".NDX", name: "纳斯达克100", shortName: "纳斯达克100", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                     ("标普500", MarketQuote(id: "usINX", code: ".INX", name: "标普500", shortName: "标普500", kind: .index, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
                     ("人工智能", MarketQuote(id: "sz399006", code: "399006", name: "创业板指", shortName: "人工智能", kind: .index, region: .cnSZ, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--")),
@@ -5215,7 +5218,7 @@ final class MarketService {
                     let date = Date(timeIntervalSince1970: ms / 1000.0)
                     var pct = (d["equityReturn"] as? Double)
                     let unitMoney = (d["unitMoney"] as? String) ?? ""
-                    if (pct == nil || abs(pct!) < 0.0001), unitMoney.isEmpty, idx > 0,
+                    if pct == nil || abs(pct!) < 0.0001, unitMoney.isEmpty, idx > 0,
                        let prevY = recentNavs[idx - 1]["y"] as? Double, prevY > 0, abs(y - prevY) > 0.00005
                     {
                         pct = ((y - prevY) / prevY) * 100.0
@@ -5871,7 +5874,7 @@ final class MarketService {
             "基恩士", "瑞可利", "欧力士", "软银", "迅销", "信越", "爱德万", "松下",
             "佳能", "武田", "第一三共", "富士", "村田", "发那科", "中外制药", "伊藤忠",
             "丸红", "住友", "野村", "资生堂", "铃木", "电装", "京瓷", "奥林巴斯",
-            "花王", "小松", "大金", "迪思科", "日本", "sony", "toyota", "keyence", "recruit"
+            "花王", "小松", "大金", "迪思科", "日本", "sony", "toyota", "keyence", "recruit",
         ]
         let batchIsJapan: Bool = {
             if fundName.contains("日本") || fundName.contains("日经") || fundName.contains("东证") {
@@ -5939,8 +5942,8 @@ final class MarketService {
                     let yHK = "\(sCode.count == 5 ? String(sCode.dropFirst()) : sCode).HK"
                     return (hkSym, sCode, .hk, hkSym, "116.\(sCode)", yHK)
                 }
-                if (newTexch == "100" || newTexch == "101" || (batchIsJapan && newTexch != "103"))
-                    && sCode.count == 4 && sCode.allSatisfy(\.isNumber)
+                if newTexch == "100" || newTexch == "101" || (batchIsJapan && newTexch != "103"),
+                   sCode.count == 4, sCode.allSatisfy(\.isNumber)
                 {
                     let jpCode = "\(sCode).T"
                     return ("em_jp_\(sCode)", jpCode, .jp, nil, nil, jpCode)
@@ -6462,7 +6465,7 @@ final class MarketService {
             for i in rawRows.indices {
                 let cur = rawRows[i]
                 var finalPct = cur.pct
-                if (finalPct == nil || abs(finalPct!) < 0.0001), i + 1 < rawRows.count {
+                if finalPct == nil || abs(finalPct!) < 0.0001, i + 1 < rawRows.count {
                     let prev = rawRows[i + 1]
                     if prev.unit > 0, abs(cur.unit - prev.unit) > 0.00005 {
                         let unitDiff = cur.unit - prev.unit
@@ -6751,9 +6754,8 @@ final class MarketService {
                 let category = (row["CATEGORY"] as? Int) ?? Int((row["CATEGORY"] as? String) ?? "")
                 let categoryDesc = (row["CATEGORYDESC"] as? String) ?? ""
                 let baseInfo = row["FundBaseInfo"] as? [String: Any]
-                guard category == 700 || (categoryDesc == "基金" && baseInfo != nil) else { return nil }
-
-                guard let code = row["CODE"] as? String, !code.isEmpty,
+                guard category == 700 || (categoryDesc == "基金" && baseInfo != nil),
+                      let code = row["CODE"] as? String, !code.isEmpty,
                       let name = row["NAME"] as? String, !name.isEmpty,
                       !Self.isExchangeTradedETF(code: code, name: name)
                 else { return nil }

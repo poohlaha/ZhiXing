@@ -103,7 +103,7 @@ final class WaterDropShapeView: UIView {
         let tipR: CGFloat = max(1.3, 2.2 - 0.8 * p)
         let ctrlTopY = topTipY + neckHeight * 0.42
         let ctrlBotY = dropCy - dropR * 0.56
-        let sideOffset = dropR * (0.98)
+        let sideOffset = dropR * 0.98
 
         let path = UIBezierPath()
         // 顶部柔和微尖
@@ -278,12 +278,14 @@ final class WaterDropShapeView: UIView {
 final class WaterDropRefreshControl: UIRefreshControl {
     private let shapeView = WaterDropShapeView()
     private weak var observedScrollView: UIScrollView?
+    private var offsetObservation: NSKeyValueObservation?
     private var pendingRefreshOnRelease = false
     private var isDispatchingDeferredRefresh = false
     private var wasRefreshing = false
 
     override init() {
         super.init()
+        clipsToBounds = false
         addSubview(shapeView)
         applyCurrentStyle()
 
@@ -299,6 +301,7 @@ final class WaterDropRefreshControl: UIRefreshControl {
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        offsetObservation?.invalidate()
         observedScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handleScrollPan(_:)))
         NotificationCenter.default.removeObserver(self)
     }
@@ -306,9 +309,13 @@ final class WaterDropRefreshControl: UIRefreshControl {
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
         if observedScrollView !== superview as? UIScrollView {
+            offsetObservation?.invalidate()
             observedScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handleScrollPan(_:)))
             observedScrollView = superview as? UIScrollView
             observedScrollView?.panGestureRecognizer.addTarget(self, action: #selector(handleScrollPan(_:)))
+            offsetObservation = observedScrollView?.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                self?.updateFromScrollOffset()
+            }
         }
     }
 
@@ -322,7 +329,7 @@ final class WaterDropRefreshControl: UIRefreshControl {
            sv.isDragging
         {
             pendingRefreshOnRelease = true
-            shapeView.setPullProgress(1.0)
+            updateFromScrollOffset()
             return
         }
         super.sendActions(for: controlEvents)
@@ -332,40 +339,51 @@ final class WaterDropRefreshControl: UIRefreshControl {
         let custom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
         if custom,
            !isDispatchingDeferredRefresh,
+           controlEvents(for: action, target: target),
            let sv = observedScrollView ?? (superview as? UIScrollView),
            sv.isDragging
         {
             pendingRefreshOnRelease = true
-            shapeView.setPullProgress(1.0)
+            updateFromScrollOffset()
             return
         }
         super.sendAction(action, to: target, for: event)
     }
 
+    private func controlEvents(for _: Selector, target _: Any?) -> Bool {
+        return true
+    }
+
     @objc private func handleScrollPan(_ pan: UIPanGestureRecognizer) {
         guard pan.state == .ended || pan.state == .cancelled || pan.state == .failed else { return }
-        guard pendingRefreshOnRelease else { return }
-        pendingRefreshOnRelease = false
+        let custom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
+        guard custom else { return }
 
-        // 若用户在松手前向上推回取消了下拉，则取消刷新不触发加载
-        if bounds.height < 42 {
-            wasRefreshing = false
-            shapeView.reset()
-            super.endRefreshing()
-            return
+        if pendingRefreshOnRelease {
+            pendingRefreshOnRelease = false
+            let pull = currentPullDistance()
+            if pull < 44, bounds.height < 44 {
+                wasRefreshing = false
+                shapeView.reset()
+                super.endRefreshing()
+                return
+            }
+            wasRefreshing = true
+            shapeView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, 60))
+            shapeView.startRefreshingAnimation()
+            isDispatchingDeferredRefresh = true
+            super.sendActions(for: .valueChanged)
+            isDispatchingDeferredRefresh = false
+        } else if isRefreshing, !wasRefreshing {
+            wasRefreshing = true
+            shapeView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, 60))
+            shapeView.startRefreshingAnimation()
         }
-
-        // 真正松手：大水滴收束为圆球并开始旋转加载，同时通知页面发起刷新请求
-        wasRefreshing = true
-        shapeView.startRefreshingAnimation()
-        isDispatchingDeferredRefresh = true
-        super.sendActions(for: .valueChanged)
-        isDispatchingDeferredRefresh = false
     }
 
     @objc private func handleStyleChanged() {
         applyCurrentStyle()
-        setNeedsLayout()
+        updateFromScrollOffset()
     }
 
     private func applyCurrentStyle() {
@@ -378,8 +396,16 @@ final class WaterDropRefreshControl: UIRefreshControl {
         if !custom { shapeView.reset() }
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
+    private func currentPullDistance() -> CGFloat {
+        guard let sv = observedScrollView ?? (superview as? UIScrollView) else {
+            return bounds.height
+        }
+        // adjustedContentInset.top 在刷新态包含 UIRefreshControl 自身高度，下拉时用 contentOffset 计算真实拉伸高度
+        let baseInsetTop = isRefreshing ? max(0, sv.adjustedContentInset.top - bounds.height) : sv.adjustedContentInset.top
+        return max(0, -(sv.contentOffset.y + baseInsetTop))
+    }
+
+    private func updateFromScrollOffset() {
         let custom = AppInteractionStyleManager.shared.refreshStyle.usesCustomShape
         guard custom else {
             shapeView.isHidden = true
@@ -389,20 +415,33 @@ final class WaterDropRefreshControl: UIRefreshControl {
             if v !== shapeView { v.alpha = 0 }
         }
         shapeView.isHidden = false
-        shapeView.frame = bounds
 
-        let isDragging = (observedScrollView ?? (superview as? UIScrollView))?.isDragging ?? false
+        let sv = observedScrollView ?? (superview as? UIScrollView)
+        let isDragging = sv?.isDragging ?? false
+        let pull = currentPullDistance()
 
-        if isRefreshing && !pendingRefreshOnRelease && (!isDragging || wasRefreshing) {
-            if !wasRefreshing {
-                wasRefreshing = true
-                shapeView.startRefreshingAnimation()
-            }
-        } else {
-            wasRefreshing = false
-            let rawProgress = min(max((bounds.height - 8) / 60.0, 0), 1.0)
-            shapeView.setPullProgress(pendingRefreshOnRelease ? max(rawProgress, 0.98) : rawProgress)
+        if wasRefreshing {
+            shapeView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, 60))
+            return
         }
+
+        if isRefreshing, !pendingRefreshOnRelease, !isDragging {
+            wasRefreshing = true
+            shapeView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, 60))
+            shapeView.startRefreshingAnimation()
+            return
+        }
+
+        // 实时跟手拉伸：从 0pt -> 84pt 平滑从小水滴膨大为饱满大水滴
+        let displayH = max(pull, bounds.height)
+        shapeView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: displayH)
+        let rawProgress = min(max((pull - 4.0) / 76.0, 0), 1.0)
+        shapeView.setPullProgress(pendingRefreshOnRelease ? max(rawProgress, 0.98) : rawProgress)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateFromScrollOffset()
     }
 
     override func endRefreshing() {

@@ -178,6 +178,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         l.fillRule = .evenOdd
         return l
     }()
+
     private var pankouTopConstraint: NSLayoutConstraint!
     private var ahTopConstraint: NSLayoutConstraint!
     private let quoteHeaderRow = UIStackView()
@@ -328,7 +329,23 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             action: #selector(openSearch)
         )
         searchBtn.tintColor = .label
-        navigationItem.rightBarButtonItem = searchBtn
+
+        let shareBtn = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.arrow.up"),
+            style: .plain,
+            target: self,
+            action: #selector(openShareStock)
+        )
+        shareBtn.tintColor = .label
+        navigationItem.rightBarButtonItems = [searchBtn, shareBtn]
+    }
+
+    @objc private func openShareStock() {
+        let pts = currentCandles.suffix(60).map(\.close)
+        MarketShareCardSheetViewController.present(
+            from: self,
+            payload: .stock(quote: quote, points: pts)
+        )
     }
 
     @objc private func openSearch() {

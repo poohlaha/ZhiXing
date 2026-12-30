@@ -130,7 +130,7 @@ private struct WidgetSparklineView: View {
 @main
 struct ZhiXingLiveActivityBundle: WidgetBundle {
     var body: some Widget {
-        MonitorStaticWidget()
+        // 仅保留灵动岛与通知栏实时活动（已关闭桌面小组件）
         MonitorLiveActivityWidget()
     }
 }

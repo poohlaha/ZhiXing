@@ -24,6 +24,21 @@ enum FundAlipayJumpHelper {
         openNextCandidate(candidates, index: 0, hostVC: hostVC, onDidOpen: onDidOpen)
     }
 
+    /// 复制 6 位基金代码到剪贴板并直接跳转到支付宝基金页面（供讨论区右上角「支付宝」按钮使用）
+    static func copyCodeAndOpenAlipay(code: String, from hostVC: UIViewController) {
+        let clean = code.filter(\.isNumber)
+        if !clean.isEmpty {
+            UIPasteboard.general.string = clean
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        let candidates = [
+            "alipays://platformapi/startapp?appId=20000793",
+            "alipay://platformapi/startapp?appId=20000793",
+            "alipays://",
+        ]
+        openNextCandidate(candidates, index: 0, hostVC: hostVC, onDidOpen: nil)
+    }
+
     private static func openNextCandidate(
         _ urls: [String],
         index: Int,
@@ -627,9 +642,9 @@ final class FundHoldingAddPickerViewController: UIViewController, UITextFieldDel
             displayedFunds = cachedRecentList
         }
         tableView.reloadData()
-        if !keyword.isEmpty && displayedFunds.isEmpty {
+        if !keyword.isEmpty, displayedFunds.isEmpty {
             tableView.backgroundView = MarketSearchEmptyCardView.makeTableBackgroundContainer()
-        } else if keyword.isEmpty && selectedTabIndex == 0 && displayedFunds.isEmpty {
+        } else if keyword.isEmpty, selectedTabIndex == 0, displayedFunds.isEmpty {
             let lbl = UILabel()
             lbl.text = "暂无自选基金，可在上方搜索代码/名称或切换「最近浏览」"
             lbl.font = .systemFont(ofSize: 13.5)
@@ -1118,13 +1133,13 @@ final class FundHoldingEditViewController: UIViewController {
         previewBox.layer.cornerRadius = 11
         previewBox.layer.cornerCurve = .continuous
 
-        [preview1Label, preview2Label].forEach {
-            $0.font = .systemFont(ofSize: 11)
-            $0.textColor = .secondaryLabel
+        for item in [preview1Label, preview2Label] {
+            item.font = .systemFont(ofSize: 11)
+            item.textColor = .secondaryLabel
         }
-        [preview1Value, preview2Value].forEach {
-            $0.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-            $0.textColor = .label
+        for item in [preview1Value, preview2Value] {
+            item.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
+            item.textColor = .label
         }
 
         let pCol1 = UIStackView(arrangedSubviews: [preview1Label, preview1Value])

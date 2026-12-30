@@ -456,6 +456,8 @@ final class MarketFundDetailViewController: UIViewController {
     private let bottomWatchBtn = UIButton(type: .system)
     private let bottomHoldBtn = UIButton(type: .system)
     private let bottomBuyBtn = UIButton(type: .system)
+    private let discussionUnreadDot = UIView()
+    private var latestDiscussionPostId: String?
 
     private static let softCardBg = UIColor {
         $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.05) : UIColor(red: 0.975, green: 0.977, blue: 0.982, alpha: 1)
@@ -622,6 +624,12 @@ final class MarketFundDetailViewController: UIViewController {
         backBtn.translatesAutoresizingMaskIntoConstraints = false
         backBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
 
+        let shareBtn = UIButton(type: .system)
+        shareBtn.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.5, weight: .medium)), for: .normal)
+        shareBtn.tintColor = .white
+        shareBtn.translatesAutoresizingMaskIntoConstraints = false
+        shareBtn.addTarget(self, action: #selector(openShareFund), for: .touchUpInside)
+
         let searchBtn = UIButton(type: .system)
         searchBtn.setImage(UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
         searchBtn.tintColor = .white
@@ -649,6 +657,7 @@ final class MarketFundDetailViewController: UIViewController {
 
         navRow.addSubview(backBtn)
         navRow.addSubview(stickyTitleStack)
+        navRow.addSubview(shareBtn)
         navRow.addSubview(searchBtn)
 
         // 向下滚动才出现的 业绩 / 持仓 / 档案 / 规则 锚点栏
@@ -698,8 +707,13 @@ final class MarketFundDetailViewController: UIViewController {
             searchBtn.widthAnchor.constraint(equalToConstant: 36),
             searchBtn.heightAnchor.constraint(equalToConstant: 36),
 
+            shareBtn.trailingAnchor.constraint(equalTo: searchBtn.leadingAnchor, constant: -4),
+            shareBtn.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
+            shareBtn.widthAnchor.constraint(equalToConstant: 36),
+            shareBtn.heightAnchor.constraint(equalToConstant: 36),
+
             stickyTitleStack.leadingAnchor.constraint(equalTo: backBtn.trailingAnchor, constant: 8),
-            stickyTitleStack.trailingAnchor.constraint(equalTo: searchBtn.leadingAnchor, constant: -8),
+            stickyTitleStack.trailingAnchor.constraint(equalTo: shareBtn.leadingAnchor, constant: -8),
             stickyTitleStack.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
 
             anchorBar.topAnchor.constraint(equalTo: navRow.bottomAnchor),
@@ -730,9 +744,10 @@ final class MarketFundDetailViewController: UIViewController {
         topLine.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(topLine)
 
+        let discussBtn = makeDiscussionBottomButton(action: #selector(openDiscussion))
         let pkBtn = makePKBottomButton(action: #selector(openCompare))
         bottomWatchBtn.addTarget(self, action: #selector(toggleWatch), for: .touchUpInside)
-        bottomWatchBtn.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        bottomWatchBtn.widthAnchor.constraint(equalToConstant: 48).isActive = true
 
         // 拼合双按钮（对齐图4：左侧浅主题色「持仓」+ 右侧主题色「买入」）
         bottomHoldBtn.backgroundColor = MarketTheme.primarySoftBackground
@@ -756,10 +771,10 @@ final class MarketFundDetailViewController: UIViewController {
         splitActionPill.clipsToBounds = true
         splitActionPill.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        let row = UIStackView(arrangedSubviews: [pkBtn, bottomWatchBtn, splitActionPill])
+        let row = UIStackView(arrangedSubviews: [discussBtn, pkBtn, bottomWatchBtn, splitActionPill])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 12
+        row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(row)
 
@@ -778,6 +793,130 @@ final class MarketFundDetailViewController: UIViewController {
             row.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
             row.bottomAnchor.constraint(equalTo: bottomBar.safeAreaLayoutGuide.bottomAnchor, constant: -8),
         ])
+    }
+
+    private func makeDiscussionBottomButton(action: Selector) -> UIButton {
+        let btn = UIButton(type: .system)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 22))
+        let bubbleImg = renderer.image { _ in
+            let strokeColor = UIColor.secondaryLabel
+            strokeColor.setStroke()
+            // 支付宝同款圆角对话气泡（左下小尖角 + 内部微笑弧线）
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 6, y: 2.5))
+            path.addLine(to: CGPoint(x: 18, y: 2.5))
+            path.addQuadCurve(to: CGPoint(x: 21.5, y: 6), controlPoint: CGPoint(x: 21.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 21.5, y: 14.5))
+            path.addQuadCurve(to: CGPoint(x: 18, y: 18), controlPoint: CGPoint(x: 21.5, y: 18))
+            path.addLine(to: CGPoint(x: 8.5, y: 18))
+            path.addLine(to: CGPoint(x: 4.5, y: 20.5))
+            path.addLine(to: CGPoint(x: 4.5, y: 17.5))
+            path.addQuadCurve(to: CGPoint(x: 2.5, y: 14.5), controlPoint: CGPoint(x: 2.5, y: 17.5))
+            path.addLine(to: CGPoint(x: 2.5, y: 6))
+            path.addQuadCurve(to: CGPoint(x: 6, y: 2.5), controlPoint: CGPoint(x: 2.5, y: 2.5))
+            path.close()
+            path.lineWidth = 1.4
+            path.lineJoinStyle = .round
+            path.stroke()
+
+            let smile = UIBezierPath()
+            smile.move(to: CGPoint(x: 8.5, y: 10.5))
+            smile.addQuadCurve(to: CGPoint(x: 15.5, y: 10.5), controlPoint: CGPoint(x: 12, y: 13.8))
+            smile.lineWidth = 1.4
+            smile.lineCapStyle = .round
+            smile.stroke()
+        }.withRenderingMode(.alwaysTemplate)
+
+        var config = UIButton.Configuration.plain()
+        config.image = bubbleImg
+        config.title = "讨论区"
+        config.imagePlacement = .top
+        config.imagePadding = 2
+        config.contentInsets = .zero
+        config.baseForegroundColor = .secondaryLabel
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 10.5, weight: .medium)
+            return out
+        }
+        btn.configuration = config
+        btn.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        btn.addTarget(self, action: action, for: .touchUpInside)
+
+        // 右上角未读红点（有新帖且未看过时显示）
+        discussionUnreadDot.backgroundColor = .systemRed
+        discussionUnreadDot.layer.cornerRadius = 3.5
+        discussionUnreadDot.layer.borderWidth = 1.0
+        discussionUnreadDot.layer.borderColor = UIColor.systemBackground.cgColor
+        discussionUnreadDot.isHidden = true
+        discussionUnreadDot.isUserInteractionEnabled = false
+        discussionUnreadDot.translatesAutoresizingMaskIntoConstraints = false
+        btn.addSubview(discussionUnreadDot)
+        NSLayoutConstraint.activate([
+            discussionUnreadDot.topAnchor.constraint(equalTo: btn.topAnchor, constant: 1),
+            discussionUnreadDot.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -8),
+            discussionUnreadDot.widthAnchor.constraint(equalToConstant: 7),
+            discussionUnreadDot.heightAnchor.constraint(equalToConstant: 7),
+        ])
+
+        checkDiscussionUnreadDot()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDiscussionReadChanged),
+            name: FundDiscussionReadStore.didChangeNotification,
+            object: nil
+        )
+        return btn
+    }
+
+    private func checkDiscussionUnreadDot() {
+        let code = bundle.quote.code
+        FundDiscussionService.shared.fetchLatestPostId(fundCode: code) { [weak self] latestId in
+            guard let self else { return }
+            self.latestDiscussionPostId = latestId
+            guard let latestId, !latestId.isEmpty else {
+                self.discussionUnreadDot.isHidden = true
+                return
+            }
+            let seenId = FundDiscussionReadStore.shared.lastSeenPostId(for: code)
+            self.discussionUnreadDot.isHidden = (seenId == latestId)
+        }
+    }
+
+    @objc private func handleDiscussionReadChanged() {
+        guard let latestId = latestDiscussionPostId else {
+            discussionUnreadDot.isHidden = true
+            return
+        }
+        let seenId = FundDiscussionReadStore.shared.lastSeenPostId(for: bundle.quote.code)
+        discussionUnreadDot.isHidden = (seenId == latestId)
+    }
+
+    @objc private func openDiscussion() {
+        if let latestId = latestDiscussionPostId {
+            FundDiscussionReadStore.shared.markSeen(fundCode: bundle.quote.code, latestPostId: latestId)
+            discussionUnreadDot.isHidden = true
+        }
+        let cachedEst = MarketFundWatchlistViewController.cachedFundEstimate(for: bundle.quote.code)?.estPct
+        let vc = MarketFundDiscussionViewController(bundle: bundle, liveEstPct: cachedEst)
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    @objc private func openShareFund() {
+        let pts = bundle.perfSeries.suffix(60).map(\.fundReturn)
+        let riskTag = "\(bundle.riskLevelText) · \(bundle.fundTypeText)"
+        MarketShareCardSheetViewController.present(
+            from: self,
+            payload: .fund(
+                quote: bundle.quote,
+                oneYearPct: bundle.oneYearPct,
+                dayPct: bundle.quote.changePercent,
+                navText: bundle.quote.formattedPrice,
+                riskTag: riskTag,
+                points: pts
+            )
+        )
     }
 
     private func makePKBottomButton(action: Selector) -> UIButton {
