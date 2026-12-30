@@ -181,6 +181,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private var latestUSEarnings: StockDetailService.StockEarningsDisclosure?
 
     // 中国大 A 指数顶部（图8：涨跌家数 / 涨跌停 / 净流入 / 更多> / 资金揭秘）
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
+    private let upperBlockContainer = UIView()
     private let cnBreadthValLbl = UILabel()
     private let cnLimitValLbl = UILabel()
     private let cnFlowValLbl = UILabel()
@@ -201,16 +203,41 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         view.backgroundColor = MarketTheme.pageBackground
         setupNavigationBar()
         setupLayout()
+        applyHeaderBackdropAppearance()
         bindCallbacks()
         renderQuoteHeader()
         updateWatchButton()
         setupQuickMarketDefaults()
         loadAllData()
         loadCNIndexStatsIfNeeded()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDetailAppearanceChanged),
+            name: AppGlassTheme.didChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDetailAppearanceChanged),
+            name: AppTheme.didChangeNotification,
+            object: nil
+        )
     }
 
     deinit {
         liveTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleDetailAppearanceChanged() {
+        applyHeaderBackdropAppearance()
+    }
+
+    private func applyHeaderBackdropAppearance() {
+        skyBackdropView.isHidden = false
+        skyBackdropView.setMood(MarketSkyMood.mood(forChangePercent: quote.changePercent))
+        upperBlockContainer.backgroundColor = .clear
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -267,6 +294,12 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         navigationItem.titleView = titleStack
 
+        // 与股票首页一致：透明导航栏让顶部渐入背景无缝衔接到行情与图表区，消除导航栏与正文间的硬割裂线
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        navigationItem.scrollEdgeAppearance = navAppearance
+        navigationItem.standardAppearance = navAppearance
+
         let searchBtn = UIBarButtonItem(
             image: UIImage(systemName: "magnifyingglass"),
             style: .plain,
@@ -285,7 +318,19 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     // MARK: - 页面布局
 
     private func setupLayout() {
+        // 与股票首页一致的顶部渐入背板（实体模式展示柔蓝渐入，液态玻璃模式隐藏让全局弥散光斑无缝透出）
+        skyBackdropView.isUserInteractionEnabled = false
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.heightAnchor.constraint(equalToConstant: 280),
+        ])
+
         scrollView.delegate = self
+        scrollView.backgroundColor = .clear
         scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -405,8 +450,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func buildUpperQuoteAndChartBlock() -> UIView {
-        let container = UIView()
-        container.backgroundColor = MarketTheme.cardBackground
+        let container = upperBlockContainer
+        container.backgroundColor = .clear
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 8
@@ -886,9 +931,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         gearBtn.addTarget(self, action: #selector(openChartSettings), for: .touchUpInside)
         periodBar.addArrangedSubview(gearBtn)
 
-        // 十字星读数条（与周期栏完全同高，撑满整行，松手自动隐藏）
+        // 十字星读数条（与周期栏完全同高，撑满整行，透明底无白框，松手自动隐藏）
         crosshairBar.isHidden = true
-        crosshairBar.backgroundColor = MarketTheme.cardBackground
+        crosshairBar.backgroundColor = .clear
         crosshairBar.translatesAutoresizingMaskIntoConstraints = false
         crosshairStack.axis = .vertical
         crosshairStack.spacing = 2
@@ -2904,6 +2949,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func renderQuoteHeader() {
+        skyBackdropView.setMood(MarketSkyMood.mood(forChangePercent: quote.changePercent))
         if let prev = lastDisplayedPrice, abs(quote.price - prev) > 0.0001 {
             flashPriceBackground(delta: quote.price - prev)
         }

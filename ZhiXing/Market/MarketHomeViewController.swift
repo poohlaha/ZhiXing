@@ -14,12 +14,14 @@ final class MarketHomeViewController: UIViewController {
         case cn = "沪深京"
         case hk = "港股"
         case us = "美股"
+        case global = "全球"
 
         var key: String {
             switch self {
             case .cn: return "cn"
             case .hk: return "hk"
             case .us: return "us"
+            case .global: return "global"
             }
         }
     }
@@ -27,6 +29,7 @@ final class MarketHomeViewController: UIViewController {
     private var topMode: TopMode = .stock
     private var selectedRegion: StockRegionTab = .cn
     private var cnIndicesExpanded = false
+    private var globalIndicesExpanded = false
     private var sectorByFlow = false
     private var sectorMoveExpanded = false
     private var cnRankTab = 0
@@ -122,6 +125,7 @@ final class MarketHomeViewController: UIViewController {
 
         NotificationCenter.default.addObserver(self, selector: #selector(handleStoreChanged), name: MarketStore.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleUSCustomChanged), name: MarketUSCustomStore.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleGlobalCustomChanged), name: MarketGlobalCustomStore.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleGlassThemeChanged), name: AppGlassTheme.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -434,7 +438,11 @@ final class MarketHomeViewController: UIViewController {
         indexExpandBtn.setTitleColor(.secondaryLabel, for: .normal)
         indexExpandBtn.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            self.cnIndicesExpanded.toggle()
+            if self.selectedRegion == .global {
+                self.globalIndicesExpanded.toggle()
+            } else {
+                self.cnIndicesExpanded.toggle()
+            }
             UIView.animate(withDuration: 0.22) {
                 self.renderIndexStrip()
                 self.view.layoutIfNeeded()
@@ -638,6 +646,30 @@ final class MarketHomeViewController: UIViewController {
         }
     }
 
+    @objc private func handleGlobalCustomChanged() {
+        seedInitialIndices()
+        if selectedRegion == .global {
+            renderIndexStrip()
+            renderRegionBody()
+        }
+        if let globalList = indicesByRegion[StockRegionTab.global.key], !globalList.isEmpty {
+            MarketService.shared.fetchLiveQuotes(for: globalList) { [weak self] updated in
+                guard let self else { return }
+                let map = Dictionary(uniqueKeysWithValues: updated.map { ($0.id, $0) })
+                self.indicesByRegion[StockRegionTab.global.key] = (self.indicesByRegion[StockRegionTab.global.key] ?? []).map { map[$0.id] ?? $0 }
+                if self.selectedRegion == .global {
+                    let saved = self.indexScrollView.contentOffset
+                    self.renderIndexStrip()
+                    self.indexScrollView.setContentOffset(saved, animated: false)
+                    self.renderRegionBody()
+                }
+            }
+            if selectedRegion == .global {
+                fetchRegionSparklines()
+            }
+        }
+    }
+
     private func beginPullRefresh() {
         guard pullRefreshHeader.state != .refreshing else { return }
         pullRefreshStartDate = Date()
@@ -799,18 +831,29 @@ final class MarketHomeViewController: UIViewController {
             MarketService.shared.fetchMinutePoints(for: idxQuote) { [weak self] candles in
                 guard let self else { return }
                 let isLive = idxQuote.region.isTradingNow()
-                guard candles.count >= (isLive ? 2 : 4) else { return }
-                let existingCount = self.sparklinesById[idxQuote.id]?.count ?? 0
-                // 非交易时段避免轮询时被异常短序列回退覆盖；开盘时段允许从昨日全天曲线切换到今日刚开盘的实时短曲线
-                if !isLive, existingCount >= 20, candles.count < existingCount / 2 {
-                    return
-                }
-                self.sparklinesById[idxQuote.id] = candles.map(\.close)
-                let savedOffset = self.indexScrollView.contentOffset
-                self.renderIndexStrip()
-                self.indexScrollView.setContentOffset(savedOffset, animated: false)
-                if idxQuote.id == "sh000001", self.selectedRegion == .cn, self.topMode == .stock {
-                    self.renderRegionBody()
+                if candles.count >= (isLive ? 2 : 4) {
+                    let existingCount = self.sparklinesById[idxQuote.id]?.count ?? 0
+                    // 非交易时段避免轮询时被异常短序列回退覆盖；开盘时段允许从昨日全天曲线切换到今日刚开盘的实时短曲线
+                    if !isLive, existingCount >= 20, candles.count < existingCount / 2 {
+                        return
+                    }
+                    self.sparklinesById[idxQuote.id] = candles.map(\.close)
+                    let savedOffset = self.indexScrollView.contentOffset
+                    self.renderIndexStrip()
+                    self.indexScrollView.setContentOffset(savedOffset, animated: false)
+                    if idxQuote.id == "sh000001", self.selectedRegion == .cn, self.topMode == .stock {
+                        self.renderRegionBody()
+                    }
+                } else if self.selectedRegion == .global {
+                    StockDetailService.shared.fetchChartCandles(for: idxQuote, period: .min) { [weak self] detailCandles in
+                        guard let self else { return }
+                        let vals = detailCandles.map(\.close).filter { $0 > 0 }
+                        guard vals.count >= 2 else { return }
+                        self.sparklinesById[idxQuote.id] = vals
+                        let savedOffset = self.indexScrollView.contentOffset
+                        self.renderIndexStrip()
+                        self.indexScrollView.setContentOffset(savedOffset, animated: false)
+                    }
                 }
             }
         }
@@ -864,6 +907,8 @@ final class MarketHomeViewController: UIViewController {
                 self.isUSRankLoading = false
                 self.renderRegionBody()
             }
+        case .global:
+            break
         }
     }
 
@@ -871,6 +916,8 @@ final class MarketHomeViewController: UIViewController {
 
     private func renderAll() {
         let isStock = topMode == .stock
+        skyBackdropView.isHidden = false
+        skyBackdropView.showsWeatherEffects = isStock
         regionPillsBar.isHidden = !isStock
         regionPillsBarHeightConstraint?.constant = isStock ? 44 : 0
         contentStack.viewWithTag(7701)?.isHidden = !isStock
@@ -902,22 +949,29 @@ final class MarketHomeViewController: UIViewController {
             b.applyForegroundColor(on ? .systemBackground : .secondaryLabel)
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
+        let mood = resolveCurrentSkyMood()
+        skyBackdropView.setMood(mood)
+
         let rawStatus = firstIdx?.statusText ?? "已收盘"
-        if selectedRegion == .us, !MarketRegion.us.isTradingNow() {
-            sessionStatusLabel.text = "未开盘  下方为上一个交易日数据"
+        if selectedRegion == .global {
+            sessionStatusLabel.text = "\(mood.shortBadge)  欧洲 · 亚太核心指数实时联动"
+        } else if selectedRegion == .us, !MarketRegion.us.isTradingNow() {
+            sessionStatusLabel.text = "\(mood.shortBadge)  未开盘 · 下方为上一个交易日数据"
         } else if rawStatus == "待开盘" || rawStatus == "未开盘" {
-            sessionStatusLabel.text = "未开盘  下方为上一个交易日数据"
+            sessionStatusLabel.text = "\(mood.shortBadge)  未开盘 · 下方为上一个交易日数据"
         } else {
-            sessionStatusLabel.text = rawStatus
+            sessionStatusLabel.text = "\(mood.shortBadge)  \(rawStatus)"
         }
     }
 
     private func renderIndexStrip() {
         guard topMode == .stock else { return }
         let items = indicesByRegion[selectedRegion.key] ?? []
-        let showGrid = (selectedRegion == .cn && cnIndicesExpanded)
+        let canExpand = (selectedRegion == .cn) || (selectedRegion == .global && items.count > 3)
+        let isExpanded = (selectedRegion == .cn && cnIndicesExpanded) || (selectedRegion == .global && globalIndicesExpanded)
+        let showGrid = canExpand && isExpanded
 
-        indexExpandBtn.isHidden = (selectedRegion != .cn)
+        indexExpandBtn.isHidden = !canExpand
         updateIndexExpandButton()
 
         indexScrollView.isHidden = showGrid
@@ -926,7 +980,11 @@ final class MarketHomeViewController: UIViewController {
         if showGrid {
             indexGridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let cols = 3
-            let rows = (items.count + cols - 1) / cols
+            var gridCards: [UIView] = items.map { makeSparkIndexCard($0, isGrid: true) }
+            if selectedRegion == .global {
+                gridCards.append(makeCustomAddCard(for: .global, isGrid: true))
+            }
+            let rows = (gridCards.count + cols - 1) / cols
             for r in 0 ..< rows {
                 let rowStack = UIStackView()
                 rowStack.axis = .horizontal
@@ -934,8 +992,8 @@ final class MarketHomeViewController: UIViewController {
                 rowStack.spacing = 8
                 for c in 0 ..< cols {
                     let idx = r * cols + c
-                    if idx < items.count {
-                        rowStack.addArrangedSubview(makeSparkIndexCard(items[idx], isGrid: true))
+                    if idx < gridCards.count {
+                        rowStack.addArrangedSubview(gridCards[idx])
                     } else {
                         rowStack.addArrangedSubview(UIView())
                     }
@@ -948,23 +1006,29 @@ final class MarketHomeViewController: UIViewController {
                 indexStripStack.addArrangedSubview(makeSparkIndexCard(q, isGrid: false))
             }
             if selectedRegion == .us {
-                indexStripStack.addArrangedSubview(makeUSCustomAddCard())
+                indexStripStack.addArrangedSubview(makeCustomAddCard(for: .us, isGrid: false))
+            } else if selectedRegion == .global {
+                indexStripStack.addArrangedSubview(makeCustomAddCard(for: .global, isGrid: false))
             }
         }
     }
 
-    /// 美股指数条末尾「自定义」卡片（点击进入自定义美股添加、删除与排序管理，四大指数固定不可动）
-    private func makeUSCustomAddCard() -> UIView {
+    /// 美股 / 全球指数条末尾「自定义」卡片（点击进入自定义添加、删除与排序管理）
+    private func makeCustomAddCard(for region: StockRegionTab, isGrid: Bool = false) -> UIView {
         let card = UIControl()
         card.backgroundColor = MarketTheme.cardBackground
         card.layer.cornerRadius = 12
         card.layer.borderWidth = 0.5
         card.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            card.widthAnchor.constraint(equalToConstant: 88),
-            card.heightAnchor.constraint(equalToConstant: 112),
-        ])
+        if isGrid {
+            card.heightAnchor.constraint(equalToConstant: 112).isActive = true
+        } else {
+            NSLayoutConstraint.activate([
+                card.widthAnchor.constraint(equalToConstant: 88),
+                card.heightAnchor.constraint(equalToConstant: 112),
+            ])
+        }
 
         let iconBg = UIView()
         iconBg.backgroundColor = .clear
@@ -1006,16 +1070,22 @@ final class MarketHomeViewController: UIViewController {
         ])
 
         card.addAction(UIAction { [weak self] _ in
-            self?.pushVC(MarketUSCustomManageViewController())
+            switch region {
+            case .global:
+                self?.pushVC(MarketGlobalCustomManageViewController())
+            default:
+                self?.pushVC(MarketUSCustomManageViewController())
+            }
         }, for: .touchUpInside)
         return card
     }
 
     private func updateIndexExpandButton() {
+        let isExpanded = (selectedRegion == .global) ? globalIndicesExpanded : cnIndicesExpanded
         var cfg = UIButton.Configuration.plain()
-        cfg.title = cnIndicesExpanded ? "收起" : "展开"
+        cfg.title = isExpanded ? "收起" : "展开"
         cfg.image = UIImage(
-            systemName: cnIndicesExpanded ? "chevron.up" : "chevron.down",
+            systemName: isExpanded ? "chevron.up" : "chevron.down",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)
         )
         cfg.imagePlacement = .trailing
@@ -1143,7 +1213,30 @@ final class MarketHomeViewController: UIViewController {
         return card
     }
 
-    // MARK: - 股票三大市场内容渲染
+    private func resolveCurrentSkyMood() -> MarketSkyMood {
+        if topMode == .commodity {
+            let goldPct = commodityLiveMap["gds_AU9999"]?.quote.changePercent
+                ?? commodityQuotes.first?.changePercent ?? 0
+            return MarketSkyMood.mood(forChangePercent: goldPct)
+        }
+        let list = indicesByRegion[selectedRegion.key] ?? []
+        if selectedRegion == .cn {
+            let total = liveOverview.upTotal + liveOverview.downTotal + liveOverview.flatTotal
+            let shPct = list.first(where: { $0.id == "sh000001" })?.changePercent ?? 0
+            if total > 100 {
+                let upRatio = Double(liveOverview.upTotal) / Double(total)
+                if shPct >= 1.0 || upRatio >= 0.68 { return .sunny }
+                if shPct <= -1.0 || upRatio <= 0.30 { return .stormRain }
+            }
+            return MarketSkyMood.mood(forChangePercent: shPct)
+        }
+        let valid = list.filter { $0.price > 0 }
+        guard !valid.isEmpty else { return .partlySunny }
+        let avgPct = valid.prefix(4).map(\.changePercent).reduce(0, +) / Double(min(4, valid.count))
+        return MarketSkyMood.mood(forChangePercent: avgPct)
+    }
+
+    // MARK: - 股票四大市场内容渲染
 
     private func renderRegionBody() {
         regionBodyStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -1158,7 +1251,119 @@ final class MarketHomeViewController: UIViewController {
             regionBodyStack.addArrangedSubview(buildHKRankingCard())
         case .us:
             regionBodyStack.addArrangedSubview(buildUSRankingCard())
+        case .global:
+            regionBodyStack.addArrangedSubview(buildGlobalIndicesCard(
+                title: "欧洲核心指数",
+                subtitle: "伦敦 · 法兰克福 · 巴黎",
+                ids: ["em_100_FTSE", "em_100_GDAXI", "em_100_FCHI"]
+            ))
+            regionBodyStack.addArrangedSubview(buildGlobalIndicesCard(
+                title: "亚太核心指数",
+                subtitle: "东京 · 首尔",
+                ids: ["jpN225", "krKS11", "em_100_TPX"]
+            ))
+            let customGlobalIDs = MarketGlobalCustomStore.shared.loadCustomQuotes().map(\.id)
+            if !customGlobalIDs.isEmpty {
+                regionBodyStack.addArrangedSubview(buildGlobalIndicesCard(
+                    title: "自定义全球关注",
+                    subtitle: "已添加 \(customGlobalIDs.count) 项",
+                    ids: customGlobalIDs
+                ))
+            }
         }
+    }
+
+    private func buildGlobalIndicesCard(title: String, subtitle: String, ids: [String]) -> UIView {
+        let card = makeCard()
+        let tLbl = UILabel()
+        tLbl.text = title
+        tLbl.font = .systemFont(ofSize: 15.5, weight: .bold)
+        tLbl.textColor = .label
+
+        let sLbl = UILabel()
+        sLbl.text = subtitle
+        sLbl.font = .systemFont(ofSize: 12)
+        sLbl.textColor = .tertiaryLabel
+
+        let head = UIStackView(arrangedSubviews: [tLbl, UIView(), sLbl])
+        head.axis = .horizontal
+        head.alignment = .center
+
+        let stack = UIStackView(arrangedSubviews: [head])
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.setCustomSpacing(8, after: head)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let allGlobal = indicesByRegion[StockRegionTab.global.key] ?? []
+        let byId = Dictionary(uniqueKeysWithValues: allGlobal.map { ($0.id, $0) })
+        let items = ids.compactMap { byId[$0] }
+
+        for (idx, q) in items.enumerated() {
+            if idx > 0 {
+                let sep = UIView()
+                sep.backgroundColor = .separator
+                sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
+                stack.addArrangedSubview(sep)
+            }
+            let row = UIControl()
+            row.addAction(UIAction { [weak self] _ in self?.openStockDetail(q) }, for: .touchUpInside)
+
+            let nameL = UILabel()
+            nameL.text = q.name
+            nameL.font = .systemFont(ofSize: 14.5, weight: .semibold)
+            nameL.textColor = .label
+
+            let statusL = UILabel()
+            statusL.text = q.statusText
+            statusL.font = .systemFont(ofSize: 11.5)
+            statusL.textColor = .secondaryLabel
+
+            let left = UIStackView(arrangedSubviews: [nameL, statusL])
+            left.axis = .vertical
+            left.spacing = 3
+            left.isUserInteractionEnabled = false
+
+            let priceL = UILabel()
+            priceL.text = q.formattedPrice
+            priceL.font = .monospacedDigitSystemFont(ofSize: 15, weight: .bold)
+            priceL.textColor = MarketTheme.changeColor(for: q.changePercent)
+            priceL.textAlignment = .right
+
+            let pctL = UILabel()
+            pctL.text = MarketTheme.formatPercent(q.changePercent)
+            pctL.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            pctL.textColor = MarketTheme.changeColor(for: q.changePercent)
+            pctL.textAlignment = .right
+
+            let right = UIStackView(arrangedSubviews: [priceL, pctL])
+            right.axis = .vertical
+            right.spacing = 2
+            right.isUserInteractionEnabled = false
+
+            let inner = UIStackView(arrangedSubviews: [left, UIView(), right])
+            inner.axis = .horizontal
+            inner.alignment = .center
+            inner.isUserInteractionEnabled = false
+            inner.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(inner)
+            NSLayoutConstraint.activate([
+                inner.topAnchor.constraint(equalTo: row.topAnchor, constant: 12),
+                inner.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -12),
+                inner.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                inner.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            ])
+            stack.addArrangedSubview(row)
+        }
+
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+        ])
+        return card
     }
 
     /// 1. 沪深京「市场总览」（温度计 + 2×2 独立白卡，贴合通透卡片风格）
@@ -3414,63 +3619,7 @@ private final class MarketScrolledHeaderCoverView: UIView {
     }
 }
 
-// MARK: - 顶部柔和天蓝氛围背景
-
-final class MarketSkyHeaderBackdropView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        if let grad = layer as? CAGradientLayer {
-            grad.startPoint = CGPoint(x: 0.5, y: 0.0)
-            grad.endPoint = CGPoint(x: 0.5, y: 1.0)
-            grad.locations = [0.0, 0.24, 0.42, 0.80, 1.0]
-        }
-        NotificationCenter.default.addObserver(self, selector: #selector(handleGlassChanged), name: AppGlassTheme.didChangeNotification, object: nil)
-        updateColors()
-    }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func handleGlassChanged() {
-        updateColors()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        updateColors()
-    }
-
-    private func updateColors() {
-        // 全局液态玻璃开启时自动让位给 L0 弥散背景，关闭时完整恢复天蓝渐变
-        isHidden = AppGlassTheme.isEnabled
-        guard !isHidden, let grad = layer as? CAGradientLayer else { return }
-        if traitCollection.userInterfaceStyle == .dark {
-            let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
-            grad.colors = [
-                navy.withAlphaComponent(0.40).cgColor,
-                navy.withAlphaComponent(0.16).cgColor,
-                navy.withAlphaComponent(0.0).cgColor,
-                navy.withAlphaComponent(0.0).cgColor,
-                navy.withAlphaComponent(0.0).cgColor,
-            ]
-        } else {
-            grad.colors = [
-                UIColor(red: 0.77, green: 0.90, blue: 0.99, alpha: 1.0).cgColor,
-                UIColor(red: 0.91, green: 0.96, blue: 1.00, alpha: 1.0).cgColor,
-                UIColor.white.cgColor,
-                UIColor.white.cgColor,
-                UIColor.white.withAlphaComponent(0.0).cgColor,
-            ]
-        }
-    }
-}
+// MarketSkyHeaderBackdropView 已独立至 ZhiXing/Market/MarketSkyHeaderBackdropView.swift
 
 // MARK: - 市场总览可视化组件（温度计 / 分时温度曲线 / 成交额柱对比 / 主力资金半圆弧）
 

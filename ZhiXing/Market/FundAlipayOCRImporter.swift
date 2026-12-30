@@ -765,7 +765,14 @@ final class FundAlipayScreenshotImportViewController: UIViewController, PHPicker
                         || (qBase.count >= 5 && targetBase.contains(qBase))
                 }
                 let usedIds = Set(drafts.compactMap { $0.id == draftId ? nil : $0.matchedQuote?.id })
-                if let bestLocal = pickBestQuote(from: localHits, targetName: targetName, excludingIds: usedIds, allowDuplicateFallback: false) {
+                // 若截图中明确带份额后缀（如 A/C/E/D），本地自选必须精确命中该份额，否则落到联网搜索，避免把 017643 误当成 A 份额 017641
+                if let bestLocal = pickBestQuote(
+                    from: localHits,
+                    targetName: targetName,
+                    excludingIds: usedIds,
+                    allowDuplicateFallback: false,
+                    requireExactShareClass: true
+                ) {
                     applyMatchedQuote(bestLocal, forDraftId: draftId)
                     continue
                 }
@@ -825,7 +832,8 @@ final class FundAlipayScreenshotImportViewController: UIViewController, PHPicker
         from items: [MarketQuote],
         targetName: String,
         excludingIds: Set<String> = [],
-        allowDuplicateFallback: Bool = true
+        allowDuplicateFallback: Bool = true,
+        requireExactShareClass: Bool = false
     ) -> MarketQuote? {
         guard !items.isEmpty else { return nil }
         // 若截图中未明确写「美元 / 美钞 / 美汇」，优先过滤掉美元/美钞/美汇份额，避免把人民币基金误匹配成美元份额（如 017643 摩根标普500美汇 vs 017641 人民币A）
@@ -866,6 +874,9 @@ final class FundAlipayScreenshotImportViewController: UIViewController, PHPicker
             }
             if let exactClass = candidatePool.first(where: matchesClass) {
                 return exactClass
+            }
+            if requireExactShareClass {
+                return nil
             }
         }
 

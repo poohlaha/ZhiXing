@@ -4073,13 +4073,10 @@ private final class USRankSyncCell: UITableViewCell, UIScrollViewDelegate {
     }
 }
 
-// MARK: - 美股自定义管理页（四大指数固定不可移动/删除，自主添加美股支持实时搜索、快捷添加、删除与拖拽排序）
+// MARK: - 美股自定义管理页（所有指数与自定义标的均可自由排序，仅自定义项支持删除）
 
 final class MarketUSCustomManageViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
-    private let fixedIndices: [MarketQuote] = {
-        let map = Dictionary(uniqueKeysWithValues: MarketService.shared.allIndicesCatalog.map { ($0.id, $0) })
-        return ["usDJI", "usIXIC", "usINX", "usNDX"].compactMap { map[$0] }
-    }()
+    private let fixedIDs: Set<String> = ["usDJI", "usIXIC", "usINX", "usNDX"]
 
     private let recommendedUSStocks: [MarketQuote] = [
         MarketQuote(id: "usNVDA", code: "NVDA.O", name: "英伟达", shortName: "英伟达", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
@@ -4100,7 +4097,7 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
         MarketQuote(id: "usNFLX", code: "NFLX.O", name: "奈飞", shortName: "奈飞", kind: .stock, region: .us, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
     ]
 
-    private var customQuotes: [MarketQuote] = MarketUSCustomStore.shared.loadCustomQuotes()
+    private var orderedItems: [MarketQuote] = MarketService.shared.regionIndices(for: "us")
     private var searchResults: [MarketQuote] = []
     private var isSearching = false
 
@@ -4153,13 +4150,11 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
         isSearching = true
         MarketService.shared.search(keyword: q) { [weak self] results in
             guard let self else { return }
-            let fixedIDs = Set(self.fixedIndices.map(\.id))
-            let usOnly = results.filter { $0.region == .us && !fixedIDs.contains($0.id) }
+            let usOnly = results.filter { $0.region == .us && !self.fixedIDs.contains($0.id) }
             if usOnly.isEmpty {
-                let localMatch = self.recommendedUSStocks.filter {
+                self.searchResults = self.recommendedUSStocks.filter {
                     $0.name.localizedCaseInsensitiveContains(q) || $0.code.localizedCaseInsensitiveContains(q)
                 }
-                self.searchResults = localMatch
             } else {
                 self.searchResults = usOnly
             }
@@ -4171,40 +4166,40 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
         searchBar.resignFirstResponder()
     }
 
+    private func persistOrderedItems() {
+        let customs = orderedItems.filter { !fixedIDs.contains($0.id) }
+        MarketUSCustomStore.shared.saveCustomQuotes(customs, orderIDs: orderedItems.map(\.id))
+    }
+
     private func toggleCustomStock(_ quote: MarketQuote) {
-        if customQuotes.contains(where: { $0.id == quote.id }) {
-            customQuotes.removeAll { $0.id == quote.id }
+        guard !fixedIDs.contains(quote.id) else { return }
+        if orderedItems.contains(where: { $0.id == quote.id }) {
+            orderedItems.removeAll { $0.id == quote.id }
         } else {
-            customQuotes.append(quote)
+            orderedItems.append(quote)
         }
-        MarketUSCustomStore.shared.saveCustomQuotes(customQuotes)
+        persistOrderedItems()
         tableView.reloadData()
     }
 
     // MARK: - UITableViewDataSource & Delegate
 
     func numberOfSections(in _: UITableView) -> Int {
-        isSearching ? 1 : 3
+        isSearching ? 1 : 2
     }
 
     func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
         if isSearching {
             return searchResults.isEmpty ? "未找到匹配的美股" : "搜索结果（点击添加/移除）"
         }
-        switch section {
-        case 0: return "四大美股指数（固定不可移动或删除）"
-        case 1: return customQuotes.isEmpty ? "自定义美股（暂未添加，可从下方选择或搜索添加）" : "自定义美股（拖动右侧图标排序，点击左侧减号删除）"
-        default: return "热门美股快捷添加"
-        }
+        return section == 0
+            ? "已展示指数与自选（拖动右侧图标排序，仅自定义可删除）"
+            : "热门美股快捷添加"
     }
 
     func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         if isSearching { return searchResults.count }
-        switch section {
-        case 0: return fixedIndices.count
-        case 1: return customQuotes.count
-        default: return recommendedUSStocks.count
-        }
+        return section == 0 ? orderedItems.count : recommendedUSStocks.count
     }
 
     func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -4212,37 +4207,24 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
         cell.selectionStyle = .none
 
         if isSearching {
-            let q = searchResults[indexPath.row]
-            configureAddableCell(cell, quote: q)
+            configureAddableCell(cell, quote: searchResults[indexPath.row])
             return cell
         }
 
-        switch indexPath.section {
-        case 0:
-            let q = fixedIndices[indexPath.row]
+        if indexPath.section == 0 {
+            let q = orderedItems[indexPath.row]
             cell.textLabel?.text = q.name
             cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-            cell.detailTextLabel?.text = q.code
+            cell.detailTextLabel?.text = fixedIDs.contains(q.id) ? "\(q.code) · 核心指数" : q.code
             cell.detailTextLabel?.textColor = .tertiaryLabel
-            let lockIcon = UIImageView(image: UIImage(systemName: "lock.fill"))
-            lockIcon.tintColor = .tertiaryLabel
-            lockIcon.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
-            cell.accessoryView = lockIcon
-        case 1:
-            let q = customQuotes[indexPath.row]
-            cell.textLabel?.text = q.name
-            cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-            cell.detailTextLabel?.text = q.code
-            cell.detailTextLabel?.textColor = .tertiaryLabel
-        default:
-            let q = recommendedUSStocks[indexPath.row]
-            configureAddableCell(cell, quote: q)
+        } else {
+            configureAddableCell(cell, quote: recommendedUSStocks[indexPath.row])
         }
         return cell
     }
 
     private func configureAddableCell(_ cell: UITableViewCell, quote: MarketQuote) {
-        let added = customQuotes.contains(where: { $0.id == quote.id })
+        let added = orderedItems.contains(where: { $0.id == quote.id })
         cell.textLabel?.text = quote.name
         cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
         cell.detailTextLabel?.text = quote.code
@@ -4262,39 +4244,267 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
     }
 
     func tableView(_: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
-        !isSearching && indexPath.section == 1
+        !isSearching && indexPath.section == 0
+    }
+
+    func tableView(_: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        guard !isSearching, indexPath.section == 0 else { return .none }
+        let q = orderedItems[indexPath.row]
+        return fixedIDs.contains(q.id) ? .none : .delete
+    }
+
+    func tableView(_: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
+        guard !isSearching, indexPath.section == 0 else { return false }
+        return !fixedIDs.contains(orderedItems[indexPath.row].id)
     }
 
     func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        !isSearching && indexPath.section == 1
+        !isSearching && indexPath.section == 0
     }
 
     func tableView(_: UITableView, targetIndexPathForMoveFromRowAt sourceIndexPath: IndexPath, toProposedIndexPath proposedDestinationIndexPath: IndexPath) -> IndexPath {
-        if proposedDestinationIndexPath.section != 1 {
-            return sourceIndexPath
-        }
-        return proposedDestinationIndexPath
+        proposedDestinationIndexPath.section == 0 ? proposedDestinationIndexPath : sourceIndexPath
     }
 
     func tableView(_: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
-        guard !isSearching, indexPath.section == 1, editingStyle == .delete else { return }
-        customQuotes.remove(at: indexPath.row)
-        MarketUSCustomStore.shared.saveCustomQuotes(customQuotes)
+        guard !isSearching, indexPath.section == 0, editingStyle == .delete else { return }
+        let q = orderedItems[indexPath.row]
+        guard !fixedIDs.contains(q.id) else { return }
+        orderedItems.remove(at: indexPath.row)
+        persistOrderedItems()
         tableView.reloadData()
     }
 
     func tableView(_: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
-        guard !isSearching, sourceIndexPath.section == 1, destinationIndexPath.section == 1 else { return }
-        let moved = customQuotes.remove(at: sourceIndexPath.row)
-        customQuotes.insert(moved, at: destinationIndexPath.row)
-        MarketUSCustomStore.shared.saveCustomQuotes(customQuotes)
+        guard !isSearching, sourceIndexPath.section == 0, destinationIndexPath.section == 0 else { return }
+        let moved = orderedItems.remove(at: sourceIndexPath.row)
+        orderedItems.insert(moved, at: destinationIndexPath.row)
+        persistOrderedItems()
     }
 
     func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
         if isSearching {
             toggleCustomStock(searchResults[indexPath.row])
-        } else if indexPath.section == 2 {
+        } else if indexPath.section == 1 {
             toggleCustomStock(recommendedUSStocks[indexPath.row])
+        }
+    }
+}
+
+// MARK: - 全球市场自定义管理页（所有指数与自定义标的均可自由排序，仅自定义项支持删除）
+
+final class MarketGlobalCustomManageViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
+    private let fixedIDs: Set<String> = ["em_100_FTSE", "em_100_GDAXI", "em_100_FCHI", "jpN225", "krKS11", "em_100_TPX"]
+
+    private let recommendedGlobalIndices: [MarketQuote] = [
+        MarketQuote(id: "em_100_KOSDAQ", code: "KOSDAQ", name: "韩国科斯达克", shortName: "科斯达克", kind: .index, region: .kr, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_TWII", code: "TWII", name: "台湾加权指数", shortName: "台湾加权", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_SENSEX", code: "SENSEX", name: "印度孟买SENSEX", shortName: "印度SENSEX", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_VNINDEX", code: "VNINDEX", name: "越南胡志明指数", shortName: "越南胡志明", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_STI", code: "STI", name: "新加坡海峡时报", shortName: "新加坡海峡", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_AS51", code: "AS51", name: "澳大利亚标普200", shortName: "澳洲标普200", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_SX5E", code: "SX5E", name: "欧洲斯托克50", shortName: "斯托克50", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_SSMI", code: "SSMI", name: "瑞士SMI", shortName: "瑞士SMI", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_IBEX", code: "IBEX", name: "西班牙IBEX35", shortName: "西班牙IBEX", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_MIB", code: "MIB", name: "意大利富时MIB", shortName: "意大利MIB", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_TSX", code: "TSX", name: "加拿大S&P/TSX", shortName: "加拿大TSX", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_BVSP", code: "BVSP", name: "巴西IBOVESPA", shortName: "巴西指数", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_MXX", code: "MXX", name: "墨西哥MXX", shortName: "墨西哥MXX", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+    ]
+
+    private var orderedItems: [MarketQuote] = MarketService.shared.regionIndices(for: "global")
+    private var searchResults: [MarketQuote] = []
+    private var isSearching = false
+
+    private let searchBar = UISearchBar()
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "全球指数自定义管理"
+        view.backgroundColor = .systemGroupedBackground
+
+        MarketTheme.styleStockSearchBar(searchBar, placeholder: "搜索全球指数或股票（如 印度 / 台湾 / 斯托克）")
+        searchBar.delegate = self
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(searchBar)
+
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.isEditing = true
+        tableView.allowsSelectionDuringEditing = true
+        tableView.keyboardDismissMode = .onDrag
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+
+        NSLayoutConstraint.activate([
+            searchBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+
+            tableView.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 4),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+    }
+
+    func searchBar(_: UISearchBar, textDidChange searchText: String) {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            isSearching = false
+            searchResults = []
+            tableView.reloadData()
+            return
+        }
+        isSearching = true
+        let localMatch = recommendedGlobalIndices.filter {
+            !fixedIDs.contains($0.id) &&
+                ($0.name.localizedCaseInsensitiveContains(q) || $0.code.localizedCaseInsensitiveContains(q))
+        }
+        MarketService.shared.search(keyword: q) { [weak self] results in
+            guard let self else { return }
+            let remoteFiltered = results.filter { !self.fixedIDs.contains($0.id) }
+            var merged: [MarketQuote] = localMatch
+            let seen = Set(localMatch.map(\.id))
+            for item in remoteFiltered where !seen.contains(item.id) {
+                merged.append(item)
+            }
+            self.searchResults = merged
+            self.tableView.reloadData()
+        }
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
+    }
+
+    private func persistOrderedItems() {
+        let customs = orderedItems.filter { !fixedIDs.contains($0.id) }
+        MarketGlobalCustomStore.shared.saveCustomQuotes(customs, orderIDs: orderedItems.map(\.id))
+    }
+
+    private func toggleCustomQuote(_ quote: MarketQuote) {
+        guard !fixedIDs.contains(quote.id) else { return }
+        if orderedItems.contains(where: { $0.id == quote.id }) {
+            orderedItems.removeAll { $0.id == quote.id }
+        } else {
+            orderedItems.append(quote)
+        }
+        persistOrderedItems()
+        tableView.reloadData()
+    }
+
+    // MARK: - UITableViewDataSource & Delegate
+
+    func numberOfSections(in _: UITableView) -> Int {
+        isSearching ? 1 : 2
+    }
+
+    func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
+        if isSearching {
+            return searchResults.isEmpty ? "未找到匹配的指数或标的" : "搜索结果（点击添加/移除）"
+        }
+        return section == 0
+            ? "已展示指数与自选（拖动右侧图标排序，仅自定义可删除）"
+            : "热门全球指数快捷添加"
+    }
+
+    func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if isSearching { return searchResults.count }
+        return section == 0 ? orderedItems.count : recommendedGlobalIndices.count
+    }
+
+    func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+
+        if isSearching {
+            configureAddableCell(cell, quote: searchResults[indexPath.row])
+            return cell
+        }
+
+        if indexPath.section == 0 {
+            let q = orderedItems[indexPath.row]
+            cell.textLabel?.text = q.name
+            cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            cell.detailTextLabel?.text = fixedIDs.contains(q.id) ? "\(q.code) · 核心指数" : q.code
+            cell.detailTextLabel?.textColor = .tertiaryLabel
+        } else {
+            configureAddableCell(cell, quote: recommendedGlobalIndices[indexPath.row])
+        }
+        return cell
+    }
+
+    private func configureAddableCell(_ cell: UITableViewCell, quote: MarketQuote) {
+        let added = orderedItems.contains(where: { $0.id == quote.id })
+        cell.textLabel?.text = quote.name
+        cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        cell.detailTextLabel?.text = quote.code
+        cell.detailTextLabel?.textColor = .tertiaryLabel
+
+        let btn = UIButton(type: .system)
+        btn.setTitle(added ? "已添加" : "+ 添加", for: .normal)
+        btn.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        btn.setTitleColor(added ? .secondaryLabel : .white, for: .normal)
+        btn.backgroundColor = added ? .systemGray5 : MarketTheme.primaryColor
+        btn.layer.cornerRadius = 13
+        btn.frame = CGRect(x: 0, y: 0, width: 64, height: 26)
+        btn.addAction(UIAction { [weak self] _ in
+            self?.toggleCustomQuote(quote)
+        }, for: .touchUpInside)
+        cell.accessoryView = btn
+    }
+
+    func tableView(_: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+        !isSearching && indexPath.section == 0
+    }
+
+    func tableView(_: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        guard !isSearching, indexPath.section == 0 else { return .none }
+        let q = orderedItems[indexPath.row]
+        return fixedIDs.contains(q.id) ? .none : .delete
+    }
+
+    func tableView(_: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
+        guard !isSearching, indexPath.section == 0 else { return false }
+        return !fixedIDs.contains(orderedItems[indexPath.row].id)
+    }
+
+    func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        !isSearching && indexPath.section == 0
+    }
+
+    func tableView(_: UITableView, targetIndexPathForMoveFromRowAt sourceIndexPath: IndexPath, toProposedIndexPath proposedDestinationIndexPath: IndexPath) -> IndexPath {
+        proposedDestinationIndexPath.section == 0 ? proposedDestinationIndexPath : sourceIndexPath
+    }
+
+    func tableView(_: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
+        guard !isSearching, indexPath.section == 0, editingStyle == .delete else { return }
+        let q = orderedItems[indexPath.row]
+        guard !fixedIDs.contains(q.id) else { return }
+        orderedItems.remove(at: indexPath.row)
+        persistOrderedItems()
+        tableView.reloadData()
+    }
+
+    func tableView(_: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard !isSearching, sourceIndexPath.section == 0, destinationIndexPath.section == 0 else { return }
+        let moved = orderedItems.remove(at: sourceIndexPath.row)
+        orderedItems.insert(moved, at: destinationIndexPath.row)
+        persistOrderedItems()
+    }
+
+    func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if isSearching {
+            toggleCustomQuote(searchResults[indexPath.row])
+        } else if indexPath.section == 1 {
+            toggleCustomQuote(recommendedGlobalIndices[indexPath.row])
         }
     }
 }

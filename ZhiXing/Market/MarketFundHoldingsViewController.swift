@@ -1024,9 +1024,8 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
     // MARK: - 假期交易规则通知条
 
     private func resolveHolidayNotice() {
-        if let holiday = FundHolidayTradingCalendar.activeHoliday(),
-           !FundHolidayTradingCalendar.isDismissed(holidayId: holiday.id)
-        {
+        // 仅在当次进入页面点击 ✕ 时临时收起，下次再进入若仍处于假期窗口依然正常提示
+        if let holiday = FundHolidayTradingCalendar.activeHoliday() {
             activeHoliday = holiday
             noticeLabel.text = holiday.noticeBannerText
             noticeBar.isHidden = false
@@ -1068,9 +1067,6 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
     }
 
     @objc private func dismissHolidayNotice() {
-        if let id = activeHoliday?.id {
-            FundHolidayTradingCalendar.markDismissed(holidayId: id)
-        }
         activeHoliday = nil
         UIView.animate(withDuration: 0.20) {
             self.noticeBarHeightConstraint?.constant = 0

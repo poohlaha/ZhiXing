@@ -607,16 +607,32 @@ struct MarketQuote: Codable, Equatable, Identifiable {
             return ("Europe/Paris", "巴黎时间", "09:00", "17:30", 510)
         case "SX5E", "STOXX50E":
             return ("Europe/Berlin", "欧洲中部时间", "09:00", "17:30", 510)
-        case "N225", "NI225":
+        case "N225", "NI225", "TPX", "TOPIX":
             return ("Asia/Tokyo", "东京时间", "09:00", "15:30", 390)
-        case "KS11", "KOSPI":
+        case "KS11", "KOSPI", "KOSDAQ", "KQ11":
             return ("Asia/Seoul", "首尔时间", "09:00", "15:30", 390)
         case "AS51", "AXJO":
             return ("Australia/Sydney", "悉尼时间", "10:00", "16:00", 360)
         case "SENSEX", "BSESN":
             return ("Asia/Kolkata", "孟买时间", "09:15", "15:30", 375)
-        case "TWII":
+        case "TWII", "TWSE":
             return ("Asia/Taipei", "台北时间", "09:00", "13:30", 270)
+        case "STI":
+            return ("Asia/Singapore", "新加坡时间", "09:00", "17:00", 480)
+        case "VNINDEX":
+            return ("Asia/Ho_Chi_Minh", "胡志明时间", "09:00", "14:45", 345)
+        case "SSMI", "SMI":
+            return ("Europe/Zurich", "苏黎世时间", "09:00", "17:30", 510)
+        case "IBEX", "IBEX35":
+            return ("Europe/Madrid", "马德里时间", "09:00", "17:30", 510)
+        case "MIB", "FTSEMIB":
+            return ("Europe/Rome", "米兰时间", "09:00", "17:30", 510)
+        case "TSX", "GSPTSE":
+            return ("America/Toronto", "多伦多时间", "09:30", "16:00", 390)
+        case "MXX":
+            return ("America/Mexico_City", "墨西哥城时间", "08:30", "15:00", 390)
+        case "BVSP", "IBOV":
+            return ("America/Sao_Paulo", "圣保罗时间", "10:00", "17:00", 420)
         case "DJI", "DJIA", "IXIC", "INX", "SPX", "NDX", "NDX100":
             return ("America/New_York", "美东时间", "09:30", "16:00", 390)
         default:
@@ -634,8 +650,10 @@ struct MarketQuote: Codable, Equatable, Identifiable {
             .replacingOccurrences(of: ".", with: "")
             .replacingOccurrences(of: "^", with: "")
         switch upper {
-        case "N225", "NI225":
+        case "N225", "NI225", "TPX", "TOPIX":
             return (11 * 60 + 30, 12 * 60 + 30)
+        case "VNINDEX":
+            return (11 * 60 + 30, 13 * 60)
         default:
             return nil
         }
@@ -1018,19 +1036,41 @@ struct MarketUSRankItem: Equatable {
     let relatedETF: String
 }
 
-/// 美股首页指数条自定义股票持久化存储（四大指数固定不可删改，自定义美股支持添加、删除、拖拽排序）
+/// 美股首页指数条自定义股票持久化存储（核心指数不可删但可参与排序，自定义美股支持添加、删除、拖拽排序）
 final class MarketUSCustomStore {
     static let shared = MarketUSCustomStore()
     static let didChangeNotification = Notification.Name("MarketUSCustomStocksDidChange")
 
     private let storageKey = "zhixing_us_custom_stocks_v1"
+    private let orderKey = "zhixing_us_index_order_v1"
 
     private init() {}
 
     func loadCustomQuotes() -> [MarketQuote] {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode([MarketQuote].self, from: data)
+              var decoded = try? JSONDecoder().decode([MarketQuote].self, from: data)
         else { return [] }
+        for i in decoded.indices where decoded[i].id == "em_100_FTSEMIB" {
+            decoded[i] = MarketQuote(
+                id: "em_100_MIB",
+                code: "MIB",
+                name: decoded[i].name,
+                shortName: decoded[i].shortName,
+                kind: decoded[i].kind,
+                region: decoded[i].region,
+                price: decoded[i].price,
+                prevClose: decoded[i].prevClose,
+                open: decoded[i].open,
+                high: decoded[i].high,
+                low: decoded[i].low,
+                change: decoded[i].change,
+                changePercent: decoded[i].changePercent,
+                volumeText: decoded[i].volumeText,
+                turnoverRateText: decoded[i].turnoverRateText,
+                peText: decoded[i].peText,
+                marketCapText: decoded[i].marketCapText
+            )
+        }
         return decoded
     }
 
@@ -1038,6 +1078,103 @@ final class MarketUSCustomStore {
         if let data = try? JSONEncoder().encode(quotes) {
             UserDefaults.standard.set(data, forKey: storageKey)
         }
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+
+    func loadOrderIDs() -> [String] {
+        UserDefaults.standard.stringArray(forKey: orderKey) ?? []
+    }
+
+    func saveOrderIDs(_ ids: [String], notify: Bool = true) {
+        UserDefaults.standard.set(ids, forKey: orderKey)
+        if notify {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+
+    func saveCustomQuotes(_ quotes: [MarketQuote], orderIDs: [String]) {
+        if let data = try? JSONEncoder().encode(quotes) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+        UserDefaults.standard.set(orderIDs, forKey: orderKey)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+
+    func add(_ quote: MarketQuote) {
+        var list = loadCustomQuotes()
+        guard !list.contains(where: { $0.id == quote.id }) else { return }
+        list.append(quote)
+        saveCustomQuotes(list)
+    }
+
+    func remove(id: String) {
+        var list = loadCustomQuotes()
+        list.removeAll { $0.id == id }
+        saveCustomQuotes(list)
+    }
+}
+
+/// 全球市场指数条自定义指数/标的持久化存储（核心指数不可删但可参与排序，自定义支持添加、删除、拖拽排序）
+final class MarketGlobalCustomStore {
+    static let shared = MarketGlobalCustomStore()
+    static let didChangeNotification = Notification.Name("MarketGlobalCustomIndicesDidChange")
+
+    private let storageKey = "zhixing_global_custom_indices_v1"
+    private let orderKey = "zhixing_global_index_order_v1"
+
+    private init() {}
+
+    func loadCustomQuotes() -> [MarketQuote] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              var decoded = try? JSONDecoder().decode([MarketQuote].self, from: data)
+        else { return [] }
+        for i in decoded.indices where decoded[i].id == "em_100_FTSEMIB" {
+            decoded[i] = MarketQuote(
+                id: "em_100_MIB",
+                code: "MIB",
+                name: decoded[i].name,
+                shortName: decoded[i].shortName,
+                kind: decoded[i].kind,
+                region: decoded[i].region,
+                price: decoded[i].price,
+                prevClose: decoded[i].prevClose,
+                open: decoded[i].open,
+                high: decoded[i].high,
+                low: decoded[i].low,
+                change: decoded[i].change,
+                changePercent: decoded[i].changePercent,
+                volumeText: decoded[i].volumeText,
+                turnoverRateText: decoded[i].turnoverRateText,
+                peText: decoded[i].peText,
+                marketCapText: decoded[i].marketCapText
+            )
+        }
+        return decoded
+    }
+
+    func saveCustomQuotes(_ quotes: [MarketQuote]) {
+        if let data = try? JSONEncoder().encode(quotes) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+
+    func loadOrderIDs() -> [String] {
+        UserDefaults.standard.stringArray(forKey: orderKey) ?? []
+    }
+
+    func saveOrderIDs(_ ids: [String], notify: Bool = true) {
+        UserDefaults.standard.set(ids, forKey: orderKey)
+        if notify {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+
+    func saveCustomQuotes(_ quotes: [MarketQuote], orderIDs: [String]) {
+        if let data = try? JSONEncoder().encode(quotes) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+        UserDefaults.standard.set(orderIDs, forKey: orderKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 

@@ -18,6 +18,9 @@ import UIKit
 final class MonitorLiveActivityManager {
     static let shared = MonitorLiveActivityManager()
 
+    /// 临时关闭灵动岛 / 小组件扩展（防止个人证书真机/模拟器调试时扩展签名附加失败）；后续重新嵌入扩展后改为 true 即可恢复
+    static let isLiveActivityEnabled = false
+
     private var isObserving = false
     private var rotateTimer: Timer?
     private var refreshTimer: Timer?
@@ -28,7 +31,7 @@ final class MonitorLiveActivityManager {
     private init() {}
 
     func startObserving() {
-        guard !isObserving else { return }
+        guard Self.isLiveActivityEnabled, !isObserving else { return }
         isObserving = true
 
         NotificationCenter.default.addObserver(

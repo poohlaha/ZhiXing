@@ -717,6 +717,20 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
             self.tableView.reloadData()
         }
         for q in quotes {
+            // 美股股指期货（NQ00Y/ES00Y/YM00Y）及支持扩展盘段的美股：直接走详情页同款 fetchIntradaySeries(.auto)
+            // 拉取当前活跃扩展盘段（夜盘/盘前/盘中/盘后），避免 fetchMinutePoints 返回全天 24 小时上百个点被压缩到左侧 5% 宽度里
+            if q.isUSFuture || q.supportsUSExtendedSessions {
+                StockDetailService.shared.fetchIntradaySeries(for: q, isFiveDay: false, usSession: .auto) { [weak self] result in
+                    guard let self else { return }
+                    let detailVals = result.candles.map(\.close).filter { $0 > 0 }
+                    if detailVals.count >= 2 {
+                        self.sparkPoints[q.id] = detailVals
+                        Self.cachedSparkPoints[q.id] = detailVals
+                        self.tableView.reloadData()
+                    }
+                }
+                continue
+            }
             MarketService.shared.fetchMinutePoints(for: q) { [weak self] candles in
                 guard let self else { return }
                 let vals = candles.map(\.close).filter { $0 > 0 }
@@ -725,7 +739,7 @@ private final class FloatingMonitorPopoverCard: UIView, UITableViewDataSource, U
                     Self.cachedSparkPoints[q.id] = vals
                     self.tableView.reloadData()
                 } else {
-                    // 外盘期货/指数（如 NQ、英国富时100）兜底走详情页多源分时接口
+                    // 外盘期货/指数（如英国富时100）兜底走详情页多源分时接口
                     StockDetailService.shared.fetchChartCandles(for: q, period: .min) { [weak self] detailCandles in
                         guard let self else { return }
                         let detailVals = detailCandles.map(\.close).filter { $0 > 0 }
@@ -891,7 +905,37 @@ private final class FloatingMonitorCompactCell: UITableViewCell {
             return max(0.05, min(1.0, CGFloat(elapsed) / CGFloat(effectiveTotal)))
         }
 
-        // 2. 美股股指期货 / 外盘期货（23 小时交易制，06:00~次日 05:00 北京时间）：节假日/休盘返回 1.0 铺满
+        // 2. 美股股指期货（如 NQ00Y / ES00Y / YM00Y）：分时数据与详情页一致按当前美东扩展时段（盘前/盘中/盘后/夜盘）自动切换，
+        //    进度占比必须按当前活跃扩展时段计算，不能用 23 小时全天除以导致盘后曲线被压缩成极短一段
+        if q.isUSFuture && q.supportsUSExtendedSessions {
+            if MarketRegion.us.isMarketHoliday(now: now) { return 1.0 }
+            var nyCal = Calendar(identifier: .gregorian)
+            nyCal.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+            let c = nyCal.dateComponents([.weekday, .hour, .minute], from: now)
+            let wd = c.weekday ?? 2
+            let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+            // 周末休市直接铺满
+            if wd == 7 || (wd == 1 && m < 18 * 60) { return 1.0 }
+            let session = USMarketSession.currentLiveSession(now: now)
+            switch session {
+            case .preMarket:
+                let elapsed = max(1, min(330, m - 4 * 60))
+                return max(0.05, min(1.0, CGFloat(elapsed) / 330.0))
+            case .regular:
+                let elapsed = max(1, min(390, m - 570))
+                return max(0.05, min(1.0, CGFloat(elapsed) / 390.0))
+            case .postMarket:
+                let elapsed = max(1, min(240, m - 16 * 60))
+                return max(0.05, min(1.0, CGFloat(elapsed) / 240.0))
+            case .overnight:
+                let elapsed = m >= 20 * 60 ? max(1, m - 20 * 60) : max(1, min(480, m + 4 * 60))
+                return max(0.05, min(1.0, CGFloat(elapsed) / 480.0))
+            case .auto, .all:
+                return 1.0
+            }
+        }
+
+        // 2.5 其他外盘商品/外汇期货（23 小时交易制，06:00~次日 05:00 北京时间）：节假日/休盘返回 1.0 铺满
         if q.isUSFuture || q.kind == .commodity || q.region == .commodity {
             if MarketRegion.commodity.isMarketHoliday(now: now) || MarketRegion.us.isMarketHoliday(now: now) {
                 return 1.0

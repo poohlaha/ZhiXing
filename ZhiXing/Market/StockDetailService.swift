@@ -291,10 +291,17 @@ final class StockDetailService {
                     return cal.isDate(Date(timeIntervalSince1970: TimeInterval(lastTS)), inSameDayAs: Date(timeIntervalSince1970: marketTS))
                 }()
                 let truePrevClose: Double? = {
+                    if let p = self.num(meta["previousClose"]), p > 0 { return p }
+                    if let p = self.num(meta["regularMarketPreviousClose"]), p > 0 { return p }
+                    if let fp = self.num(meta["fulldayPrice"]), let fc = self.num(meta["fulldayChange"]), fp > 0, (fp - fc) > 0 {
+                        return fp - fc
+                    }
+                    if let rp = self.num(meta["regularMarketPrice"]), let rpct = self.num(meta["regularMarketChangePercent"]), rp > 0, abs(rpct) < 50 {
+                        let derived = rp / (1.0 + rpct / 100.0)
+                        if derived > 0 { return derived }
+                    }
                     if lastBarSameDayAsMarket, validDaily.count >= 2 { return validDaily[validDaily.count - 2].close }
-                    return self.num(meta["previousClose"])
-                        ?? self.num(meta["regularMarketPreviousClose"])
-                        ?? (!lastBarSameDayAsMarket ? validDaily.last?.close : nil)
+                    return !lastBarSameDayAsMarket ? validDaily.last?.close : nil
                 }()
                 let prev = truePrevClose
                     ?? quote.prevClose
@@ -2317,7 +2324,31 @@ final class StockDetailService {
         let upperCode = quote.code.uppercased()
             .replacingOccurrences(of: ".", with: "")
             .replacingOccurrences(of: "^", with: "")
-        // 日韩大盘指数（KS11 09:00~15:30 共 391 点；N225 09:00~11:30 + 12:30~15:30 共 332 点）优先走东方财富实时分时，避免 Yahoo 15:00 截断、国内超时或开盘初段无今日 1m 数据
+        // 日韩/越南大盘指数（KS11/N225/VNINDEX）优先走官方/东方财富实时分时，避免 Yahoo 截断或无数据
+        if upperCode == "VNINDEX", let sched = quote.globalIndexSchedule {
+            let lunchSkipCount = quote.globalIndexLunchBreak.map { max(0, $0.endMin - $0.startMin - 1) } ?? 0
+            let expectedSlots = sched.slots + 1 - lunchSkipCount
+            let labels = isFiveDay ? [] : [sched.startHM, sched.tzLabel, sched.endHM]
+            fetchEastMoneyIntradayFallback(
+                for: quote,
+                isFiveDay: isFiveDay,
+                slotsPerDay: expectedSlots,
+                defaultLabels: labels
+            ) { [weak self] emRes in
+                if !emRes.candles.isEmpty {
+                    completion(IntradaySeriesResult(
+                        candles: emRes.candles,
+                        prevClose: emRes.prevClose > 0 ? emRes.prevClose : quote.prevClose,
+                        totalSlots: isFiveDay ? emRes.totalSlots : max(emRes.candles.count, expectedSlots),
+                        axisLabels: isFiveDay ? emRes.axisLabels : labels,
+                        isLiveSession: !isFiveDay
+                    ))
+                    return
+                }
+                self?.fetchVNDirectIntradayFallback(for: quote, isFiveDay: isFiveDay, slotsPerDay: expectedSlots, labels: labels, completion: completion)
+            }
+            return
+        }
         if !isFiveDay,
            upperCode == "KS11" || upperCode == "KOSPI" || upperCode == "N225" || upperCode == "NI225",
            let sched = quote.globalIndexSchedule
@@ -3186,7 +3217,7 @@ final class StockDetailService {
         let upperCode = quote.code.uppercased()
             .replacingOccurrences(of: ".", with: "")
             .replacingOccurrences(of: "^", with: "")
-        let isPrimaryEM = upperCode == "KS11" || upperCode == "KOSPI" || upperCode == "N225" || upperCode == "NI225"
+        let isPrimaryEM = upperCode == "KS11" || upperCode == "KOSPI" || upperCode == "N225" || upperCode == "NI225" || upperCode == "VNINDEX"
         let handleResponse: (Data?, URLResponse?, Error?) -> Void = { [weak self] data, _, _ in
             if let self,
                let data,
@@ -3261,6 +3292,71 @@ final class StockDetailService {
         } else {
             session.zxDataTask(with: makeRequest(url: url), completionHandler: handleResponse).resume()
         }
+    }
+
+    /// 越南胡志明指数 VNINDEX 备用分时（VNDirect 官方行情，1分钟/5分钟逐点）
+    private func fetchVNDirectIntradayFallback(
+        for quote: MarketQuote,
+        isFiveDay: Bool,
+        slotsPerDay: Int,
+        labels: [String],
+        completion: @escaping (IntradaySeriesResult) -> Void
+    ) {
+        let now = Int(Date().timeIntervalSince1970)
+        let from = now - (isFiveDay ? 7 * 86400 : 3 * 86400)
+        let res = isFiveDay ? "15" : "1"
+        guard let url = URL(string: "https://dchart-api.vndirect.com.vn/dchart/history?resolution=\(res)&symbol=VNINDEX&from=\(from)&to=\(now)") else {
+            DispatchQueue.main.async { completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: slotsPerDay, axisLabels: labels)) }
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let ts = root["t"] as? [Int],
+                  let closes = root["c"] as? [Any],
+                  !ts.isEmpty
+            else {
+                DispatchQueue.main.async { completion(IntradaySeriesResult(candles: [], prevClose: quote.prevClose, totalSlots: slotsPerDay, axisLabels: labels)) }
+                return
+            }
+            let opens = root["o"] as? [Any] ?? []
+            let highs = root["h"] as? [Any] ?? []
+            let lows = root["l"] as? [Any] ?? []
+            let vols = root["v"] as? [Any] ?? []
+            let tz = TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
+            let dayFmt = DateFormatter(); dayFmt.timeZone = tz; dayFmt.dateFormat = "yyyy-MM-dd"
+            let mdFmt = DateFormatter(); mdFmt.timeZone = tz; mdFmt.dateFormat = "MM-dd"
+            let hmFmt = DateFormatter(); hmFmt.timeZone = tz; hmFmt.dateFormat = "HH:mm"
+            let lastDay = dayFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts.last!)))
+            var candles: [MarketCandle] = []
+            var dayLabels: [String] = []
+            for i in 0 ..< min(ts.count, closes.count) {
+                guard let c = self.num(closes[i]), c > 0 else { continue }
+                let dt = Date(timeIntervalSince1970: TimeInterval(ts[i]))
+                let dStr = dayFmt.string(from: dt)
+                if !isFiveDay, dStr != lastDay { continue }
+                let md = mdFmt.string(from: dt)
+                let hm = hmFmt.string(from: dt)
+                if isFiveDay, !dayLabels.contains(md) { dayLabels.append(md) }
+                let o = (i < opens.count ? self.num(opens[i]) : nil) ?? c
+                let h = (i < highs.count ? self.num(highs[i]) : nil) ?? c
+                let l = (i < lows.count ? self.num(lows[i]) : nil) ?? c
+                let v = (i < vols.count ? self.num(vols[i]) : nil) ?? 0
+                candles.append(MarketCandle(date: isFiveDay ? "\(md) \(hm)" : hm, open: o, close: c, high: h, low: l, volume: v))
+            }
+            let pre = quote.prevClose > 0 ? quote.prevClose : (candles.first?.open ?? 1)
+            DispatchQueue.main.async {
+                completion(IntradaySeriesResult(
+                    candles: candles,
+                    prevClose: pre,
+                    totalSlots: isFiveDay ? max(candles.count, 1) : max(candles.count, slotsPerDay),
+                    axisLabels: isFiveDay ? dayLabels : labels,
+                    isLiveSession: !isFiveDay
+                ))
+            }
+        }.resume()
     }
 
     /// 新浪美股 5 分钟 K 线组装近 5 日分时（国内 5G 直连，解决 Yahoo 超时下「五日」空白问题）

@@ -99,7 +99,13 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         titleLbl.text = "基金"
         titleLbl.font = .systemFont(ofSize: 18, weight: .heavy)
         titleLbl.textColor = .label
-        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: titleLbl)
+        let titleItem = UIBarButtonItem(customView: titleLbl)
+        // 保留 MainTabBarController 预先注入的「阅读窗口」图标，避免被覆盖丢失
+        var leftItems = navigationItem.leftBarButtonItems ?? []
+        if !leftItems.contains(where: { ($0.customView as? UILabel)?.text == "基金" }) {
+            leftItems.append(titleItem)
+        }
+        navigationItem.leftBarButtonItems = leftItems
 
         let iconConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         watchButton.setTitle("★ 自选", for: .normal)
@@ -215,7 +221,8 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     private func setupLayout() {
         AppGlassTheme.ensureBackdrop(in: view)
 
-        // 顶部天蓝渐隐氛围背景（与股票首页完全一致，透过透明导航栏延伸至状态栏；开启液态玻璃后自动切换为弥散背景）
+        // 顶部天蓝渐隐氛围背景（干净无天气动效；开启液态玻璃后自动切换为弥散背景）
+        skyBackdropView.showsWeatherEffects = false
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
 

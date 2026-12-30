@@ -180,6 +180,9 @@ final class MarketService {
         MarketQuote(id: "krKS11", code: "KS11", name: "韩国综合指数", shortName: "韩综", kind: .index, region: .kr, price: 2480.25, prevClose: 2465.10, open: 2470.00, high: 2492.40, low: 2462.80, change: 15.15, changePercent: 0.61, volumeText: "--", turnoverRateText: "--", peText: "12.8", marketCapText: "--"),
         MarketQuote(id: "em_100_KOSDAQ", code: "KOSDAQ", name: "韩国科斯达克", shortName: "科斯达克", kind: .index, region: .kr, price: 695.40, prevClose: 690.10, open: 692.00, high: 699.20, low: 688.50, change: 5.30, changePercent: 0.77, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
         MarketQuote(id: "em_100_TPX", code: "TPX", name: "东证指数", shortName: "东证", kind: .index, region: .jp, price: 2742.60, prevClose: 2728.40, open: 2731.00, high: 2750.20, low: 2724.80, change: 14.20, changePercent: 0.52, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_FTSE", code: "FTSE", name: "英国富时100", shortName: "富时100", kind: .index, region: .commodity, price: 8245.60, prevClose: 8220.10, open: 8228.00, high: 8262.40, low: 8212.50, change: 25.50, changePercent: 0.31, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_GDAXI", code: "GDAXI", name: "德国DAX", shortName: "德国DAX", kind: .index, region: .commodity, price: 20180.40, prevClose: 20095.20, open: 20110.00, high: 20225.60, low: 20070.80, change: 85.20, changePercent: 0.42, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
+        MarketQuote(id: "em_100_FCHI", code: "FCHI", name: "法国CAC40", shortName: "法国CAC40", kind: .index, region: .commodity, price: 7380.20, prevClose: 7358.90, open: 7365.00, high: 7398.40, low: 7349.10, change: 21.30, changePercent: 0.29, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"),
     ]
 
     let hotStocksCatalog: [MarketQuote] = [
@@ -338,11 +341,17 @@ final class MarketService {
                     return cal.isDate(Date(timeIntervalSince1970: TimeInterval(lastTS)), inSameDayAs: Date(timeIntervalSince1970: marketTS))
                 }()
                 let prev: Double = {
+                    if let p = Self.parseNumber(meta["previousClose"]), p > 0 { return p }
+                    if let p = Self.parseNumber(meta["regularMarketPreviousClose"]), p > 0 { return p }
+                    if let fp = Self.parseNumber(meta["fulldayPrice"]), let fc = Self.parseNumber(meta["fulldayChange"]), fp > 0, (fp - fc) > 0 {
+                        return fp - fc
+                    }
+                    if let rp = Self.parseNumber(meta["regularMarketPrice"]), let rpct = Self.parseNumber(meta["regularMarketChangePercent"]), rp > 0, abs(rpct) < 50 {
+                        let derived = rp / (1.0 + rpct / 100.0)
+                        if derived > 0 { return derived }
+                    }
                     if lastBarSameDay, closes.count >= 2 { return closes[closes.count - 2] }
-                    return Self.parseNumber(meta["previousClose"])
-                        ?? Self.parseNumber(meta["regularMarketPreviousClose"])
-                        ?? (!lastBarSameDay ? closes.last : nil)
-                        ?? 0
+                    return (!lastBarSameDay ? closes.last : nil) ?? 0
                 }()
                 lock.lock()
                 if var cur = resultMap[item.id] {
@@ -1384,6 +1393,20 @@ final class MarketService {
             case "FCHI", "CAC": return "^FCHI"
             case "N225": return "^N225"
             case "KS11": return "^KS11"
+            case "KOSDAQ", "KQ11": return "^KQ11"
+            case "TPX", "TOPIX": return "1306.T"
+            case "TWII", "TWSE": return "^TWII"
+            case "SENSEX", "BSESN": return "^BSESN"
+            case "VNINDEX": return "^VNINDEX"
+            case "STI": return "^STI"
+            case "AS51", "AXJO": return "^AXJO"
+            case "SX5E", "STOXX50E": return "^STOXX50E"
+            case "SSMI", "SMI": return "^SSMI"
+            case "IBEX", "IBEX35": return "^IBEX"
+            case "MIB", "FTSEMIB": return "FTSEMIB.MI"
+            case "TSX", "GSPTSE": return "^GSPTSE"
+            case "BVSP", "IBOV": return "^BVSP"
+            case "MXX": return "^MXX"
             case "US10Y": return "^TNX"
             case "US30Y": return "^TYX"
             case "US5Y": return "^FVX"
@@ -1762,7 +1785,24 @@ final class MarketService {
         return result
     }
 
-    // MARK: - 沪深京 / 港股 / 美股 专属指数、ETF与排行榜数据
+    // MARK: - 沪深京 / 港股 / 美股 / 全球 专属指数、ETF与排行榜数据
+
+    static func applyCustomOrder(items: [MarketQuote], orderIDs: [String]) -> [MarketQuote] {
+        guard !orderIDs.isEmpty else { return items }
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        var ordered: [MarketQuote] = []
+        var seen = Set<String>()
+        for id in orderIDs {
+            if let q = byID[id], !seen.contains(id) {
+                ordered.append(q)
+                seen.insert(id)
+            }
+        }
+        for q in items where !seen.contains(q.id) {
+            ordered.append(q)
+        }
+        return ordered
+    }
 
     func regionIndices(for regionKey: String) -> [MarketQuote] {
         let map = Dictionary(uniqueKeysWithValues: allIndicesCatalog.map { ($0.id, $0) })
@@ -1773,7 +1813,12 @@ final class MarketService {
             let fixed = ["usDJI", "usIXIC", "usINX", "usNDX"].compactMap { map[$0] }
             let fixedIDs = Set(fixed.map(\.id))
             let customs = MarketUSCustomStore.shared.loadCustomQuotes().filter { !fixedIDs.contains($0.id) }
-            return fixed + customs
+            return Self.applyCustomOrder(items: fixed + customs, orderIDs: MarketUSCustomStore.shared.loadOrderIDs())
+        case "global":
+            let fixed = ["em_100_FTSE", "em_100_GDAXI", "em_100_FCHI", "jpN225", "krKS11", "em_100_TPX"].compactMap { map[$0] }
+            let fixedIDs = Set(fixed.map(\.id))
+            let customs = MarketGlobalCustomStore.shared.loadCustomQuotes().filter { !fixedIDs.contains($0.id) }
+            return Self.applyCustomOrder(items: fixed + customs, orderIDs: MarketGlobalCustomStore.shared.loadOrderIDs())
         default:
             return [
                 "sh000001", "sz399001", "sz399006",
@@ -5134,13 +5179,23 @@ final class MarketService {
                 let shortDf = DateFormatter()
                 shortDf.dateFormat = "MM-dd"
 
-                let recentNavs = arr.suffix(15).reversed()
-                let parsedNavs: [FundNavRow] = recentNavs.compactMap { d in
-                    guard let ms = d["x"] as? Double, let y = d["y"] as? Double else { return nil }
+                let recentNavs = Array(arr.suffix(16))
+                var parsedDesc: [FundNavRow] = []
+                for idx in stride(from: recentNavs.count - 1, through: 0, by: -1) {
+                    let d = recentNavs[idx]
+                    guard let ms = d["x"] as? Double, let y = d["y"] as? Double else { continue }
                     let date = Date(timeIntervalSince1970: ms / 1000.0)
-                    let pct = (d["equityReturn"] as? Double) ?? 0
-                    return FundNavRow(date: df.string(from: date), unitNav: y, accNav: y, dayChangePct: pct)
+                    var pct = (d["equityReturn"] as? Double)
+                    let unitMoney = (d["unitMoney"] as? String) ?? ""
+                    if (pct == nil || abs(pct!) < 0.0001), unitMoney.isEmpty, idx > 0,
+                       let prevY = recentNavs[idx - 1]["y"] as? Double, prevY > 0, abs(y - prevY) > 0.00005
+                    {
+                        pct = ((y - prevY) / prevY) * 100.0
+                    }
+                    parsedDesc.append(FundNavRow(date: df.string(from: date), unitNav: y, accNav: y, dayChangePct: pct ?? 0))
+                    if parsedDesc.count >= 15 { break }
                 }
+                let parsedNavs = parsedDesc
                 if !parsedNavs.isEmpty {
                     liveNavRows = parsedNavs
                     if bdNum("DWJZ") == nil, let first = parsedNavs.first {
@@ -5148,6 +5203,21 @@ final class MarketService {
                         latestQuote.changePercent = first.dayChangePct
                         if let ms = (arr.last?["x"] as? Double) {
                             navDateText = shortDf.string(from: Date(timeIntervalSince1970: ms / 1000.0))
+                        }
+                    } else if let dwjz = bdNum("DWJZ"), dwjz > 0, let fsrq = bd["FSRQ"] as? String, fsrq.count >= 10 {
+                        // QDII 基金刚公布最新净值（如 12-28 1.8344）时，东财 RZDF 有时仍滞留上一个交易日（如 12-24 +0.28%），
+                        // 直接对照上一交易日净值校验并重算真实日涨跌幅
+                        let fullFsrq = String(fsrq.prefix(10))
+                        let prevRow: FundNavRow? = parsedNavs.first(where: { $0.date < fullFsrq && $0.unitNav > 0 })
+                        if let prev = prevRow, prev.unitNav > 0 {
+                            let computedPct = ((dwjz - prev.unitNav) / prev.unitNav) * 100.0
+                            let rawRzdf = bdNum("RZDF")
+                            let looksStaleOrMissing = rawRzdf == nil
+                                || (abs(rawRzdf!) < 0.0001 && abs(computedPct) > 0.01)
+                                || (abs(computedPct - (rawRzdf ?? 0)) > 0.15 && abs(computedPct) < 12.0 && prev.date < fullFsrq && parsedNavs.first?.date == prev.date)
+                            if looksStaleOrMissing {
+                                latestQuote.changePercent = computedPct
+                            }
                         }
                     }
                 }
@@ -6350,12 +6420,31 @@ final class MarketService {
                 return
             }
             let total = (root["TotalCount"] as? Int) ?? (root["TotalCount"] as? NSNumber)?.intValue ?? arr.count
-            let rows: [FundNavRow] = arr.compactMap { d in
+            let rawRows: [(date: String, unit: Double, acc: Double, pct: Double?)] = arr.compactMap { d in
                 guard let dt = d["FSRQ"] as? String, !dt.isEmpty else { return nil }
                 let unit = Double("\((d["DWJZ"] as? String) ?? "")") ?? 0
                 let acc = Double("\((d["LJJZ"] as? String) ?? "")") ?? unit
-                let pct = Double("\((d["JZZZL"] as? String) ?? "")") ?? 0
-                return FundNavRow(date: dt, unitNav: unit, accNav: acc, dayChangePct: pct)
+                let pctStr = ((d["JZZZL"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let pct = Double(pctStr)
+                return (dt, unit, acc, pct)
+            }
+            // QDII 基金刚公布最新净值时，东财 JZZZL 常为空或 0.00%；按前一日单位净值自动推算真实日涨跌幅（排除分红除息日）
+            var rows: [FundNavRow] = []
+            rows.reserveCapacity(rawRows.count)
+            for i in rawRows.indices {
+                let cur = rawRows[i]
+                var finalPct = cur.pct
+                if (finalPct == nil || abs(finalPct!) < 0.0001), i + 1 < rawRows.count {
+                    let prev = rawRows[i + 1]
+                    if prev.unit > 0, abs(cur.unit - prev.unit) > 0.00005 {
+                        let unitDiff = cur.unit - prev.unit
+                        let accDiff = cur.acc - prev.acc
+                        if abs(unitDiff - accDiff) < 0.002 {
+                            finalPct = (unitDiff / prev.unit) * 100.0
+                        }
+                    }
+                }
+                rows.append(FundNavRow(date: cur.date, unitNav: cur.unit, accNav: cur.acc, dayChangePct: finalPct ?? 0))
             }
             DispatchQueue.main.async {
                 completion(rows, total)
