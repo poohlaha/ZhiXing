@@ -767,7 +767,7 @@ final class GoldHeroCardView: UIView {
     private let goldDark = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.96, green: 0.80, blue: 0.45, alpha: 1) : UIColor(red: 0.42, green: 0.26, blue: 0.02, alpha: 1) }
     private let goldAccent = UIColor(red: 0.80, green: 0.56, blue: 0.14, alpha: 1)
     private let goldPillActive = UIColor(red: 0.85, green: 0.62, blue: 0.06, alpha: 1)
-    private let creamCard = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.20, green: 0.17, blue: 0.11, alpha: 1) : UIColor(red: 1.0, green: 0.985, blue: 0.945, alpha: 1) }
+    private let creamCard = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.24, green: 0.20, blue: 0.13, alpha: 0.42) : UIColor(red: 1.0, green: 0.98, blue: 0.92, alpha: 0.48) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -811,13 +811,13 @@ final class GoldHeroCardView: UIView {
     private func updateGradientColors() {
         if traitCollection.userInterfaceStyle == .dark {
             bgGrad.colors = [
-                UIColor(red: 0.18, green: 0.14, blue: 0.08, alpha: 1).cgColor,
-                UIColor(red: 0.12, green: 0.11, blue: 0.09, alpha: 1).cgColor,
+                UIColor(red: 0.24, green: 0.18, blue: 0.09, alpha: 0.38).cgColor,
+                UIColor(red: 0.14, green: 0.12, blue: 0.09, alpha: 0.22).cgColor,
             ]
         } else {
             bgGrad.colors = [
-                UIColor(red: 1.0, green: 0.96, blue: 0.87, alpha: 1).cgColor,
-                UIColor.white.cgColor,
+                UIColor(red: 1.0, green: 0.95, blue: 0.84, alpha: 0.48).cgColor,
+                UIColor.white.withAlphaComponent(0.24).cgColor,
             ]
         }
     }
@@ -1350,8 +1350,10 @@ final class CommodityReorderableSectionCard: UIView, UIGestureRecognizerDelegate
     init(items: [CommodityLiveQuote]) {
         self.items = items
         super.init(frame: .zero)
-        backgroundColor = MarketTheme.cardBackground
+        backgroundColor = StockDetailUI.translucentCardBg
         layer.cornerRadius = 16
+        layer.borderWidth = 0.5
+        layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         clipsToBounds = true
 
         stack.axis = .vertical
@@ -1481,11 +1483,12 @@ final class CommoditySwipeRowView: UIView, UIGestureRecognizerDelegate {
         deleteBtn.setTitleColor(.white, for: .normal)
         deleteBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
         deleteBtn.backgroundColor = UIColor.systemRed
+        deleteBtn.isHidden = true
         deleteBtn.translatesAutoresizingMaskIntoConstraints = false
         deleteBtn.addAction(UIAction { [weak self] _ in self?.onDelete?() }, for: .touchUpInside)
         addSubview(deleteBtn)
 
-        contentWrap.backgroundColor = MarketTheme.cardBackground
+        contentWrap.backgroundColor = .clear
         contentWrap.translatesAutoresizingMaskIntoConstraints = false
         contentWrap.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -1594,7 +1597,13 @@ final class CommoditySwipeRowView: UIView, UIGestureRecognizerDelegate {
 
     func closeSwipe() {
         contentLeading.constant = 0
-        UIView.animate(withDuration: 0.2) { self.layoutIfNeeded() }
+        UIView.animate(withDuration: 0.2, animations: {
+            self.layoutIfNeeded()
+        }) { _ in
+            if self.contentLeading.constant >= -1 {
+                self.deleteBtn.isHidden = true
+            }
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1608,14 +1617,20 @@ final class CommoditySwipeRowView: UIView, UIGestureRecognizerDelegate {
         switch gr.state {
         case .began:
             panStartX = contentLeading.constant
+            deleteBtn.isHidden = false
             onWillOpenSwipe?()
         case .changed:
             let next = min(0, max(-deleteWidth, panStartX + tx))
             contentLeading.constant = next
+            deleteBtn.isHidden = next >= -1
         default:
             let open = contentLeading.constant < -deleteWidth * 0.45
             contentLeading.constant = open ? -deleteWidth : 0
-            UIView.animate(withDuration: 0.2) { self.layoutIfNeeded() }
+            UIView.animate(withDuration: 0.2, animations: {
+                self.layoutIfNeeded()
+            }) { _ in
+                if !open { self.deleteBtn.isHidden = true }
+            }
         }
     }
 }

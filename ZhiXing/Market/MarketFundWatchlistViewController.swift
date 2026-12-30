@@ -102,6 +102,8 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
     private var bondRowStack = UIStackView()
     private var isFetching = false
 
+    // 全屏柔和天蓝背景（与基金首页一致）
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
     // 顶部指数 + 3工具卡片
     private let topCard = UIView()
     private let idxPriceLbl = UILabel()
@@ -271,9 +273,28 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
     }
 
     private func setupLayout() {
+        // 0. 全屏柔和天蓝渐变背景（与基金首页一致，贯通整页）
+        skyBackdropView.showsWeatherEffects = false
+        skyBackdropView.isFullPageMode = true
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        navigationItem.scrollEdgeAppearance = navAppearance
+        navigationItem.standardAppearance = navAppearance
+
         // 1. 顶部卡片（指数快览 + 3 快捷工具）
-        topCard.backgroundColor = MarketTheme.cardBackground
+        topCard.backgroundColor = StockDetailUI.translucentCardBg
         topCard.layer.cornerRadius = 14
+        topCard.layer.borderWidth = 0.5
+        topCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         topCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topCard)
 
@@ -344,7 +365,9 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
 
         // 2. 白色主自选卡片
         let mainCard = UIView()
-        mainCard.backgroundColor = MarketTheme.cardBackground
+        mainCard.backgroundColor = StockDetailUI.translucentCardBg
+        mainCard.layer.borderWidth = 0.5
+        mainCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         mainCard.layer.cornerRadius = 18
         mainCard.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         mainCard.clipsToBounds = true
@@ -611,8 +634,8 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
             let group = DispatchGroup()
             var dataItem = perfCache[f.id] ?? FundWatchPerfData()
 
-            // 1. 最新单位净值与日涨跌幅、净值日期
-            if let navURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList?FCODE=\(code)&pageIndex=1&pageSize=1&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
+            // 1. 最新单位净值与日涨跌幅、净值日期（拉取最新2条以便 QDII 在 JZZZL 为空时按前一日净值准确计算日涨跌幅）
+            if let navURL = URL(string: "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList?FCODE=\(code)&pageIndex=1&pageSize=2&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0") {
                 group.enter()
                 var req = URLRequest(url: navURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
                 req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
@@ -624,11 +647,18 @@ final class MarketFundWatchlistViewController: UIViewController, UIScrollViewDel
                           let arr = root["Datas"] as? [[String: Any]],
                           let first = arr.first
                     else { return }
-                    if let dwjz = Double("\(first["DWJZ"] ?? "")"), dwjz > 0 {
-                        dataItem.nav = dwjz
+                    let dwjz0 = Double("\(first["DWJZ"] ?? "")")
+                    if let dwjz0, dwjz0 > 0 {
+                        dataItem.nav = dwjz0
+                        Self.storeFundNav(code: code, nav: dwjz0)
                     }
                     if let jzzzl = Double("\(first["JZZZL"] ?? "")") {
                         dataItem.dayPct = jzzzl
+                    } else if let dwjz0, dwjz0 > 0,
+                              arr.count >= 2,
+                              let dwjz1 = Double("\(arr[1]["DWJZ"] ?? "")"), dwjz1 > 0
+                    {
+                        dataItem.dayPct = (dwjz0 - dwjz1) / dwjz1 * 100.0
                     }
                     if let fsrq = first["FSRQ"] as? String, fsrq.count >= 10 {
                         dataItem.navDateShort = String(fsrq.suffix(5))
@@ -2791,6 +2821,18 @@ final class MarketFundSearchViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.pageBackground : MarketTheme.pageBackground
 
+        let sky = MarketSkyHeaderBackdropView()
+        sky.showsWeatherEffects = false
+        sky.isFullPageMode = true
+        sky.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(sky, at: 0)
+        NSLayoutConstraint.activate([
+            sky.topAnchor.constraint(equalTo: view.topAnchor),
+            sky.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sky.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sky.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
         setupLayout()
         rebuildHistory()
         rebuildBoards()
@@ -2817,7 +2859,7 @@ final class MarketFundSearchViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if useModernHotBoardStyle, traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            searchPillView?.backgroundColor = FundSurfaceTheme.cardBackground
+            searchPillView?.backgroundColor = StockDetailUI.translucentCardBg
             searchPillView?.layer.borderColor = FundSurfaceTheme.accentColor.resolvedColor(with: traitCollection).cgColor
             modernHotBoardCard.refreshChrome()
             rebuildModernHotChips()
@@ -2856,7 +2898,7 @@ final class MarketFundSearchViewController: UIViewController {
         }, for: .touchUpInside)
 
         let pill = UIView()
-        pill.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.cardBackground : MarketTheme.cardBackground
+        pill.backgroundColor = StockDetailUI.translucentCardBg
         pill.layer.cornerRadius = 19
         pill.layer.borderWidth = 1.35
         pill.layer.borderColor = (useModernHotBoardStyle ? FundSurfaceTheme.accentColor : MarketTheme.primaryColor)
@@ -2955,7 +2997,9 @@ final class MarketFundSearchViewController: UIViewController {
             b.setTitle(kw, for: .normal)
             b.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .regular)
             b.setTitleColor(.label, for: .normal)
-            b.backgroundColor = MarketTheme.cardBackground
+            b.backgroundColor = StockDetailUI.translucentCardBg
+            b.layer.borderWidth = 0.5
+            b.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
             b.layer.cornerRadius = 8
             b.applyContentInsets(UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12))
             b.addAction(UIAction { [weak self] _ in
@@ -3030,7 +3074,7 @@ final class MarketFundSearchViewController: UIViewController {
         }
 
         // 图7：实时输入联想表
-        suggestTableView.backgroundColor = MarketTheme.cardBackground
+        suggestTableView.backgroundColor = .clear
         suggestTableView.separatorInset = UIEdgeInsets(top: 0, left: 40, bottom: 0, right: 14)
         suggestTableView.separatorColor = UIColor.separator.withAlphaComponent(0.18)
         suggestTableView.rowHeight = 68
@@ -3173,12 +3217,10 @@ final class MarketFundSearchViewController: UIViewController {
         let visible = historyExpanded ? items : Array(items.prefix(5))
         for w in visible {
             let chip = UIControl()
-            chip.backgroundColor = useModernHotBoardStyle ? FundSurfaceTheme.subtleFill : MarketTheme.cardBackground
+            chip.backgroundColor = StockDetailUI.translucentCardBg
             chip.layer.cornerRadius = useModernHotBoardStyle ? 15 : 8
-            if useModernHotBoardStyle {
-                chip.layer.borderWidth = 1.0
-                chip.layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
-            }
+            chip.layer.borderWidth = 0.5
+            chip.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
             chip.clipsToBounds = true
             let lbl = UILabel()
             lbl.text = w
@@ -3203,7 +3245,9 @@ final class MarketFundSearchViewController: UIViewController {
             let toggle = UIButton(type: .system)
             toggle.setImage(UIImage(systemName: historyExpanded ? "chevron.up" : "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)), for: .normal)
             toggle.tintColor = .secondaryLabel
-            toggle.backgroundColor = MarketTheme.cardBackground
+            toggle.backgroundColor = StockDetailUI.translucentCardBg
+            toggle.layer.borderWidth = 0.5
+            toggle.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
             toggle.layer.cornerRadius = 8
             toggle.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             toggle.addAction(UIAction { [weak self] _ in
@@ -3590,7 +3634,9 @@ final class MarketFundSearchViewController: UIViewController {
         rows: [(quote: MarketQuote, metricText: String, metricValue: Double, descText: String)]
     ) -> UIView {
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.layer.cornerRadius = 16
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false

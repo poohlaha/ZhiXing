@@ -480,14 +480,16 @@ final class MarketStockWatchlistViewController: UIViewController {
     // MARK: - 页面布局
 
     private func setupLayout() {
-        // 0. 顶部天蓝渐变氛围背景（与首页一致）
+        // 0. 全屏柔和天蓝渐变氛围背景（与基金首页完全一致，贯通整页）
+        skyBackdropView.showsWeatherEffects = false
+        skyBackdropView.isFullPageMode = true
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
         NSLayoutConstraint.activate([
             skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
             skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            skyBackdropView.heightAnchor.constraint(equalToConstant: 240),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         // 1. 顶部指数快览条
@@ -526,7 +528,9 @@ final class MarketStockWatchlistViewController: UIViewController {
         idxBar.addSubview(fundLinkBtn)
 
         // 2. 白色圆角主卡片
-        mainCard.backgroundColor = MarketTheme.cardBackground
+        mainCard.backgroundColor = StockDetailUI.translucentCardBg
+        mainCard.layer.borderWidth = 0.5
+        mainCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         mainCard.layer.cornerRadius = 20
         mainCard.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         mainCard.clipsToBounds = true
@@ -564,8 +568,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         groupMoreBtn.translatesAutoresizingMaskIntoConstraints = false
         groupBar.addSubview(groupMoreBtn)
 
-        // 2b. 分组页面内容容器（包含工具栏 + 筛选栏 + 列表，支持图9跟手左右滑动切组）
-        pageContentContainer.backgroundColor = MarketTheme.cardBackground
+        // 2b. 分组页面内容容器（透明融入全屏柔和背景，支持左右滑动切组）
+        pageContentContainer.backgroundColor = .clear
         pageContentContainer.translatesAutoresizingMaskIntoConstraints = false
         mainCard.addSubview(pageContentContainer)
 
@@ -625,10 +629,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         horizHeaderStack.translatesAutoresizingMaskIntoConstraints = false
         horizHeaderScroll.addSubview(horizHeaderStack)
 
-        // 2c. 渐变筛选标签栏 + 右侧固定设置按钮（对齐图4/图6，完整适配深色模式）
-        filterBarContainer.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.09, alpha: 1) : UIColor(red: 0.96, green: 0.965, blue: 0.975, alpha: 1)
-        }
+        // 2c. 筛选标签栏 + 右侧固定设置按钮（透明融入整页柔和背景）
+        filterBarContainer.backgroundColor = .clear
         filterBarContainer.clipsToBounds = true
         filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
         pageContentContainer.addSubview(filterBarContainer)
@@ -649,25 +651,16 @@ final class MarketStockWatchlistViewController: UIViewController {
         filterSettingsBtn.tintColor = UIColor { trait in
             trait.userInterfaceStyle == .dark ? UIColor.label.withAlphaComponent(0.85) : UIColor.secondaryLabel
         }
-        filterSettingsBtn.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.20, alpha: 1) : MarketTheme.cardBackground
-        }
+        filterSettingsBtn.backgroundColor = .clear
         filterSettingsBtn.layer.cornerRadius = 10
-        filterSettingsBtn.layer.borderWidth = 0.6
-        filterSettingsBtn.layer.borderColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.clear
-        }.cgColor
-        filterSettingsBtn.layer.shadowColor = UIColor.black.cgColor
-        filterSettingsBtn.layer.shadowOpacity = 0.08
-        filterSettingsBtn.layer.shadowRadius = 6
-        filterSettingsBtn.layer.shadowOffset = CGSize(width: -2, height: 2)
+        filterSettingsBtn.layer.borderWidth = 0
         filterSettingsBtn.addTarget(self, action: #selector(openFilterSettings), for: .touchUpInside)
         filterSettingsBtn.translatesAutoresizingMaskIntoConstraints = false
         filterBarContainer.addSubview(filterSettingsBtn)
 
-        // 2d. 列表滚动区（底色与页面浅灰一致，顶部接入与行情首页一致的三点跳动下拉刷新头）
+        // 2d. 列表滚动区（透明融入全屏柔和背景，顶部接入三点跳动下拉刷新头）
         listScrollView.alwaysBounceVertical = true
-        listScrollView.backgroundColor = MarketTheme.pageBackground
+        listScrollView.backgroundColor = .clear
         listScrollView.delegate = self
         listScrollView.translatesAutoresizingMaskIntoConstraints = false
         pageContentContainer.addSubview(listScrollView)
@@ -810,18 +803,45 @@ final class MarketStockWatchlistViewController: UIViewController {
         dimOverlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(dimOverlay)
 
-        // 1. 顶部指数分时曲线下拉面板
-        idxDropdown.backgroundColor = MarketTheme.cardBackground
+        // 1. 顶部指数分时曲线下拉面板（磨砂玻璃悬浮卡片，融入顶部天空背景）
+        idxDropdown.backgroundColor = .clear
         idxDropdown.layer.cornerRadius = 20
         idxDropdown.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        idxDropdown.clipsToBounds = true
+        idxDropdown.layer.borderWidth = 0.5
+        idxDropdown.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         idxDropdown.isHidden = true
         idxDropdown.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(idxDropdown)
+
+        // 与顶部背景完全一致的柔和天空向下延伸（强制不透明，完全遮挡后方自选股列表）
+        let idxSkyBackdrop = MarketSkyHeaderBackdropView()
+        idxSkyBackdrop.showsWeatherEffects = false
+        idxSkyBackdrop.isFullPageMode = true
+        idxSkyBackdrop.isOpaqueBackdrop = true
+        idxSkyBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        idxDropdown.addSubview(idxSkyBackdrop)
+        NSLayoutConstraint.activate([
+            idxSkyBackdrop.topAnchor.constraint(equalTo: idxDropdown.topAnchor),
+            idxSkyBackdrop.leadingAnchor.constraint(equalTo: idxDropdown.leadingAnchor),
+            idxSkyBackdrop.trailingAnchor.constraint(equalTo: idxDropdown.trailingAnchor),
+            idxSkyBackdrop.heightAnchor.constraint(equalTo: view.heightAnchor),
+        ])
 
         idxStatsStack.axis = .horizontal
         idxStatsStack.spacing = 6
         idxStatsStack.alignment = .center
 
+        idxCurveView.isUserInteractionEnabled = true
+        idxCurveView.addGestureRecognizer(ClosureTapGesture { [weak self] in
+            guard let self else { return }
+            let quotes = self.currentTopIndexQuotes
+            guard !quotes.isEmpty else { return }
+            let safeIdx = max(0, min(quotes.count - 1, self.selectedTopIndex))
+            let target = quotes[safeIdx]
+            self.closeAllOverlays()
+            self.navigationController?.pushViewController(MarketStockDetailViewController(quote: target), animated: true)
+        })
         idxCurveView.translatesAutoresizingMaskIntoConstraints = false
         idxCurveView.heightAnchor.constraint(equalToConstant: 158).isActive = true
 
@@ -987,11 +1007,11 @@ final class MarketStockWatchlistViewController: UIViewController {
             dimOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             dimOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            idxDropdown.topAnchor.constraint(equalTo: idxBar.bottomAnchor),
+            idxDropdown.topAnchor.constraint(equalTo: view.topAnchor),
             idxDropdown.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             idxDropdown.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            idxDropStack.topAnchor.constraint(equalTo: idxDropdown.topAnchor, constant: 6),
+            idxDropStack.topAnchor.constraint(equalTo: idxBar.bottomAnchor, constant: 6),
             idxDropStack.leadingAnchor.constraint(equalTo: idxDropdown.leadingAnchor, constant: 14),
             idxDropStack.trailingAnchor.constraint(equalTo: idxDropdown.trailingAnchor, constant: -14),
             idxDropStack.bottomAnchor.constraint(equalTo: idxDropdown.bottomAnchor, constant: -14),
@@ -1664,12 +1684,12 @@ final class MarketStockWatchlistViewController: UIViewController {
             }
         }
 
-        // 底部双操作按钮（白卡底圆角 + 非加粗） + 浅灰页面底色区域免责声明（对齐图2）
+        // 底部双操作按钮 + 免责声明（完全通透融入全屏柔和背景）
         let actionsWrap = UIView()
-        actionsWrap.backgroundColor = MarketTheme.pageBackground
+        actionsWrap.backgroundColor = .clear
 
         let cardBottom = UIView()
-        cardBottom.backgroundColor = MarketTheme.cardBackground
+        cardBottom.backgroundColor = .clear
         cardBottom.layer.cornerRadius = 16
         cardBottom.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardBottom.clipsToBounds = true
@@ -1713,7 +1733,7 @@ final class MarketStockWatchlistViewController: UIViewController {
 
     private func makeStockRow(_ q: MarketQuote, showSparkline: Bool) -> UIView {
         let ctrl = UIControl()
-        ctrl.backgroundColor = MarketTheme.cardBackground
+        ctrl.backgroundColor = .clear
 
         let nameLbl = UILabel()
         nameLbl.text = q.name
@@ -2239,7 +2259,7 @@ final class MarketStockWatchlistViewController: UIViewController {
     /// 图7：分组下无股票时的空状态（淡蓝圆底文档放大镜插画 + 「你还没有添加股票哦」+ 黑色胶囊「添加股票」）
     private func makeEmptyView() -> UIView {
         let box = UIView()
-        box.backgroundColor = MarketTheme.cardBackground
+        box.backgroundColor = .clear
         let illus = WatchlistEmptyIllustrationView()
         illus.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2284,12 +2304,13 @@ final class MarketStockWatchlistViewController: UIViewController {
         let willOpen = idxDropdown.isHidden
         closeAllOverlays()
         if willOpen {
+            dimOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.32)
             dimOverlay.isHidden = false
             idxDropdown.isHidden = false
-            idxBar.backgroundColor = MarketTheme.cardBackground
+            idxBar.backgroundColor = .clear
             view.bringSubviewToFront(dimOverlay)
-            view.bringSubviewToFront(idxBar)
             view.bringSubviewToFront(idxDropdown)
+            view.bringSubviewToFront(idxBar)
             idxArrowIcon.image = UIImage(
                 systemName: "chevron.up",
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
@@ -2302,6 +2323,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         let willOpen = groupDropdown.isHidden
         closeAllOverlays()
         if willOpen {
+            dimOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.38)
             dimOverlay.isHidden = false
             groupDropdown.isHidden = false
             view.bringSubviewToFront(dimOverlay)
@@ -2314,6 +2336,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         let willOpen = viewPopover.isHidden
         closeAllOverlays()
         if willOpen {
+            dimOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.38)
             dimOverlay.isHidden = false
             viewPopover.isHidden = false
             view.bringSubviewToFront(dimOverlay)
@@ -3769,7 +3792,7 @@ final class MarketStockAlertSheetViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "设置提醒"
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self, mood: MarketSkyMood.mood(forChangePercent: quote.changePercent))
 
         let done = UIBarButtonItem(title: "完成", style: .plain, target: self, action: #selector(saveTapped))
         done.tintColor = .secondaryLabel
@@ -3791,9 +3814,14 @@ final class MarketStockAlertSheetViewController: UIViewController {
         tapBg.cancelsTouchesInView = false
         view.addGestureRecognizer(tapBg)
 
-        // 1. 顶部白色行情概览区（股票名 / 当前价 / 涨跌幅 + MA5 / MA10 / MA20）
+        // 1. 顶部行情概览通透卡片（股票名 / 当前价 / 涨跌幅 + MA5 / MA10 / MA20）
         let headerCard = UIView()
-        headerCard.backgroundColor = MarketTheme.cardBackground
+        headerCard.backgroundColor = StockDetailUI.translucentCardBg
+        headerCard.layer.cornerRadius = 16
+        headerCard.layer.cornerCurve = .continuous
+        headerCard.layer.borderWidth = 0.5
+        headerCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        headerCard.clipsToBounds = true
         headerCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerCard)
 
@@ -3842,9 +3870,14 @@ final class MarketStockAlertSheetViewController: UIViewController {
         headerCard.addSubview(row1)
         headerCard.addSubview(row2)
 
-        // 2. 4行规则表单白卡
+        // 2. 4行规则表单通透卡片
         let formCard = UIView()
-        formCard.backgroundColor = MarketTheme.cardBackground
+        formCard.backgroundColor = StockDetailUI.translucentCardBg
+        formCard.layer.cornerRadius = 16
+        formCard.layer.cornerCurve = .continuous
+        formCard.layer.borderWidth = 0.5
+        formCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        formCard.clipsToBounds = true
         formCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(formCard)
 
@@ -3869,9 +3902,9 @@ final class MarketStockAlertSheetViewController: UIViewController {
         view.addSubview(noteLbl)
 
         NSLayoutConstraint.activate([
-            headerCard.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            headerCard.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            headerCard.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerCard.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            headerCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            headerCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
 
             row1.topAnchor.constraint(equalTo: headerCard.topAnchor, constant: 12),
             row1.leadingAnchor.constraint(equalTo: headerCard.leadingAnchor, constant: 16),
@@ -3883,8 +3916,8 @@ final class MarketStockAlertSheetViewController: UIViewController {
             row2.bottomAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: -12),
 
             formCard.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 10),
-            formCard.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            formCard.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            formCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            formCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
 
             formStack.topAnchor.constraint(equalTo: formCard.topAnchor),
             formStack.leadingAnchor.constraint(equalTo: formCard.leadingAnchor),
@@ -3917,10 +3950,14 @@ final class MarketStockAlertSheetViewController: UIViewController {
         field.keyboardType = .decimalPad
         field.font = .monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
         field.textColor = .label
-        field.backgroundColor = MarketTheme.cardBackground
-        field.layer.borderWidth = 0.6
-        field.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
-        field.layer.cornerRadius = 4
+        field.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.06)
+                : UIColor.white.withAlphaComponent(0.42)
+        }
+        field.layer.borderWidth = 0.5
+        field.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        field.layer.cornerRadius = 8
         field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1))
         field.leftViewMode = .always
         field.translatesAutoresizingMaskIntoConstraints = false
@@ -3962,14 +3999,16 @@ final class MarketStockAlertSheetViewController: UIViewController {
 
         if showDivider {
             let sep = UIView()
-            sep.backgroundColor = UIColor.separator.withAlphaComponent(0.20)
+            sep.backgroundColor = UIColor { trait in
+                trait.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.06)
+            }
             sep.translatesAutoresizingMaskIntoConstraints = false
             row.addSubview(sep)
             NSLayoutConstraint.activate([
                 sep.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
                 sep.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
                 sep.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-                sep.heightAnchor.constraint(equalToConstant: 0.5),
+                sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
             ])
         }
         return row

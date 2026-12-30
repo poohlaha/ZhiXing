@@ -826,23 +826,51 @@ final class MarketService {
             (MarketQuote(id: "em_100_FCHI", code: "FCHI", name: "法国CAC40", shortName: "法国CAC40", kind: .index, region: .commodity, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["法国", "cac", "cac40", "fchi"]),
             (MarketQuote(id: "em_100_KS11", code: "KS11", name: "韩国综合指数", shortName: "韩国KOSPI", kind: .index, region: .kr, price: 0, prevClose: 0, open: 0, high: 0, low: 0, change: 0, changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"), ["韩国", "kospi", "ks11"]),
         ]
+        // 兼容「名称 代码」复合历史关键词（如 "中芯国际 688981"、"Anthropic ANT"、"标普 500 波动率指数 VIX"）
+        let tokens = q.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        let apiQuery: String = {
+            guard tokens.count >= 2 else { return q }
+            // 1. 优先提取 5-6 位纯数字代码（A股/港股/基金）
+            if let numToken = tokens.reversed().first(where: { t in
+                let digits = t.filter(\.isNumber)
+                return digits.count == t.count && (5 ... 6).contains(digits.count)
+            }) {
+                return numToken
+            }
+            // 2. 其次提取末尾英文代码（美股/指数 Ticker，如 SVOL、VIX、VXZ、ANT、NVDA）
+            if let last = tokens.last,
+               last.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "^" || $0 == "-") }),
+               last.contains(where: \.isLetter)
+            {
+                return last
+            }
+            return tokens.first ?? q
+        }()
+
         let lowerQ = q.lowercased()
-        var localMatched = localAll.filter {
-            $0.name.localizedCaseInsensitiveContains(q)
-                || $0.code.localizedCaseInsensitiveContains(q)
-                || $0.shortName.localizedCaseInsensitiveContains(q)
+        let lowerApiQ = apiQuery.lowercased()
+        let matchKeywords = tokens.count >= 2 ? [q, apiQuery] + tokens : [q]
+        var localMatched = localAll.filter { item in
+            matchKeywords.contains { kw in
+                item.name.localizedCaseInsensitiveContains(kw)
+                    || item.code.localizedCaseInsensitiveContains(kw)
+                    || item.shortName.localizedCaseInsensitiveContains(kw)
+            }
         }
         for entry in globalSearchCatalog {
-            let hit = entry.quote.name.localizedCaseInsensitiveContains(q)
-                || entry.quote.code.localizedCaseInsensitiveContains(q)
-                || entry.aliases.contains(where: { $0.contains(lowerQ) || lowerQ.contains($0) })
+            let hit = matchKeywords.contains { kw in
+                let lkw = kw.lowercased()
+                return entry.quote.name.localizedCaseInsensitiveContains(kw)
+                    || entry.quote.code.localizedCaseInsensitiveContains(kw)
+                    || entry.aliases.contains(where: { $0.contains(lkw) || lkw.contains($0) })
+            }
             if hit, !localMatched.contains(where: { $0.id == entry.quote.id || $0.code.caseInsensitiveCompare(entry.quote.code) == .orderedSame }) {
                 localMatched.insert(entry.quote, at: 0)
             }
         }
 
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let encodedLower = q.lowercased().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        guard let encoded = apiQuery.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let encodedLower = lowerApiQ.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
         else {
             completion(localMatched)
             return

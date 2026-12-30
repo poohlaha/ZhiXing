@@ -35,7 +35,7 @@ final class SkinCenterViewController: UIViewController {
 
     // MARK: - 分段切换与三块面板
 
-    private let segmentedControl = UISegmentedControl(items: ["纯色 / 渐变", "精选壁纸", "自定义图片"])
+    private let segmentedControl = ZXCapsuleTabBar(items: ["纯色 / 渐变", "精选壁纸", "自定义图片"])
     private let colorTabContainer = UIView()
     private let wallpaperTabContainer = UIView()
     private let photoTabContainer = UIView()
@@ -207,45 +207,102 @@ final class SkinCenterViewController: UIViewController {
         gearIcon.tintColor = .white
         gearIcon.translatesAutoresizingMaskIntoConstraints = false
 
-        // 真实头像 + 昵称 + 脱敏手机号
+        // 新版「我的」悬浮磨砂个人资料卡片预览（头像 + 昵称/手机号 + 「资料 >」胶囊）
+        let profileCard = UIView()
+        profileCard.layer.cornerRadius = 16
+        profileCard.layer.cornerCurve = .continuous
+        profileCard.clipsToBounds = true
+        profileCard.layer.borderWidth = 0.8
+        profileCard.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        profileCard.translatesAutoresizingMaskIntoConstraints = false
+
+        let profileBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        profileBlur.contentView.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 0.11, green: 0.12, blue: 0.16, alpha: 0.62)
+                : UIColor.white.withAlphaComponent(0.74)
+        }
+        profileBlur.translatesAutoresizingMaskIntoConstraints = false
+        profileCard.addSubview(profileBlur)
+        NSLayoutConstraint.activate([
+            profileBlur.topAnchor.constraint(equalTo: profileCard.topAnchor),
+            profileBlur.leadingAnchor.constraint(equalTo: profileCard.leadingAnchor),
+            profileBlur.trailingAnchor.constraint(equalTo: profileCard.trailingAnchor),
+            profileBlur.bottomAnchor.constraint(equalTo: profileCard.bottomAnchor),
+        ])
+
         let session = AuthSessionManager.shared
         let avatarView = UIImageView(image: session.avatarImage ?? AuthSessionManager.defaultAvatarImage)
         avatarView.contentMode = .scaleAspectFill
-        avatarView.layer.cornerRadius = 12
+        avatarView.layer.cornerRadius = 21
         avatarView.clipsToBounds = true
         avatarView.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = UILabel()
         nameLabel.text = session.displayNickname
-        nameLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        nameLabel.textColor = .white
-        nameLabel.layer.shadowColor = UIColor.black.cgColor
-        nameLabel.layer.shadowOpacity = 0.22
-        nameLabel.layer.shadowRadius = 3
-        nameLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        nameLabel.font = .systemFont(ofSize: 15.5, weight: .bold)
+        nameLabel.textColor = .label
 
         let phoneLabel = UILabel()
         let masked = session.maskedPhoneNumber
-        phoneLabel.text = masked.isEmpty ? "个人效率空间" : masked
-        phoneLabel.font = .systemFont(ofSize: 12)
-        phoneLabel.textColor = UIColor.white.withAlphaComponent(0.84)
+        phoneLabel.text = masked.isEmpty ? "知行 · 个人工作台" : masked
+        phoneLabel.font = .systemFont(ofSize: 11.5)
+        phoneLabel.textColor = .secondaryLabel
 
         let textStack = UIStackView(arrangedSubviews: [nameLabel, phoneLabel])
         textStack.axis = .vertical
-        textStack.spacing = 3
+        textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
+        let pillView = UIView()
+        pillView.backgroundColor = UIColor.label.withAlphaComponent(0.06)
+        pillView.layer.cornerRadius = 11
+        pillView.translatesAutoresizingMaskIntoConstraints = false
+
+        let pillLbl = UILabel()
+        pillLbl.text = "资料"
+        pillLbl.font = .systemFont(ofSize: 11, weight: .medium)
+        pillLbl.textColor = .secondaryLabel
+        pillLbl.translatesAutoresizingMaskIntoConstraints = false
+
         let arrowIcon = UIImageView(
-            image: UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+            image: UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))
         )
-        arrowIcon.tintColor = UIColor.white.withAlphaComponent(0.85)
+        arrowIcon.tintColor = .tertiaryLabel
         arrowIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        pillView.addSubview(pillLbl)
+        pillView.addSubview(arrowIcon)
+        NSLayoutConstraint.activate([
+            pillView.heightAnchor.constraint(equalToConstant: 22),
+            pillLbl.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 8),
+            pillLbl.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
+            arrowIcon.leadingAnchor.constraint(equalTo: pillLbl.trailingAnchor, constant: 3),
+            arrowIcon.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -7),
+            arrowIcon.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
+        ])
+
+        profileCard.addSubview(avatarView)
+        profileCard.addSubview(textStack)
+        profileCard.addSubview(pillView)
+        NSLayoutConstraint.activate([
+            avatarView.leadingAnchor.constraint(equalTo: profileCard.leadingAnchor, constant: 12),
+            avatarView.topAnchor.constraint(equalTo: profileCard.topAnchor, constant: 10),
+            avatarView.bottomAnchor.constraint(equalTo: profileCard.bottomAnchor, constant: -10),
+            avatarView.widthAnchor.constraint(equalToConstant: 42),
+            avatarView.heightAnchor.constraint(equalToConstant: 42),
+
+            textStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            textStack.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: pillView.leadingAnchor, constant: -8),
+
+            pillView.trailingAnchor.constraint(equalTo: profileCard.trailingAnchor, constant: -12),
+            pillView.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
+        ])
 
         headerArea.addSubview(bellIcon)
         headerArea.addSubview(gearIcon)
-        headerArea.addSubview(avatarView)
-        headerArea.addSubview(textStack)
-        headerArea.addSubview(arrowIcon)
+        headerArea.addSubview(profileCard)
 
         // 下方圆角衔接边 + 预览说明行
         previewSheetCapView.backgroundColor = SettingsStyle.cardBackgroundColor
@@ -293,18 +350,10 @@ final class SkinCenterViewController: UIViewController {
             bellDot.widthAnchor.constraint(equalToConstant: 6),
             bellDot.heightAnchor.constraint(equalToConstant: 6),
 
-            avatarView.topAnchor.constraint(equalTo: gearIcon.bottomAnchor, constant: 10),
-            avatarView.leadingAnchor.constraint(equalTo: headerArea.leadingAnchor, constant: 18),
-            avatarView.widthAnchor.constraint(equalToConstant: 50),
-            avatarView.heightAnchor.constraint(equalToConstant: 50),
-            avatarView.bottomAnchor.constraint(equalTo: headerArea.bottomAnchor, constant: -32),
-
-            textStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            textStack.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: arrowIcon.leadingAnchor, constant: -10),
-
-            arrowIcon.trailingAnchor.constraint(equalTo: headerArea.trailingAnchor, constant: -18),
-            arrowIcon.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
+            profileCard.topAnchor.constraint(equalTo: gearIcon.bottomAnchor, constant: 10),
+            profileCard.leadingAnchor.constraint(equalTo: headerArea.leadingAnchor, constant: 14),
+            profileCard.trailingAnchor.constraint(equalTo: headerArea.trailingAnchor, constant: -14),
+            profileCard.bottomAnchor.constraint(equalTo: headerArea.bottomAnchor, constant: -26),
 
             previewSheetCapView.topAnchor.constraint(equalTo: headerArea.bottomAnchor, constant: -16),
             previewSheetCapView.leadingAnchor.constraint(equalTo: previewCardView.leadingAnchor),

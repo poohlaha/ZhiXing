@@ -221,8 +221,9 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     private func setupLayout() {
         AppGlassTheme.ensureBackdrop(in: view)
 
-        // 顶部天蓝渐隐氛围背景（干净无天气动效；开启液态玻璃后自动切换为弥散背景）
+        // 全屏柔和天蓝渐变氛围背景（干净无天气动效，贯通整页）
         skyBackdropView.showsWeatherEffects = false
+        skyBackdropView.isFullPageMode = true
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
 
@@ -249,7 +250,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
             skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
             skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            skyBackdropView.heightAnchor.constraint(equalToConstant: 440),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             pinnedHeaderCoverView.topAnchor.constraint(equalTo: view.topAnchor),
             pinnedHeaderCoverView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -405,12 +406,11 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         row.distribution = .fillEqually
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let items: [(icon: String, title: String, top: UIColor, bottom: UIColor, action: () -> Void)] = [
+        let items: [(icon: String, title: String, tint: UIColor, action: () -> Void)] = [
             (
-                "chart.bar.xaxis",
+                "trophy",
                 "基金排名",
-                UIColor(red: 1.00, green: 0.45, blue: 0.39, alpha: 1),
-                UIColor(red: 0.91, green: 0.27, blue: 0.31, alpha: 1),
+                UIColor(red: 0.90, green: 0.45, blue: 0.22, alpha: 1),
                 { [weak self] in
                     let vc = MarketFundRankingViewController()
                     vc.hidesBottomBarWhenPushed = true
@@ -418,10 +418,9 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
                 }
             ),
             (
-                "square.grid.2x2.fill",
+                "flame",
                 "热门板块",
-                UIColor(red: 0.56, green: 0.49, blue: 0.96, alpha: 1),
-                UIColor(red: 0.37, green: 0.30, blue: 0.80, alpha: 1),
+                UIColor(red: 0.45, green: 0.36, blue: 0.88, alpha: 1),
                 { [weak self] in
                     let vc = MarketFundHotSectorsViewController()
                     vc.hidesBottomBarWhenPushed = true
@@ -429,10 +428,9 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
                 }
             ),
             (
-                "briefcase.fill",
+                "briefcase",
                 "我的持有",
-                UIColor(red: 0.10, green: 0.80, blue: 0.56, alpha: 1),
-                UIColor(red: 0.04, green: 0.59, blue: 0.42, alpha: 1),
+                UIColor(red: 0.12, green: 0.62, blue: 0.50, alpha: 1),
                 { [weak self] in
                     self?.openHoldings()
                 }
@@ -441,14 +439,37 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 
         for item in items {
             let btn = UIControl()
-            let tile = FundGradientIconTileView(systemName: item.icon, topColor: item.top, bottomColor: item.bottom, size: 46)
+
+            let iconHalo = UIView()
+            iconHalo.backgroundColor = item.tint.withAlphaComponent(0.11)
+            iconHalo.layer.cornerRadius = 21
+            iconHalo.layer.borderWidth = 0.5
+            iconHalo.layer.borderColor = item.tint.withAlphaComponent(0.22).cgColor
+            iconHalo.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                iconHalo.widthAnchor.constraint(equalToConstant: 42),
+                iconHalo.heightAnchor.constraint(equalToConstant: 42),
+            ])
+
+            let iv = UIImageView()
+            let cfg = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+            iv.image = UIImage(systemName: item.icon, withConfiguration: cfg)
+            iv.tintColor = item.tint
+            iv.contentMode = .scaleAspectFit
+            iv.translatesAutoresizingMaskIntoConstraints = false
+            iconHalo.addSubview(iv)
+            NSLayoutConstraint.activate([
+                iv.centerXAnchor.constraint(equalTo: iconHalo.centerXAnchor),
+                iv.centerYAnchor.constraint(equalTo: iconHalo.centerYAnchor),
+            ])
+
             let lbl = UILabel()
             lbl.text = item.title
             lbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
             lbl.textColor = .label
             lbl.textAlignment = .center
 
-            let col = UIStackView(arrangedSubviews: [tile, lbl])
+            let col = UIStackView(arrangedSubviews: [iconHalo, lbl])
             col.axis = .vertical
             col.alignment = .center
             col.spacing = 7
@@ -837,73 +858,30 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 // MARK: - 基金首页上滑渐变底板（对齐股票首页 MarketScrolledHeaderCoverView）
 
 private final class MarketFundScrolledHeaderCoverView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-    private let blurView = UIVisualEffectView(effect: nil)
+    private let skyClip = MarketSkyHeaderBackdropView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        blurView.isUserInteractionEnabled = false
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        clipsToBounds = true
+
+        skyClip.showsWeatherEffects = false
+        skyClip.isFullPageMode = true
+        skyClip.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(skyClip)
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            skyClip.topAnchor.constraint(equalTo: topAnchor),
+            skyClip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            skyClip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            skyClip.heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height),
         ])
-        if let grad = layer as? CAGradientLayer {
-            grad.startPoint = CGPoint(x: 0.5, y: 0.0)
-            grad.endPoint = CGPoint(x: 0.5, y: 1.0)
-            grad.locations = [0.0, 0.55, 1.0]
-        }
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshAppearance), name: AppGlassTheme.didChangeNotification, object: nil)
-        updateColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        updateColors()
-    }
-
     @objc func refreshAppearance() {
-        updateColors()
-    }
-
-    private func updateColors() {
-        guard let grad = layer as? CAGradientLayer else { return }
-        if AppGlassTheme.isEnabled {
-            blurView.isHidden = false
-            blurView.effect = AppGlassTheme.blurEffect(level: .elevated)
-            let tint = traitCollection.userInterfaceStyle == .dark
-                ? UIColor(red: 0.055, green: 0.075, blue: 0.13, alpha: 0.58)
-                : UIColor.white.withAlphaComponent(0.52)
-            grad.colors = [tint.cgColor, tint.withAlphaComponent(0.32).cgColor, UIColor.clear.cgColor]
-            return
-        }
-        blurView.isHidden = true
-        if traitCollection.userInterfaceStyle == .dark {
-            let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
-            let bg = FundSurfaceTheme.pageBackground.resolvedColor(with: traitCollection)
-            grad.colors = [
-                navy.withAlphaComponent(0.45).cgColor,
-                bg.withAlphaComponent(0.96).cgColor,
-                bg.cgColor,
-            ]
-        } else {
-            grad.colors = [
-                UIColor(red: 0.85, green: 0.93, blue: 1.00, alpha: 1.0).cgColor,
-                UIColor(red: 0.935, green: 0.972, blue: 1.00, alpha: 1.0).cgColor,
-                UIColor.white.cgColor,
-            ]
-        }
+        skyClip.setNeedsLayout()
     }
 }
 

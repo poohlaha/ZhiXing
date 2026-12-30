@@ -53,13 +53,9 @@ final class MyTodosViewController: UIViewController {
     private let expandToggleButton = UIButton(type: .system)
     private let calendarGridStackView = UIStackView()
 
-    // MARK: - 分段筛选
+    // MARK: - 分段筛选（独立圆角胶囊 Tab，对齐股票首页风格）
 
-    private let filterBarContainer = UIView()
-    private let filterIndicatorView = UIView()
-    private var filterButtons: [UIButton] = []
-    private var filterIndicatorLeading: NSLayoutConstraint?
-    private let filterTitles = ["全部", "未完成", "已完成"]
+    private let filterTabBar = ZXCapsuleTabBar(items: ["全部", "未完成", "已完成"])
 
     // MARK: - 空状态
 
@@ -492,71 +488,17 @@ final class MyTodosViewController: UIViewController {
     }
 
     private func setupFilterSegment() {
-        filterBarContainer.backgroundColor = AppTheme.primaryColor.withAlphaComponent(0.08)
-        filterBarContainer.layer.cornerRadius = 12
-        filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
-        filterBarContainer.heightAnchor.constraint(equalToConstant: 40).isActive = true
-
-        filterIndicatorView.backgroundColor = .white
-        filterIndicatorView.layer.cornerRadius = 9
-        filterIndicatorView.layer.shadowColor = AppTheme.primaryColor.cgColor
-        filterIndicatorView.layer.shadowOpacity = 0.10
-        filterIndicatorView.layer.shadowRadius = 4
-        filterIndicatorView.layer.shadowOffset = CGSize(width: 0, height: 1)
-        filterIndicatorView.translatesAutoresizingMaskIntoConstraints = false
-        filterBarContainer.addSubview(filterIndicatorView)
-
-        let btnStack = UIStackView()
-        btnStack.axis = .horizontal
-        btnStack.distribution = .fillEqually
-        btnStack.translatesAutoresizingMaskIntoConstraints = false
-        filterButtons = filterTitles.enumerated().map { idx, title in
-            let btn = UIButton(type: .system)
-            btn.tag = idx
-            btn.setTitle(title, for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
-            btn.addTarget(self, action: #selector(filterTabTapped(_:)), for: .touchUpInside)
-            return btn
+        filterTabBar.translatesAutoresizingMaskIntoConstraints = false
+        filterTabBar.onSelectionChanged = { [weak self] idx in
+            guard let self, let filter = HomeTodoFilter(rawValue: idx) else { return }
+            self.currentFilter = filter
+            self.reloadAllData()
         }
-        filterButtons.forEach { btnStack.addArrangedSubview($0) }
-        filterBarContainer.addSubview(btnStack)
-
-        let leading = filterIndicatorView.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor, constant: 3)
-        filterIndicatorLeading = leading
-        NSLayoutConstraint.activate([
-            filterIndicatorView.topAnchor.constraint(equalTo: filterBarContainer.topAnchor, constant: 3),
-            filterIndicatorView.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor, constant: -3),
-            leading,
-            filterIndicatorView.widthAnchor.constraint(equalTo: filterBarContainer.widthAnchor, multiplier: 1.0 / 3.0, constant: -2),
-
-            btnStack.topAnchor.constraint(equalTo: filterBarContainer.topAnchor),
-            btnStack.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor),
-            btnStack.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor, constant: 3),
-            btnStack.trailingAnchor.constraint(equalTo: filterBarContainer.trailingAnchor, constant: -3),
-        ])
-
-        headerStackView.addArrangedSubview(filterBarContainer)
+        headerStackView.addArrangedSubview(filterTabBar)
     }
 
     private func updateFilterTabSelection(index: Int, animated: Bool) {
-        for (i, btn) in filterButtons.enumerated() {
-            let active = (i == index)
-            btn.setTitleColor(active ? AppTheme.primaryColor : .secondaryLabel, for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: active ? .semibold : .medium)
-        }
-        let apply = {
-            let totalW = self.filterBarContainer.bounds.width
-            if totalW > 0 {
-                let segW = (totalW - 6) / 3.0
-                self.filterIndicatorLeading?.constant = 3 + segW * CGFloat(index)
-                self.filterBarContainer.layoutIfNeeded()
-            }
-        }
-        if animated {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut], animations: apply)
-        } else {
-            DispatchQueue.main.async(execute: apply)
-        }
+        filterTabBar.select(index: index, animated: animated, notify: false)
     }
 
     private func setupEmptyStateView() {

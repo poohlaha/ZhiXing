@@ -427,13 +427,16 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
 
         // 5. 市场热点最多 5 张自动轮播卡片（位于总资产与我的持有之间）
         hotspotCarouselView.translatesAutoresizingMaskIntoConstraints = false
+        hotspotCarouselView.setContentHuggingPriority(.required, for: .vertical)
+        hotspotCarouselView.setContentCompressionResistancePriority(.required, for: .vertical)
         hotspotCarouselView.onSelectItem = { [weak self] item in
             self?.handleHotspotTap(item)
         }
         scrollContentView.addSubview(hotspotCarouselView)
 
-        // 6. 持仓主体容器
+        // 6. 持仓主体容器（优先吸收底部剩余视口高度，绝不把上方紫色总资产区拉高）
         setupHoldingsSheet()
+        holdingsSheetView.setContentHuggingPriority(.fittingSizeLevel, for: .vertical)
         scrollContentView.addSubview(holdingsSheetView)
 
         let hsLead = hotspotCarouselView.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 12)
@@ -753,6 +756,12 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
         stack.spacing = 8
         stack.setCustomSpacing(10, after: totalValueLabel)
         stack.setCustomSpacing(16, after: pillsHeroRow)
+        stack.setContentHuggingPriority(.required, for: .vertical)
+        stack.setContentCompressionResistancePriority(.required, for: .vertical)
+        for v in [totalCaptionButton, totalValueLabel, pillsHeroRow, metricsRow] {
+            v.setContentHuggingPriority(.required, for: .vertical)
+            v.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         heroContainer.setContentHuggingPriority(.required, for: .vertical)
@@ -830,7 +839,7 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
         holdingsSheetView.addSubview(holdingsListStack)
 
         let exactBottom = holdingsListStack.bottomAnchor.constraint(equalTo: holdingsSheetView.bottomAnchor, constant: -28)
-        exactBottom.priority = .defaultLow
+        exactBottom.priority = .fittingSizeLevel
 
         NSLayoutConstraint.activate([
             holdingsSheetGlassBacking.topAnchor.constraint(equalTo: holdingsSheetView.topAnchor),

@@ -13,6 +13,8 @@ enum StockDetailMainTab: Int, CaseIterable {
     case oneChart = 2
     case profile = 3
     case holdings = 4
+    case relatedFunds = 5
+    case news = 6
 }
 
 /// 吸顶双行 Tab 栏：
@@ -24,11 +26,14 @@ final class StockDetailStickyTabsView: UIView {
     var onSelectProfileSub: ((Int) -> Void)?
 
     private(set) var isETFMode = false
+    private(set) var isOverseasIndexMode = false
     private(set) var selectedMainTab: StockDetailMainTab = .capital
     private(set) var selectedDynamicSub = 2 // 默认研报（ETF 默认新闻 0）
     private(set) var selectedProfileSub = 0 // 默认基本信息
 
     private var visibleTabs: [StockDetailMainTab] = [.capital, .dynamic, .oneChart, .profile]
+    private let pinnedSkyClipView = UIView()
+    private let pinnedSkyBackdrop = MarketSkyHeaderBackdropView()
     private let mainRowContainer = UIView()
     private let mainRowStack = UIStackView()
     private let activeFolderShape = CAShapeLayer()
@@ -41,11 +46,19 @@ final class StockDetailStickyTabsView: UIView {
     private var subHeightConstraint: NSLayoutConstraint!
     private let bottomSeparator = UIView()
 
-    private static var stripBgColor: UIColor {
-        UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? UIColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1)
-                : UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1) // #F7F8FA
+    private static var stripBgColor: UIColor { .clear }
+
+    private static var activeFolderFillColor: UIColor { .clear }
+
+    func setSkyMood(_ mood: MarketSkyMood) {
+        pinnedSkyBackdrop.setMood(mood)
+    }
+
+    func setPinned(_ pinned: Bool) {
+        let targetAlpha: CGFloat = pinned ? 1.0 : 0.0
+        guard abs(pinnedSkyClipView.alpha - targetAlpha) > 0.01 else { return }
+        UIView.animate(withDuration: 0.16) {
+            self.pinnedSkyClipView.alpha = targetAlpha
         }
     }
 
@@ -59,18 +72,42 @@ final class StockDetailStickyTabsView: UIView {
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     var preferredHeight: CGFloat {
+        if isOverseasIndexMode { return 52 }
         let hasSub = selectedMainTab == .dynamic || (!isETFMode && selectedMainTab == .profile)
         return 52 + (hasSub ? 44 : 0)
     }
 
     private func setupUI() {
-        backgroundColor = Self.stripBgColor
+        backgroundColor = .clear
+
+        // 吸顶时用同步的真实天气天空遮罩（与顶部导航栏无缝衔接，展现云/太阳/雨丝且不透字）
+        pinnedSkyClipView.alpha = 0
+        pinnedSkyClipView.clipsToBounds = true
+        pinnedSkyClipView.isUserInteractionEnabled = false
+        pinnedSkyClipView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pinnedSkyClipView)
+
+        pinnedSkyBackdrop.isFullPageMode = true
+        pinnedSkyBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        pinnedSkyClipView.addSubview(pinnedSkyBackdrop)
+
+        NSLayoutConstraint.activate([
+            pinnedSkyClipView.topAnchor.constraint(equalTo: topAnchor, constant: -160),
+            pinnedSkyClipView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pinnedSkyClipView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pinnedSkyClipView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            pinnedSkyBackdrop.topAnchor.constraint(equalTo: pinnedSkyClipView.topAnchor, constant: 60),
+            pinnedSkyBackdrop.leadingAnchor.constraint(equalTo: pinnedSkyClipView.leadingAnchor),
+            pinnedSkyBackdrop.trailingAnchor.constraint(equalTo: pinnedSkyClipView.trailingAnchor),
+            pinnedSkyBackdrop.heightAnchor.constraint(equalToConstant: 420),
+        ])
 
         mainRowContainer.translatesAutoresizingMaskIntoConstraints = false
         mainRowContainer.backgroundColor = .clear
         addSubview(mainRowContainer)
 
-        activeFolderShape.fillColor = MarketTheme.cardBackground.cgColor
+        activeFolderShape.isHidden = true
         mainRowContainer.layer.addSublayer(activeFolderShape)
 
         mainRowStack.axis = .horizontal
@@ -80,13 +117,13 @@ final class StockDetailStickyTabsView: UIView {
 
         rebuildMainButtons()
 
-        underlineBar.backgroundColor = .label
+        underlineBar.backgroundColor = MarketTheme.primaryColor
         underlineBar.layer.cornerRadius = 1.75
         mainRowContainer.addSubview(underlineBar)
 
-        // 子 Tab 容器（随主 Tab 一起吸顶）
+        // 子 Tab 容器（完全透明融入背景，无白底框）
         subRowContainer.translatesAutoresizingMaskIntoConstraints = false
-        subRowContainer.backgroundColor = MarketTheme.cardBackground
+        subRowContainer.backgroundColor = .clear
         subRowContainer.clipsToBounds = true
         addSubview(subRowContainer)
 
@@ -100,7 +137,12 @@ final class StockDetailStickyTabsView: UIView {
         subStack.translatesAutoresizingMaskIntoConstraints = false
         subScrollView.addSubview(subStack)
 
-        bottomSeparator.backgroundColor = .separator
+        bottomSeparator.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.08)
+                : UIColor.black.withAlphaComponent(0.06)
+        }
+        bottomSeparator.isHidden = true
         bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bottomSeparator)
 
@@ -154,6 +196,7 @@ final class StockDetailStickyTabsView: UIView {
 
     func configureForETF(_ isETF: Bool) {
         isETFMode = isETF
+        isOverseasIndexMode = false
         bottomSeparator.isHidden = isETF
         visibleTabs = isETF ? [.dynamic, .holdings, .profile] : [.capital, .dynamic, .oneChart, .profile]
         if isETF {
@@ -161,6 +204,16 @@ final class StockDetailStickyTabsView: UIView {
         }
         rebuildMainButtons()
         selectMainTab(isETF ? .dynamic : .capital, notify: false)
+    }
+
+    func configureForOverseasIndex(_ enabled: Bool) {
+        isOverseasIndexMode = enabled
+        guard enabled else { return }
+        isETFMode = false
+        bottomSeparator.isHidden = true
+        visibleTabs = [.relatedFunds, .news]
+        rebuildMainButtons()
+        selectMainTab(.relatedFunds, notify: false)
     }
 
     private func rebuildMainButtons() {
@@ -177,10 +230,23 @@ final class StockDetailStickyTabsView: UIView {
 
     func selectMainTab(_ tab: StockDetailMainTab, notify: Bool = true) {
         let resolvedTab = visibleTabs.contains(tab) ? tab : (visibleTabs.first ?? .dynamic)
+        let changed = (selectedMainTab != resolvedTab)
         selectedMainTab = resolvedTab
         updateMainButtonTitles()
         rebuildSubPills()
-        setNeedsLayout()
+        if changed, notify, mainRowContainer.bounds.width > 0 {
+            UIView.animate(
+                withDuration: 0.34,
+                delay: 0,
+                usingSpringWithDamping: 0.78,
+                initialSpringVelocity: 0.6,
+                options: [.curveEaseInOut, .allowUserInteraction]
+            ) {
+                self.updateActiveFolderShape()
+            }
+        } else {
+            setNeedsLayout()
+        }
         if notify {
             onSelectMainTab?(resolvedTab)
         }
@@ -222,6 +288,10 @@ final class StockDetailStickyTabsView: UIView {
                 btn.setAttributedTitle(attr, for: .normal)
             case .profile:
                 btn.setAttributedTitle(NSAttributedString(string: "简况", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
+            case .relatedFunds:
+                btn.setAttributedTitle(NSAttributedString(string: "关联基金", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
+            case .news:
+                btn.setAttributedTitle(NSAttributedString(string: "资讯", attributes: [.font: font, .foregroundColor: textColor]), for: .normal)
             }
         }
     }
@@ -263,8 +333,10 @@ final class StockDetailStickyTabsView: UIView {
         }
         path.close()
 
-        activeFolderShape.fillColor = MarketTheme.cardBackground.cgColor
-        activeFolderShape.path = path.cgPath
+        backgroundColor = .clear
+        activeFolderShape.isHidden = true
+        activeFolderShape.path = nil
+        underlineBar.backgroundColor = MarketTheme.primaryColor
 
         let barW: CGFloat = 24
         underlineBar.frame = CGRect(x: x0 + (tabW - barW) / 2, y: h - 8.5, width: barW, height: 3.5)
@@ -292,7 +364,7 @@ final class StockDetailStickyTabsView: UIView {
                 selectedIdx = selectedProfileSub
                 subHeightConstraint.constant = 44
             }
-        case .capital, .oneChart, .holdings:
+        case .capital, .oneChart, .holdings, .relatedFunds, .news:
             titles = []
             selectedIdx = 0
             subHeightConstraint.constant = 0

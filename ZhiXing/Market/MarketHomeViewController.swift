@@ -396,7 +396,7 @@ final class MarketHomeViewController: UIViewController {
             skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
             skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            skyBackdropView.heightAnchor.constraint(equalToConstant: 440),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             pinnedHeaderCoverView.topAnchor.constraint(equalTo: view.topAnchor),
             pinnedHeaderCoverView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -510,10 +510,14 @@ final class MarketHomeViewController: UIViewController {
         if visible {
             centerLoadingHUD.isHidden = false
             view.bringSubviewToFront(centerLoadingHUD)
-            UIView.animate(withDuration: 0.15) { self.centerLoadingHUD.alpha = 1 }
+            UIView.animate(withDuration: 0.15) {
+                self.centerLoadingHUD.alpha = 1
+                self.scrollView.alpha = 0
+            }
         } else {
             UIView.animate(withDuration: 0.22) {
                 self.centerLoadingHUD.alpha = 0
+                self.scrollView.alpha = 1
             } completion: { _ in
                 self.centerLoadingHUD.isHidden = true
             }
@@ -917,7 +921,9 @@ final class MarketHomeViewController: UIViewController {
     private func renderAll() {
         let isStock = topMode == .stock
         skyBackdropView.isHidden = false
+        skyBackdropView.isFullPageMode = true
         skyBackdropView.showsWeatherEffects = isStock
+        pinnedHeaderCoverView.syncSky(mood: skyBackdropView.mood, isFullPage: true, showsWeatherEffects: isStock)
         regionPillsBar.isHidden = !isStock
         regionPillsBarHeightConstraint?.constant = isStock ? 44 : 0
         contentStack.viewWithTag(7701)?.isHidden = !isStock
@@ -950,7 +956,9 @@ final class MarketHomeViewController: UIViewController {
         }
         let firstIdx = (indicesByRegion[selectedRegion.key] ?? []).first
         let mood = resolveCurrentSkyMood()
+        MarketSkyHeaderBackdropView.currentStockMood = mood
         skyBackdropView.setMood(mood)
+        pinnedHeaderCoverView.syncSky(mood: mood, isFullPage: true, showsWeatherEffects: true)
 
         let rawStatus = firstIdx?.statusText ?? "已收盘"
         if selectedRegion == .global {
@@ -1016,10 +1024,10 @@ final class MarketHomeViewController: UIViewController {
     /// 美股 / 全球指数条末尾「自定义」卡片（点击进入自定义添加、删除与排序管理）
     private func makeCustomAddCard(for region: StockRegionTab, isGrid: Bool = false) -> UIView {
         let card = UIControl()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
         card.layer.cornerRadius = 12
         card.layer.borderWidth = 0.5
-        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
         if isGrid {
             card.heightAnchor.constraint(equalToConstant: 112).isActive = true
@@ -1114,8 +1122,10 @@ final class MarketHomeViewController: UIViewController {
 
     private func makeSparkIndexCard(_ q: MarketQuote, isGrid: Bool) -> UIView {
         let card = UIControl()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
         card.layer.cornerRadius = 14
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
         if isGrid {
@@ -1559,8 +1569,10 @@ final class MarketHomeViewController: UIViewController {
 
     private func makeFloatingOverviewCard() -> UIControl {
         let ctrl = UIControl()
-        ctrl.backgroundColor = MarketTheme.cardBackground
+        ctrl.backgroundColor = StockDetailUI.translucentCardBg
         ctrl.layer.cornerRadius = 14
+        ctrl.layer.borderWidth = 0.5
+        ctrl.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         return ctrl
     }
 
@@ -3265,15 +3277,11 @@ final class MarketHomeViewController: UIViewController {
 
     private func makeCard() -> UIView {
         let v = UIView()
-        v.backgroundColor = MarketTheme.cardBackground
+        v.backgroundColor = StockDetailUI.translucentCardBg
         v.layer.cornerRadius = 16
+        v.layer.borderWidth = 0.5
+        v.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         v.clipsToBounds = true
-        v.zx_configureGlassSurface(
-            cornerRadius: 16,
-            level: .regular,
-            solidBackground: MarketTheme.cardBackground,
-            showsShadow: false
-        )
         return v
     }
 
@@ -3549,73 +3557,35 @@ final class MarketDotsRefreshHeaderView: UIView {
 // MARK: - 上滑吸顶一体清透渐变底板（贯穿状态栏 + 导航栏 + 胶囊栏）
 
 private final class MarketScrolledHeaderCoverView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-    private let blurView = UIVisualEffectView(effect: nil)
+    private let skyClip = MarketSkyHeaderBackdropView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        blurView.isUserInteractionEnabled = false
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        clipsToBounds = true
+
+        skyClip.isFullPageMode = true
+        skyClip.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(skyClip)
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            skyClip.topAnchor.constraint(equalTo: topAnchor),
+            skyClip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            skyClip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            skyClip.heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height),
         ])
-        if let grad = layer as? CAGradientLayer {
-            grad.startPoint = CGPoint(x: 0.5, y: 0.0)
-            grad.endPoint = CGPoint(x: 0.5, y: 1.0)
-            grad.locations = [0.0, 0.55, 1.0]
-        }
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshAppearance), name: AppGlassTheme.didChangeNotification, object: nil)
-        updateColors()
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        updateColors()
+    func syncSky(mood: MarketSkyMood, isFullPage: Bool, showsWeatherEffects: Bool) {
+        skyClip.isFullPageMode = isFullPage
+        skyClip.showsWeatherEffects = showsWeatherEffects
+        skyClip.setMood(mood)
     }
 
     @objc func refreshAppearance() {
-        updateColors()
-    }
-
-    private func updateColors() {
-        guard let grad = layer as? CAGradientLayer else { return }
-        if AppGlassTheme.isEnabled {
-            blurView.isHidden = false
-            blurView.effect = AppGlassTheme.blurEffect(level: .elevated)
-            let tint = traitCollection.userInterfaceStyle == .dark
-                ? UIColor(red: 0.055, green: 0.075, blue: 0.13, alpha: 0.58)
-                : UIColor.white.withAlphaComponent(0.52)
-            grad.colors = [tint.cgColor, tint.withAlphaComponent(0.32).cgColor, UIColor.clear.cgColor]
-            return
-        }
-        blurView.isHidden = true
-        if traitCollection.userInterfaceStyle == .dark {
-            let navy = UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 1.0)
-            let bg = UIColor.systemGroupedBackground.resolvedColor(with: traitCollection)
-            grad.colors = [
-                navy.withAlphaComponent(0.45).cgColor,
-                bg.withAlphaComponent(0.96).cgColor,
-                bg.cgColor,
-            ]
-        } else {
-            grad.colors = [
-                UIColor(red: 0.85, green: 0.93, blue: 1.00, alpha: 1.0).cgColor,
-                UIColor(red: 0.935, green: 0.972, blue: 1.00, alpha: 1.0).cgColor,
-                UIColor.white.cgColor,
-            ]
-        }
+        skyClip.setNeedsLayout()
     }
 }
 

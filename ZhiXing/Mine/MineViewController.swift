@@ -69,6 +69,7 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
     private let intensitySeparator = UIView()
     private var intensityPillsView: FundSegmentedPillsView!
     private var skinRow: SettingsRowView!
+    private var marketBackdropRow: SettingsRowView!
     private var themeColorRow: SettingsRowView!
     private var darkModeRow: SettingsRowView!
     private var fontSizeRow: SettingsRowView!
@@ -137,10 +138,12 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
         nc.addObserver(self, selector: #selector(handleGlassOrThemeChanged), name: AppTheme.didChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(updateFontSizeRowStatus), name: AppFontManager.didChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(updateMonitorRowStatus), name: FloatingMonitorStore.didChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(updateMarketBackdropRowStatus), name: MarketBackdropStyleStore.didChangeNotification, object: nil)
     }
 
     private func refreshAllStates() {
         updateHeaderSkin()
+        updateMarketBackdropRowStatus()
         updateProfileInfo()
         updateTodoBadge()
         updateMessageUnreadDot()
@@ -780,6 +783,11 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
         skinRow.onTap = { [weak self] in self?.openSkinCenter() }
         quickSettingsCard.addRow(skinRow)
 
+        // 2.5 行情背景（商品、基金、股票/基金自选等页面背景风格）
+        marketBackdropRow = SettingsRowView(title: "行情背景", icon: "cloud.sun")
+        marketBackdropRow.onTap = { [weak self] in self?.openMarketBackdropPicker() }
+        quickSettingsCard.addRow(marketBackdropRow)
+
         // 3. 主题配色
         themeColorRow = SettingsRowView(title: "主题配色", icon: "swatchpalette")
         themeColorRow.onTap = { [weak self] in self?.openThemeColor() }
@@ -816,6 +824,10 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
         headerSkinBackdropView.apply(skin: skin)
         skinRow?.setRightText(skin.id == MineHeaderSkin.default.id ? "跟随主题" : skin.name)
         updateSkinQuickPillsVisual()
+    }
+
+    @objc private func updateMarketBackdropRowStatus() {
+        marketBackdropRow?.setRightText(MarketBackdropStyleStore.shared.currentStyle.displayName)
     }
 
     @objc private func updateProfileInfo() {
@@ -965,6 +977,16 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
         pushWithNavigationBar(SkinCenterViewController())
     }
 
+    @objc private func openMarketBackdropPicker() {
+        let sheet = MarketCalmBackdropPickerSheet()
+        if let presentation = sheet.sheetPresentationController {
+            presentation.detents = [.medium()]
+            presentation.prefersGrabberVisible = true
+            presentation.preferredCornerRadius = 24
+        }
+        present(sheet, animated: true)
+    }
+
     @objc private func openThemeColor() {
         pushWithNavigationBar(ThemeColorSettingsViewController())
     }
@@ -1027,5 +1049,167 @@ final class MineViewController: UIViewController, UIScrollViewDelegate {
         }
 
         present(scannerVC, animated: true)
+    }
+}
+
+// MARK: - 行情页面柔和背景预设选择器（商品 / 基金 / 股票自选 / 基金自选）
+
+private final class MarketCalmBackdropPickerSheet: UIViewController {
+    private let listStack = UIStackView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = AppGlassTheme.isEnabled
+            ? AppGlassTheme.pageBackgroundColor
+            : SettingsStyle.pageBackgroundColor
+
+        let titleLbl = UILabel()
+        titleLbl.text = "行情背景风格"
+        titleLbl.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLbl.textColor = .label
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let subLbl = UILabel()
+        subLbl.text = "适用于商品、基金、股票自选与基金自选页面，自动适配浅色、深色与玻璃模式"
+        subLbl.font = .systemFont(ofSize: 12.5)
+        subLbl.textColor = .secondaryLabel
+        subLbl.numberOfLines = 0
+        subLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        listStack.axis = .vertical
+        listStack.spacing = 10
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(titleLbl)
+        view.addSubview(subLbl)
+        view.addSubview(listStack)
+
+        NSLayoutConstraint.activate([
+            titleLbl.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            titleLbl.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            titleLbl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+
+            subLbl.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 6),
+            subLbl.leadingAnchor.constraint(equalTo: titleLbl.leadingAnchor),
+            subLbl.trailingAnchor.constraint(equalTo: titleLbl.trailingAnchor),
+
+            listStack.topAnchor.constraint(equalTo: subLbl.bottomAnchor, constant: 16),
+            listStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            listStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+        ])
+
+        renderOptions()
+    }
+
+    private func renderOptions() {
+        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let selected = MarketBackdropStyleStore.shared.currentStyle
+        let isDark = traitCollection.userInterfaceStyle == .dark
+
+        for style in MarketCalmBackdropStyle.allCases {
+            let isOn = style == selected
+            let row = UIControl()
+            row.backgroundColor = isOn
+                ? AppTheme.primaryColor.withAlphaComponent(isDark ? 0.20 : 0.10)
+                : SettingsStyle.cardBackgroundColor
+            row.layer.cornerRadius = 14
+            row.layer.borderWidth = isOn ? 1.2 : 0.5
+            row.layer.borderColor = (isOn
+                ? AppTheme.primaryColor.withAlphaComponent(0.65)
+                : UIColor.separator.withAlphaComponent(0.22)).cgColor
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 58).isActive = true
+
+            let swatch = SwatchGradientPreviewView(style: style)
+            swatch.layer.cornerRadius = 10
+            swatch.clipsToBounds = true
+            swatch.layer.borderWidth = 0.5
+            swatch.layer.borderColor = UIColor.label.withAlphaComponent(0.12).cgColor
+            swatch.isUserInteractionEnabled = false
+            swatch.translatesAutoresizingMaskIntoConstraints = false
+
+            let nameLbl = UILabel()
+            nameLbl.text = style.displayName
+            nameLbl.font = .systemFont(ofSize: 15, weight: .semibold)
+            nameLbl.textColor = .label
+
+            let descLbl = UILabel()
+            descLbl.text = style.subtitle
+            descLbl.font = .systemFont(ofSize: 12)
+            descLbl.textColor = .secondaryLabel
+
+            let textStack = UIStackView(arrangedSubviews: [nameLbl, descLbl])
+            textStack.axis = .vertical
+            textStack.spacing = 2
+            textStack.isUserInteractionEnabled = false
+            textStack.translatesAutoresizingMaskIntoConstraints = false
+
+            let checkIv = UIImageView(image: UIImage(
+                systemName: isOn ? "checkmark.circle.fill" : "circle",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+            ))
+            checkIv.tintColor = isOn ? AppTheme.primaryColor : .tertiaryLabel
+            checkIv.isUserInteractionEnabled = false
+            checkIv.translatesAutoresizingMaskIntoConstraints = false
+
+            row.addSubview(swatch)
+            row.addSubview(textStack)
+            row.addSubview(checkIv)
+
+            NSLayoutConstraint.activate([
+                swatch.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+                swatch.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                swatch.widthAnchor.constraint(equalToConstant: 36),
+                swatch.heightAnchor.constraint(equalToConstant: 36),
+
+                textStack.leadingAnchor.constraint(equalTo: swatch.trailingAnchor, constant: 12),
+                textStack.trailingAnchor.constraint(lessThanOrEqualTo: checkIv.leadingAnchor, constant: -10),
+                textStack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+                checkIv.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                checkIv.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            ])
+
+            row.addAction(UIAction { [weak self] _ in
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                MarketBackdropStyleStore.shared.currentStyle = style
+                self?.renderOptions()
+            }, for: .touchUpInside)
+
+            listStack.addArrangedSubview(row)
+        }
+    }
+}
+
+private final class SwatchGradientPreviewView: UIView {
+    private let grad = CAGradientLayer()
+    private let style: MarketCalmBackdropStyle
+
+    init(style: MarketCalmBackdropStyle) {
+        self.style = style
+        super.init(frame: .zero)
+        grad.startPoint = CGPoint(x: 0.2, y: 0.0)
+        grad.endPoint = CGPoint(x: 0.8, y: 1.0)
+        layer.addSublayer(grad)
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        grad.frame = bounds
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyColors()
+    }
+
+    private func applyColors() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let c = style.gradientColors(isDark: isDark, alphaScale: 1.0)
+        grad.colors = [c.top.cgColor, c.mid.cgColor, c.bottom.cgColor]
     }
 }

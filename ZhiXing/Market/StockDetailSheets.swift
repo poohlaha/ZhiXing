@@ -185,29 +185,30 @@ final class StockQuickMarketPopupView: UIView {
 final class StockPankouDropdownView: UIView {
     var onDismiss: (() -> Void)?
     var onShowInfo: ((String, String) -> Void)?
+    var onCardFrameChanged: ((CGRect) -> Void)?
 
     private let dimView = UIView()
+    private let dimMaskLayer = CAShapeLayer()
     private let cardView = UIView()
     private let gridStack = UIStackView()
 
+    func setMood(_: MarketSkyMood) {}
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.32)
         dimView.translatesAutoresizingMaskIntoConstraints = false
         dimView.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.onDismiss?() })
+        dimMaskLayer.fillRule = .evenOdd
+        dimView.layer.mask = dimMaskLayer
         addSubview(dimView)
 
-        cardView.backgroundColor = MarketTheme.cardBackground
+        // 完全透明，直接透出主页面唯一的真实天气背景，顶部与盘口零接缝浑然一体
+        cardView.backgroundColor = .clear
         cardView.layer.cornerRadius = 18
+        cardView.layer.cornerCurve = .continuous
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.clipsToBounds = true
-        cardView.zx_configureGlassSurface(
-            cornerRadius: 18,
-            maskedCorners: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner],
-            level: .modal,
-            solidBackground: MarketTheme.cardBackground,
-            showsShadow: false
-        )
         cardView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
 
@@ -229,8 +230,24 @@ final class StockPankouDropdownView: UIView {
             gridStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
             gridStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             gridStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-            gridStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -8),
+            gridStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -10),
         ])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let maskPath = UIBezierPath(rect: dimView.bounds)
+        let cardPath = UIBezierPath(
+            roundedRect: cardView.frame,
+            byRoundingCorners: [.bottomLeft, .bottomRight],
+            cornerRadii: CGSize(width: 18, height: 18)
+        )
+        maskPath.append(cardPath)
+        dimMaskLayer.frame = dimView.bounds
+        dimMaskLayer.path = maskPath.cgPath
+        if !isHidden {
+            onCardFrameChanged?(cardView.frame)
+        }
     }
 
     @available(*, unavailable)
@@ -347,7 +364,7 @@ final class StockPankouDropdownView: UIView {
 
         // 底部纯向上收起箭头（无文字）
         let closeBtn = UIButton(type: .system)
-        let upImg = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        let upImg = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium))
         closeBtn.setImage(upImg, for: .normal)
         closeBtn.tintColor = .tertiaryLabel
         closeBtn.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -433,7 +450,10 @@ final class StockInfoModalViewController: UIViewController {
         view.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.dismiss(animated: true) })
 
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.cornerRadius = 14
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.layer.cornerRadius = 20
         card.clipsToBounds = true
         card.zx_configureGlassSurface(
@@ -721,8 +741,10 @@ final class StockAHPremiumDropdownView: UIView {
     var onJumpToPair: (() -> Void)?
     var onChangeYears: ((Int) -> Void)?
     var onShowInfo: (() -> Void)?
+    var onCardFrameChanged: ((CGRect) -> Void)?
 
     private let dimView = UIView()
+    private let dimMaskLayer = CAShapeLayer()
     private let cardView = UIView()
     private let topLeftLbl = UILabel()
     private let topRightLbl = UILabel()
@@ -734,6 +756,8 @@ final class StockAHPremiumDropdownView: UIView {
     private let dateMidLbl = UILabel()
     private let dateRightLbl = UILabel()
     private var selectedYears = 1
+    private var rangeMenuBackdrop: UIControl?
+    private var rangeMenuPopover: UIView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -744,22 +768,19 @@ final class StockAHPremiumDropdownView: UIView {
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func setupUI() {
-        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.32)
         dimView.translatesAutoresizingMaskIntoConstraints = false
         dimView.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.onDismiss?() })
+        dimMaskLayer.fillRule = .evenOdd
+        dimView.layer.mask = dimMaskLayer
         addSubview(dimView)
 
-        cardView.backgroundColor = MarketTheme.cardBackground
+        // 完全透明，直接透出主页面唯一的真实天气背景，顶部与 AH 走势零接缝浑然一体
+        cardView.backgroundColor = .clear
         cardView.layer.cornerRadius = 18
+        cardView.layer.cornerCurve = .continuous
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.clipsToBounds = true
-        cardView.zx_configureGlassSurface(
-            cornerRadius: 18,
-            maskedCorners: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner],
-            level: .modal,
-            solidBackground: MarketTheme.cardBackground,
-            showsShadow: false
-        )
         cardView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardView)
 
@@ -768,19 +789,6 @@ final class StockAHPremiumDropdownView: UIView {
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(stack)
-
-        // 顶部 AH 行（点击左侧可跳转对应港股/A股）
-        topLeftLbl.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        topLeftLbl.isUserInteractionEnabled = true
-        topLeftLbl.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.onJumpToPair?() })
-        topRightLbl.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        let upChev = UIImageView(image: UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)))
-        upChev.tintColor = .secondaryLabel
-        let topRow = UIStackView(arrangedSubviews: [topLeftLbl, UIView(), topRightLbl, upChev])
-        topRow.axis = .horizontal
-        topRow.alignment = .center
-        topRow.spacing = 6
-        stack.addArrangedSubview(topRow)
 
         let titleLbl = UILabel()
         titleLbl.text = "AH 价格相对走势"
@@ -819,8 +827,7 @@ final class StockAHPremiumDropdownView: UIView {
             return out
         }
         rangeBtn.configuration = rCfg
-        rangeBtn.showsMenuAsPrimaryAction = true
-        rangeBtn.menu = makeRangeMenu()
+        rangeBtn.addTarget(self, action: #selector(toggleRangeMenu), for: .touchUpInside)
         legRow.addArrangedSubview(l1)
         legRow.addArrangedSubview(avgLegendLbl)
         legRow.addArrangedSubview(UIView())
@@ -849,7 +856,7 @@ final class StockAHPremiumDropdownView: UIView {
         stack.addArrangedSubview(dateRow)
 
         let closeBtn = UIButton(type: .system)
-        closeBtn.setImage(UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)), for: .normal)
+        closeBtn.setImage(UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)), for: .normal)
         closeBtn.tintColor = .tertiaryLabel
         closeBtn.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
         stack.addArrangedSubview(closeBtn)
@@ -864,28 +871,150 @@ final class StockAHPremiumDropdownView: UIView {
             cardView.leadingAnchor.constraint(equalTo: leadingAnchor),
             cardView.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-            stack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
+            stack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 6),
             stack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -10),
+            stack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -12),
         ])
     }
 
-    private func makeRangeMenu() -> UIMenu {
+    @objc private func toggleRangeMenu() {
+        if rangeMenuPopover != nil {
+            dismissRangeMenu()
+            return
+        }
+        let backdrop = UIControl()
+        backdrop.backgroundColor = .clear
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+        backdrop.addTarget(self, action: #selector(dismissRangeMenu), for: .touchUpInside)
+        addSubview(backdrop)
+        NSLayoutConstraint.activate([
+            backdrop.topAnchor.constraint(equalTo: topAnchor),
+            backdrop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        rangeMenuBackdrop = backdrop
+
+        let pop = UIView()
+        pop.backgroundColor = .clear
+        pop.layer.cornerRadius = 12
+        pop.layer.cornerCurve = .continuous
+        pop.layer.borderWidth = 0.5
+        pop.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        pop.clipsToBounds = true
+        pop.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pop)
+        rangeMenuPopover = pop
+
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        blur.contentView.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 0.11, green: 0.14, blue: 0.21, alpha: 0.55)
+                : UIColor.white.withAlphaComponent(0.68)
+        }
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        pop.addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: pop.topAnchor),
+            blur.leadingAnchor.constraint(equalTo: pop.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: pop.trailingAnchor),
+            blur.bottomAnchor.constraint(equalTo: pop.bottomAnchor),
+        ])
+
+        let rowsStack = UIStackView()
+        rowsStack.axis = .vertical
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+        blur.contentView.addSubview(rowsStack)
+
         let items: [(String, Int)] = [("1年", 1), ("3年", 3), ("5年", 5), ("10年", 10)]
-        return UIMenu(title: "时间区间", children: items.map { title, years in
-            UIAction(title: title, state: selectedYears == years ? .on : .off) { [weak self] _ in
-                guard let self else { return }
-                self.selectedYears = years
-                var updated = self.rangeBtn.configuration
-                updated?.title = title
-                self.rangeBtn.configuration = updated
-                self.avgLegendLbl.text = "● \(title)平均值"
-                self.rangeBtn.menu = self.makeRangeMenu()
-                self.setLoading(true)
-                self.onChangeYears?(years)
+        let hairlineColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.06)
+        }
+        for (i, item) in items.enumerated() {
+            let isOn = item.1 == selectedYears
+            let row = UIControl()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 40).isActive = true
+
+            let lbl = UILabel()
+            lbl.text = item.0
+            lbl.font = .systemFont(ofSize: 13.5, weight: isOn ? .semibold : .regular)
+            lbl.textColor = isOn ? MarketTheme.primaryColor : .label
+            lbl.isUserInteractionEnabled = false
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(lbl)
+
+            let check = UIImageView(image: UIImage(
+                systemName: "checkmark",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+            ))
+            check.tintColor = MarketTheme.primaryColor
+            check.isHidden = !isOn
+            check.isUserInteractionEnabled = false
+            check.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(check)
+
+            NSLayoutConstraint.activate([
+                lbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+                lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                check.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                check.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            ])
+
+            if i < items.count - 1 {
+                let sep = UIView()
+                sep.backgroundColor = hairlineColor
+                sep.isUserInteractionEnabled = false
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(sep)
+                NSLayoutConstraint.activate([
+                    sep.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+                    sep.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
+                    sep.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+                    sep.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+                ])
             }
-        })
+
+            row.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.selectedYears = item.1
+                var updated = self.rangeBtn.configuration
+                updated?.title = item.0
+                self.rangeBtn.configuration = updated
+                self.avgLegendLbl.text = "● \(item.0)平均值"
+                self.dismissRangeMenu()
+                self.setLoading(true)
+                self.onChangeYears?(item.1)
+            }, for: .touchUpInside)
+
+            rowsStack.addArrangedSubview(row)
+        }
+
+        NSLayoutConstraint.activate([
+            rowsStack.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: 2),
+            rowsStack.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor),
+            rowsStack.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor),
+            rowsStack.bottomAnchor.constraint(equalTo: blur.contentView.bottomAnchor, constant: -2),
+
+            pop.topAnchor.constraint(equalTo: rangeBtn.bottomAnchor, constant: 6),
+            pop.trailingAnchor.constraint(equalTo: rangeBtn.trailingAnchor),
+            pop.widthAnchor.constraint(equalToConstant: 112),
+        ])
+
+        pop.alpha = 0
+        pop.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
+            pop.alpha = 1
+            pop.transform = .identity
+        }
+    }
+
+    @objc private func dismissRangeMenu() {
+        rangeMenuBackdrop?.removeFromSuperview()
+        rangeMenuBackdrop = nil
+        rangeMenuPopover?.removeFromSuperview()
+        rangeMenuPopover = nil
     }
 
     func configureHeader(left: NSAttributedString, right: NSAttributedString) {
@@ -916,7 +1045,24 @@ final class StockAHPremiumDropdownView: UIView {
     }
 
     @objc private func handleClose() {
+        dismissRangeMenu()
         onDismiss?()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let maskPath = UIBezierPath(rect: dimView.bounds)
+        let cardPath = UIBezierPath(
+            roundedRect: cardView.frame,
+            byRoundingCorners: [.bottomLeft, .bottomRight],
+            cornerRadii: CGSize(width: 18, height: 18)
+        )
+        maskPath.append(cardPath)
+        dimMaskLayer.frame = dimView.bounds
+        dimMaskLayer.path = maskPath.cgPath
+        if !isHidden {
+            onCardFrameChanged?(cardView.frame)
+        }
     }
 }
 
@@ -1097,6 +1243,7 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
     private var pctYtdLive: Double?
     private var dailyCandles: [MarketCandle] = []
 
+    private let skyBackdropView = MarketSkyHeaderBackdropView()
     private let tabBar = UIStackView()
     private let pankouTabBtn = UIButton(type: .system)
     private let tickTabBtn = UIButton(type: .system)
@@ -1134,6 +1281,23 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         super.viewDidLoad()
         view.backgroundColor = MarketTheme.pageBackground
 
+        // 全屏沉浸式动态天气背景（与主详情页一致）
+        skyBackdropView.isFullPageMode = true
+        skyBackdropView.setMood(MarketSkyMood.mood(forChangePercent: quote.changePercent))
+        skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skyBackdropView)
+        NSLayoutConstraint.activate([
+            skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
+            skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        navigationItem.scrollEdgeAppearance = navAppearance
+        navigationItem.standardAppearance = navAppearance
+
         let titleStack = UIStackView()
         titleStack.axis = .vertical
         titleStack.alignment = .center
@@ -1161,7 +1325,7 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
 
     private func setupTabs() {
         let tabWrap = UIView()
-        tabWrap.backgroundColor = MarketTheme.cardBackground
+        tabWrap.backgroundColor = .clear
         tabWrap.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tabWrap)
 
@@ -1203,7 +1367,7 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func setupPankouView() {
-        pankouScroll.backgroundColor = MarketTheme.pageBackground
+        pankouScroll.backgroundColor = .clear
         pankouScroll.alwaysBounceVertical = true
         pankouScroll.delegate = self
         pankouScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1233,9 +1397,9 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
             pankouDotsHeader.bottomAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.topAnchor),
             pankouDotsHeader.heightAnchor.constraint(equalToConstant: 56),
 
-            pankouStack.topAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.topAnchor),
-            pankouStack.leadingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.leadingAnchor),
-            pankouStack.trailingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.trailingAnchor),
+            pankouStack.topAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.topAnchor, constant: 6),
+            pankouStack.leadingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.leadingAnchor, constant: 12),
+            pankouStack.trailingAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.trailingAnchor, constant: -12),
             pankouStack.bottomAnchor.constraint(equalTo: pankouScroll.contentLayoutGuide.bottomAnchor, constant: -24),
 
             pankouLoadingSpinner.centerXAnchor.constraint(equalTo: pankouScroll.frameLayoutGuide.centerXAnchor),
@@ -1244,7 +1408,7 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func setupTickView() {
-        tickContainer.backgroundColor = MarketTheme.cardBackground
+        tickContainer.backgroundColor = .clear
         tickContainer.isHidden = true
         tickContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tickContainer)
@@ -1263,7 +1427,7 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         }
         tickContainer.addSubview(header)
 
-        tickScroll.backgroundColor = MarketTheme.pageBackground
+        tickScroll.backgroundColor = .clear
         tickScroll.alwaysBounceVertical = true
         tickScroll.delegate = self
         tickScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1273,7 +1437,10 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
         tickScroll.addSubview(tickDotsHeader)
 
         let tickCard = UIView()
-        tickCard.backgroundColor = MarketTheme.cardBackground
+        tickCard.backgroundColor = StockDetailUI.translucentCardBg
+        tickCard.layer.cornerRadius = 14
+        tickCard.layer.borderWidth = 0.5
+        tickCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         tickCard.translatesAutoresizingMaskIntoConstraints = false
         tickScroll.addSubview(tickCard)
 
@@ -1294,8 +1461,8 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
             tickContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             header.topAnchor.constraint(equalTo: tickContainer.topAnchor, constant: 10),
-            header.leadingAnchor.constraint(equalTo: tickContainer.leadingAnchor, constant: 16),
-            header.trailingAnchor.constraint(equalTo: tickContainer.trailingAnchor, constant: -16),
+            header.leadingAnchor.constraint(equalTo: tickContainer.leadingAnchor, constant: 26),
+            header.trailingAnchor.constraint(equalTo: tickContainer.trailingAnchor, constant: -26),
 
             tickScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
             tickScroll.leadingAnchor.constraint(equalTo: tickContainer.leadingAnchor),
@@ -1308,10 +1475,10 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
             tickDotsHeader.heightAnchor.constraint(equalToConstant: 56),
 
             tickCard.topAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.topAnchor),
-            tickCard.leadingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.leadingAnchor),
-            tickCard.trailingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.trailingAnchor),
-            tickCard.bottomAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.bottomAnchor),
-            tickCard.heightAnchor.constraint(greaterThanOrEqualTo: tickScroll.frameLayoutGuide.heightAnchor),
+            tickCard.leadingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.leadingAnchor, constant: 12),
+            tickCard.trailingAnchor.constraint(equalTo: tickScroll.frameLayoutGuide.trailingAnchor, constant: -12),
+            tickCard.bottomAnchor.constraint(equalTo: tickScroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            tickCard.heightAnchor.constraint(greaterThanOrEqualTo: tickScroll.frameLayoutGuide.heightAnchor, constant: -20),
 
             tickStack.topAnchor.constraint(equalTo: tickCard.topAnchor, constant: 10),
             tickStack.leadingAnchor.constraint(equalTo: tickCard.leadingAnchor, constant: 16),
@@ -1386,7 +1553,10 @@ final class CNIndexMoreDetailViewController: UIViewController, UIScrollViewDeleg
 
     private func makeSectionCard(_ rows: [UIView]) -> UIView {
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.cornerRadius = 14
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         let s = UIStackView(arrangedSubviews: rows)
         s.axis = .vertical
         s.spacing = 12

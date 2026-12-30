@@ -34,7 +34,7 @@ final class MarketSectorDetailViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = sector.name
-        view.backgroundColor = FundSurfaceTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self, mood: MarketSkyMood.mood(forChangePercent: sector.changePercent))
 
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = true
@@ -320,7 +320,7 @@ private final class SentimentGaugeView: UIView {
 
 final class MarketSentimentViewController: UIViewController {
     private let details = MarketService.shared.sentimentDetails()
-    private let segment = UISegmentedControl(items: ["短线情绪", "中长线恐贪", "股吧情绪"])
+    private let segment = ZXCapsuleTabBar(items: ["短线情绪", "中长线恐贪", "股吧情绪"])
     private let gaugeView = SentimentGaugeView()
     private let scoreLbl = UILabel()
     private let tagLbl = UILabel()
@@ -331,7 +331,7 @@ final class MarketSentimentViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "市场情绪"
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         segment.selectedSegmentIndex = 0
         segment.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
@@ -339,7 +339,9 @@ final class MarketSentimentViewController: UIViewController {
         view.addSubview(segment)
 
         let gaugeCard = UIView()
-        gaugeCard.backgroundColor = MarketTheme.cardBackground
+        gaugeCard.backgroundColor = StockDetailUI.translucentCardBg
+        gaugeCard.layer.borderWidth = 0.5
+        gaugeCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         gaugeCard.layer.cornerRadius = 16
         gaugeCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(gaugeCard)
@@ -538,9 +540,9 @@ final class MarketCapitalFlowViewController: UIViewController {
     private let markets = ["沪深", "上证", "深证", "创业板", "科创板", "北交所"]
     private let heatCats = ["行业", "概念", "风格", "地域"]
 
-    private let marketSeg = UISegmentedControl()
-    private let modeSeg = UISegmentedControl(items: ["实时主力净流入", "历史主力净流入"])
-    private let heatSeg = UISegmentedControl()
+    private let marketSeg = ZXCapsuleTabBar()
+    private let modeSeg = ZXCapsuleTabBar(items: ["实时主力净流入", "历史主力净流入"])
+    private let heatSeg = ZXCapsuleTabBar()
 
     private let liveCard = UIView()
     private let historyCard = UIView()
@@ -549,7 +551,7 @@ final class MarketCapitalFlowViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "大盘主力资金流向"
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         for (i, m) in markets.enumerated() { marketSeg.insertSegment(withTitle: m, at: i, animated: false) }
         marketSeg.selectedSegmentIndex = 0
@@ -604,7 +606,9 @@ final class MarketCapitalFlowViewController: UIViewController {
     }
 
     private func buildLiveCard() {
-        liveCard.backgroundColor = MarketTheme.cardBackground
+        liveCard.backgroundColor = StockDetailUI.translucentCardBg
+        liveCard.layer.borderWidth = 0.5
+        liveCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         liveCard.layer.cornerRadius = 15
 
         let chart = CapitalDualLineView()
@@ -643,7 +647,9 @@ final class MarketCapitalFlowViewController: UIViewController {
     }
 
     private func buildHistoryCard() {
-        historyCard.backgroundColor = MarketTheme.cardBackground
+        historyCard.backgroundColor = StockDetailUI.translucentCardBg
+        historyCard.layer.borderWidth = 0.5
+        historyCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         historyCard.layer.cornerRadius = 15
 
         let bars = MarketService.shared.capitalHistoryBars()
@@ -808,7 +814,7 @@ final class MarketSectorCapitalViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "\(tile.name)-资金流向"
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self, mood: MarketSkyMood.mood(forChangePercent: tile.changePct))
 
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -913,7 +919,9 @@ final class MarketSectorCapitalViewController: UIViewController {
 
     private func makeCard() -> UIView {
         let v = UIView()
-        v.backgroundColor = MarketTheme.cardBackground
+        v.backgroundColor = StockDetailUI.translucentCardBg
+        v.layer.borderWidth = 0.5
+        v.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         v.layer.cornerRadius = 15
         v.clipsToBounds = true
         v.zx_configureGlassSurface(
@@ -964,7 +972,7 @@ final class MarketLimitUpViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "昨日涨停表现"
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -989,7 +997,9 @@ final class MarketLimitUpViewController: UIViewController {
 
         // 顶部3列汇总（点击 61 跳涨停排行，点击 12 跳跌停排行）
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.layer.cornerRadius = 15
 
         let upBtn = UIButton(type: .system)
@@ -1047,7 +1057,9 @@ final class MarketLimitUpViewController: UIViewController {
         stack.addArrangedSubview(secTitle)
 
         let listCard = UIView()
-        listCard.backgroundColor = MarketTheme.cardBackground
+        listCard.backgroundColor = StockDetailUI.translucentCardBg
+        listCard.layer.borderWidth = 0.5
+        listCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         listCard.layer.cornerRadius = 15
         listCard.clipsToBounds = true
         let listStack = UIStackView()
@@ -1090,7 +1102,7 @@ final class MarketLimitUpViewController: UIViewController {
 }
 
 final class MarketLimitRankViewController: UIViewController {
-    private let segment = UISegmentedControl(items: ["今日涨停 (61)", "今日跌停 (12)"])
+    private let segment = ZXCapsuleTabBar(items: ["今日涨停 (61)", "今日跌停 (12)"])
     private let listCard = UIView()
     private let listStack = UIStackView()
 
@@ -1104,7 +1116,7 @@ final class MarketLimitRankViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = MarketTheme.pageBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         segment.addTarget(self, action: #selector(renderList), for: .valueChanged)
         segment.translatesAutoresizingMaskIntoConstraints = false
@@ -1114,7 +1126,9 @@ final class MarketLimitRankViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
 
-        listCard.backgroundColor = MarketTheme.cardBackground
+        listCard.backgroundColor = StockDetailUI.translucentCardBg
+        listCard.layer.borderWidth = 0.5
+        listCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         listCard.layer.cornerRadius = 15
         listCard.clipsToBounds = true
         listCard.translatesAutoresizingMaskIntoConstraints = false
@@ -1216,7 +1230,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "板块排行"
-        view.backgroundColor = .systemBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
         setupUI()
         loadData()
     }
@@ -1255,7 +1269,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
 
         // 2. 吸顶表头行（左侧固定「名称」 + 右侧可横滑排序列头）
         let headerBar = UIView()
-        headerBar.backgroundColor = .systemBackground
+        headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
 
@@ -1301,7 +1315,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
         tableView.delegate = self
         tableView.rowHeight = 60
         tableView.separatorStyle = .none
-        tableView.backgroundColor = .systemBackground
+        tableView.backgroundColor = .clear
         tableView.register(SectorRankRowCell.self, forCellReuseIdentifier: SectorRankRowCell.reuseID)
         tableView.translatesAutoresizingMaskIntoConstraints = false
         refreshCtrl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
@@ -1561,9 +1575,9 @@ private final class SectorRankRowCell: UITableViewCell, UIScrollViewDelegate {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        backgroundColor = .systemBackground
+        backgroundColor = .clear
 
-        leftContainer.backgroundColor = .systemBackground
+        leftContainer.backgroundColor = .clear
         leftContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(leftContainer)
 
@@ -1925,11 +1939,7 @@ final class MarketMovementDetailViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "大盘异动"
-        view.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? .systemGroupedBackground
-                : UIColor(red: 0.965, green: 0.969, blue: 0.976, alpha: 1)
-        }
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         scrollView.showsVerticalScrollIndicator = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -1998,9 +2008,13 @@ final class MarketMovementDetailViewController: UIViewController {
     private func renderAll() {
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        // 1. 顶部白底异动标注分时图卡片
+        // 1. 顶部异动标注分时图卡片
         let chartCard = UIView()
-        chartCard.backgroundColor = MarketTheme.cardBackground
+        chartCard.backgroundColor = StockDetailUI.translucentCardBg
+        chartCard.layer.cornerRadius = 14
+        chartCard.layer.borderWidth = 0.5
+        chartCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        chartCard.clipsToBounds = true
         let chart = MarketMovementChartView()
         chart.shCloses = shCloses
         chart.shPrevClose = shQuote?.prevClose ?? (shCloses.first ?? 0)
@@ -2017,9 +2031,13 @@ final class MarketMovementDetailViewController: UIViewController {
         ])
         contentStack.addArrangedSubview(chartCard)
 
-        // 2. 时间轴异动快讯白卡
+        // 2. 时间轴异动快讯卡
         let timelineCard = UIView()
-        timelineCard.backgroundColor = MarketTheme.cardBackground
+        timelineCard.backgroundColor = StockDetailUI.translucentCardBg
+        timelineCard.layer.cornerRadius = 14
+        timelineCard.layer.borderWidth = 0.5
+        timelineCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        timelineCard.clipsToBounds = true
         let listStack = UIStackView()
         listStack.axis = .vertical
         listStack.spacing = 0
@@ -2277,7 +2295,7 @@ final class MarketHKRankingViewController: UIViewController, UITableViewDataSour
         case 3: title = "港股通"
         default: title = "港股涨跌幅排名"
         }
-        view.backgroundColor = .systemBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
         setupUI()
         loadData()
     }
@@ -2289,7 +2307,7 @@ final class MarketHKRankingViewController: UIViewController, UITableViewDataSour
 
     private func setupUI() {
         let headerBar = UIView()
-        headerBar.backgroundColor = .systemBackground
+        headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
 
@@ -2333,7 +2351,7 @@ final class MarketHKRankingViewController: UIViewController, UITableViewDataSour
         tableView.delegate = self
         tableView.rowHeight = 62
         tableView.separatorStyle = .none
-        tableView.backgroundColor = .systemBackground
+        tableView.backgroundColor = .clear
         tableView.register(HKRankRowCell.self, forCellReuseIdentifier: HKRankRowCell.reuseID)
         tableView.translatesAutoresizingMaskIntoConstraints = false
         refreshCtrl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -2435,7 +2453,7 @@ private final class HKRankRowCell: UITableViewCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        backgroundColor = .systemBackground
+        backgroundColor = .clear
 
         nameLbl.font = .systemFont(ofSize: 15.5, weight: .medium)
         nameLbl.textColor = .label
@@ -2616,7 +2634,7 @@ final class MarketCNRankingViewController: UIViewController, UITableViewDataSour
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "全部股票"
-        view.backgroundColor = .systemBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
         setupUI()
         loadData()
     }
@@ -2659,7 +2677,7 @@ final class MarketCNRankingViewController: UIViewController, UITableViewDataSour
 
         // 2. 吸顶表头（左侧固定「名称」+ 右侧可左右滑动的排序列头）
         let headerBar = UIView()
-        headerBar.backgroundColor = .systemBackground
+        headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
 
@@ -2700,7 +2718,7 @@ final class MarketCNRankingViewController: UIViewController, UITableViewDataSour
         tableView.delegate = self
         tableView.rowHeight = 60
         tableView.separatorStyle = .none
-        tableView.backgroundColor = .systemBackground
+        tableView.backgroundColor = .clear
         tableView.register(CNRankRowCell.self, forCellReuseIdentifier: CNRankRowCell.reuseID)
         tableView.translatesAutoresizingMaskIntoConstraints = false
         refreshCtrl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -2882,9 +2900,9 @@ private final class CNRankRowCell: UITableViewCell, UIScrollViewDelegate {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        backgroundColor = .systemBackground
+        backgroundColor = .clear
 
-        leftContainer.backgroundColor = .systemBackground
+        leftContainer.backgroundColor = .clear
         leftContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(leftContainer)
 
@@ -3112,7 +3130,7 @@ final class MarketETFRankingViewController: UIViewController, UITableViewDataSou
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "全部 ETF"
-        view.backgroundColor = MarketTheme.cardBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
         setupUI()
         updateTabStyles()
         updateFilterCheckStyle()
@@ -3236,7 +3254,7 @@ final class MarketETFRankingViewController: UIViewController, UITableViewDataSou
 
         // 3. 表头栏（左侧固定「名称」+ 右侧可横滑多列排序控件）
         let headerBar = UIView()
-        headerBar.backgroundColor = MarketTheme.cardBackground
+        headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
 
@@ -3273,7 +3291,7 @@ final class MarketETFRankingViewController: UIViewController, UITableViewDataSou
         }
 
         // 4. 列表主体（名称栏下不画分隔线）
-        tableView.backgroundColor = MarketTheme.cardBackground
+        tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.rowHeight = 66
         tableView.dataSource = self
@@ -3546,7 +3564,7 @@ private final class ETFRankSyncCell: UITableViewCell, UIScrollViewDelegate {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        backgroundColor = MarketTheme.cardBackground
+        backgroundColor = .clear
 
         leftBox.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(leftBox)
@@ -3727,7 +3745,7 @@ final class MarketUSRankingViewController: UIViewController, UITableViewDataSour
         case 2: title = "中概股排行"
         default: title = "成交额前 50"
         }
-        view.backgroundColor = MarketTheme.cardBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
         setupUI()
         updateSortHeaders()
         fetchData()
@@ -3741,7 +3759,7 @@ final class MarketUSRankingViewController: UIViewController, UITableViewDataSour
     private func setupUI() {
         // 表头（左侧固定「名称」+ 右侧 5 列排序控件，名称下方不画线）
         let headerBar = UIView()
-        headerBar.backgroundColor = MarketTheme.cardBackground
+        headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerBar)
 
@@ -3777,7 +3795,7 @@ final class MarketUSRankingViewController: UIViewController, UITableViewDataSour
             headerColsStack.addArrangedSubview(ctrl)
         }
 
-        tableView.backgroundColor = MarketTheme.cardBackground
+        tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.rowHeight = 62
         tableView.dataSource = self
@@ -3946,7 +3964,7 @@ private final class USRankSyncCell: UITableViewCell, UIScrollViewDelegate {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        backgroundColor = MarketTheme.cardBackground
+        backgroundColor = .clear
 
         leftBox.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(leftBox)
@@ -4107,13 +4125,14 @@ final class MarketUSCustomManageViewController: UIViewController, UITableViewDat
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "美股自定义管理"
-        view.backgroundColor = .systemGroupedBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         MarketTheme.styleStockSearchBar(searchBar, placeholder: "搜索美股代码或名称（如 NVDA / 特斯拉）")
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
 
+        tableView.backgroundColor = .clear
         tableView.dataSource = self
         tableView.delegate = self
         tableView.isEditing = true
@@ -4322,13 +4341,14 @@ final class MarketGlobalCustomManageViewController: UIViewController, UITableVie
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "全球指数自定义管理"
-        view.backgroundColor = .systemGroupedBackground
+        MarketSkyHeaderBackdropView.installFullPageWeatherBackdrop(in: self)
 
         MarketTheme.styleStockSearchBar(searchBar, placeholder: "搜索全球指数或股票（如 印度 / 台湾 / 斯托克）")
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
 
+        tableView.backgroundColor = .clear
         tableView.dataSource = self
         tableView.delegate = self
         tableView.isEditing = true

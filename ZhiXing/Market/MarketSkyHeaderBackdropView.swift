@@ -7,6 +7,103 @@
 
 import UIKit
 
+/// 非天气类行情页面（商品、基金首页、股票自选、基金自选等）可选的柔和渐变背景预设
+enum MarketCalmBackdropStyle: String, CaseIterable {
+    case skyBlue       // 晴空浅蓝（默认）
+    case morningLilac  // 晨曦淡紫
+    case mintBreeze    // 薄荷微风
+    case warmApricot   // 暖阳杏金
+    case minimalFrost  // 极简素雅
+
+    var displayName: String {
+        switch self {
+        case .skyBlue: return "晴空浅蓝"
+        case .morningLilac: return "晨曦淡紫"
+        case .mintBreeze: return "薄荷微风"
+        case .warmApricot: return "暖阳杏金"
+        case .minimalFrost: return "极简素雅"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .skyBlue: return "清透天际浅蓝，默认经典"
+        case .morningLilac: return "柔和雾紫晨光，优雅沉静"
+        case .mintBreeze: return "淡雅薄荷青绿，清新护眼"
+        case .warmApricot: return "暖调香槟杏金，温润质感"
+        case .minimalFrost: return "极简银灰浅雾，纯粹克制"
+        }
+    }
+
+    /// 返回 (top, mid, fullPageBottom) 浅色/深色渐变色值（轻盈浅淡高明度柔和色阶，耐看不压抑）
+    func gradientColors(isDark: Bool, alphaScale: CGFloat) -> (top: UIColor, mid: UIColor, bottom: UIColor) {
+        switch self {
+        case .skyBlue:
+            return isDark
+                ? (UIColor(red: 0.12, green: 0.20, blue: 0.34, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.09, green: 0.14, blue: 0.24, alpha: 0.46 * alphaScale),
+                   UIColor(red: 0.07, green: 0.10, blue: 0.17, alpha: 1.0))
+                : (UIColor(red: 0.85, green: 0.92, blue: 1.00, alpha: 0.96 * alphaScale),
+                   UIColor(red: 0.93, green: 0.96, blue: 1.00, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.95, green: 0.97, blue: 1.00, alpha: 1.0))
+        case .morningLilac:
+            return isDark
+                ? (UIColor(red: 0.19, green: 0.15, blue: 0.31, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.13, green: 0.11, blue: 0.22, alpha: 0.46 * alphaScale),
+                   UIColor(red: 0.09, green: 0.08, blue: 0.16, alpha: 1.0))
+                : (UIColor(red: 0.91, green: 0.89, blue: 0.99, alpha: 0.96 * alphaScale),
+                   UIColor(red: 0.96, green: 0.95, blue: 1.00, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.97, green: 0.96, blue: 0.99, alpha: 1.0))
+        case .mintBreeze:
+            return isDark
+                ? (UIColor(red: 0.09, green: 0.22, blue: 0.21, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.07, green: 0.15, blue: 0.15, alpha: 0.46 * alphaScale),
+                   UIColor(red: 0.06, green: 0.11, blue: 0.12, alpha: 1.0))
+                : (UIColor(red: 0.86, green: 0.96, blue: 0.94, alpha: 0.96 * alphaScale),
+                   UIColor(red: 0.94, green: 0.98, blue: 0.97, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.96, green: 0.99, blue: 0.98, alpha: 1.0))
+        case .warmApricot:
+            return isDark
+                ? (UIColor(red: 0.26, green: 0.18, blue: 0.12, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.17, green: 0.13, blue: 0.09, alpha: 0.46 * alphaScale),
+                   UIColor(red: 0.12, green: 0.09, blue: 0.07, alpha: 1.0))
+                : (UIColor(red: 0.99, green: 0.93, blue: 0.86, alpha: 0.96 * alphaScale),
+                   UIColor(red: 0.99, green: 0.97, blue: 0.93, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.99, green: 0.97, blue: 0.95, alpha: 1.0))
+        case .minimalFrost:
+            return isDark
+                ? (UIColor(red: 0.16, green: 0.18, blue: 0.21, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.11, green: 0.13, blue: 0.15, alpha: 0.46 * alphaScale),
+                   UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1.0))
+                : (UIColor(red: 0.91, green: 0.93, blue: 0.96, alpha: 0.96 * alphaScale),
+                   UIColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 0.82 * alphaScale),
+                   UIColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1.0))
+        }
+    }
+}
+
+final class MarketBackdropStyleStore {
+    static let shared = MarketBackdropStyleStore()
+    static let didChangeNotification = Notification.Name("MarketBackdropStyleStoreDidChange")
+    private let storageKey = "zhixing.market.calmBackdropStyle.v1"
+
+    var currentStyle: MarketCalmBackdropStyle {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: storageKey),
+               let style = MarketCalmBackdropStyle(rawValue: raw)
+            {
+                return style
+            }
+            return .skyBlue
+        }
+        set {
+            guard newValue != currentStyle else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: storageKey)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+}
+
 /// 行情晴雨表 5 档盘面天气状态
 enum MarketSkyMood: String, Equatable {
     case sunny       // 艳阳高照（涨幅 >= +1.0% 或普涨）
@@ -41,6 +138,32 @@ enum MarketSkyMood: String, Equatable {
 /// - 双层景深斜向雨丝 + 雷阵雨远景柔光微闪
 /// - 底部自然羽化蒙版，无缝兼容浅色 / 深色 / 液态玻璃模式与红涨绿跌配色
 final class MarketSkyHeaderBackdropView: UIView {
+    /// 最近一次股票首页的盘面天气状态（供股票二级页面自动同步一致的天气背景）
+    static var currentStockMood: MarketSkyMood = .partlySunny
+
+    /// 为独立 push 打开的股票二级页面一键安装全屏动态天气背景 + 透明导航栏
+    @discardableResult
+    static func installFullPageWeatherBackdrop(in vc: UIViewController, mood: MarketSkyMood? = nil) -> MarketSkyHeaderBackdropView {
+        vc.view.backgroundColor = MarketTheme.pageBackground
+        let sky = MarketSkyHeaderBackdropView()
+        sky.isFullPageMode = true
+        sky.showsWeatherEffects = true
+        sky.setMood(mood ?? currentStockMood)
+        sky.translatesAutoresizingMaskIntoConstraints = false
+        vc.view.insertSubview(sky, at: 0)
+        NSLayoutConstraint.activate([
+            sky.topAnchor.constraint(equalTo: vc.view.topAnchor),
+            sky.leadingAnchor.constraint(equalTo: vc.view.leadingAnchor),
+            sky.trailingAnchor.constraint(equalTo: vc.view.trailingAnchor),
+            sky.bottomAnchor.constraint(equalTo: vc.view.bottomAnchor),
+        ])
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        vc.navigationItem.standardAppearance = navAppearance
+        vc.navigationItem.scrollEdgeAppearance = navAppearance
+        return sky
+    }
+
     private let bgGradient = CAGradientLayer()
     private let fadeMask = CAGradientLayer()
 
@@ -69,6 +192,30 @@ final class MarketSkyHeaderBackdropView: UIView {
             rebuildEffectsIfNeeded(force: true)
         }
     }
+    /// 全屏沉浸式天气背景模式（用于详情页：天空底色贯通整页，云/雨在上半区柔和羽化，与下方卡片/盘口/吸顶Tab浑然一体）
+    var isFullPageMode: Bool = false {
+        didSet {
+            guard isFullPageMode != oldValue else { return }
+            updateMaskMode()
+            applySkyGradient()
+            rebuildEffectsIfNeeded(force: true)
+        }
+    }
+    /// 是否强制不透明底色（用于盘口信息/AH/自选指数展开面板，完全遮挡下方内容同时无缝衔接顶部背景）
+    var isOpaqueBackdrop: Bool = false {
+        didSet {
+            guard isOpaqueBackdrop != oldValue else { return }
+            applySkyGradient()
+        }
+    }
+    /// 当 showsWeatherEffects == false 时，是否强制使用天气 mood 色阶而非柔和预设色（用于个股盘口/AH 面板衔接个股天气）
+    var forceMoodGradient: Bool = false {
+        didSet {
+            guard forceMoodGradient != oldValue else { return }
+            applySkyGradient()
+        }
+    }
+    private let weatherOverlayFadeMask = CAGradientLayer()
     private var lastBuiltSignature: String = ""
 
     // 离线缓存已生成好的写实云层与柔焦光束纹理（零主线程卡顿）
@@ -104,7 +251,7 @@ final class MarketSkyHeaderBackdropView: UIView {
         lightningGlow.opacity = 0
         layer.addSublayer(lightningGlow)
 
-        // 底部平滑羽化蒙版，让天空背景自然融进下方内容区或液态玻璃 L0 光斑
+        // 底部平滑羽化蒙版（首页局部头部模式用于渐隐进下方内容；全屏模式仅作用于云/雨图层）
         fadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
         fadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
         fadeMask.colors = [
@@ -114,10 +261,22 @@ final class MarketSkyHeaderBackdropView: UIView {
             UIColor.black.withAlphaComponent(0.0).cgColor,
         ]
         fadeMask.locations = [0.0, 0.48, 0.76, 1.0]
-        layer.mask = fadeMask
+
+        weatherOverlayFadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
+        weatherOverlayFadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+        weatherOverlayFadeMask.colors = [
+            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.92).cgColor,
+            UIColor.black.withAlphaComponent(0.32).cgColor,
+            UIColor.black.withAlphaComponent(0.0).cgColor,
+        ]
+        weatherOverlayFadeMask.locations = [0.0, 0.24, 0.42, 0.56]
+
+        updateMaskMode()
 
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppearanceChanged), name: AppGlassTheme.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppearanceChanged), name: MarketStore.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppearanceChanged), name: MarketBackdropStyleStore.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppActive), name: UIApplication.didBecomeActiveNotification, object: nil)
 
         applySkyGradient()
@@ -162,12 +321,25 @@ final class MarketSkyHeaderBackdropView: UIView {
         }
     }
 
+    private func updateMaskMode() {
+        if isFullPageMode {
+            layer.mask = nil
+            cloudsContainer.mask = weatherOverlayFadeMask
+            bgGradient.locations = [0.0, 0.34, 1.0]
+        } else {
+            layer.mask = fadeMask
+            cloudsContainer.mask = nil
+            bgGradient.locations = [0.0, 0.52, 1.0]
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         bgGradient.frame = bounds
         fadeMask.frame = bounds
+        weatherOverlayFadeMask.frame = bounds
         sunContainer.frame = bounds
         cloudsContainer.frame = bounds
         rainContainer.frame = bounds
@@ -184,14 +356,27 @@ final class MarketSkyHeaderBackdropView: UIView {
         let glass = AppGlassTheme.isEnabled
         let alphaScale: CGFloat = glass ? 0.72 : 1.0
 
-        let (cTop, cMid): (UIColor, UIColor) = {
-            if !showsWeatherEffects {
-                return isDark
-                    ? (UIColor(red: 0.14, green: 0.24, blue: 0.42, alpha: 0.84 * alphaScale),
-                       UIColor(red: 0.10, green: 0.16, blue: 0.28, alpha: 0.42 * alphaScale))
-                    : (UIColor(red: 0.72, green: 0.86, blue: 1.00, alpha: 0.92 * alphaScale),
-                       UIColor(red: 0.88, green: 0.94, blue: 1.00, alpha: 0.56 * alphaScale))
+        if !showsWeatherEffects && !forceMoodGradient {
+            let preset = MarketBackdropStyleStore.shared.currentStyle.gradientColors(isDark: isDark, alphaScale: isOpaqueBackdrop ? 1.0 : alphaScale)
+            let cBottom: UIColor = isFullPageMode
+                ? (glass && !isOpaqueBackdrop ? preset.mid.withAlphaComponent(0.24) : preset.bottom)
+                : preset.mid.withAlphaComponent(0)
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.35)
+            if isOpaqueBackdrop {
+                bgGradient.colors = [
+                    preset.top.withAlphaComponent(1.0).cgColor,
+                    preset.mid.withAlphaComponent(1.0).cgColor,
+                    preset.bottom.withAlphaComponent(1.0).cgColor,
+                ]
+            } else {
+                bgGradient.colors = [preset.top.cgColor, preset.mid.cgColor, cBottom.cgColor]
             }
+            CATransaction.commit()
+            return
+        }
+
+        let (cTop, cMid): (UIColor, UIColor) = {
             switch mood {
             case .sunny:
                 return isDark
@@ -226,9 +411,43 @@ final class MarketSkyHeaderBackdropView: UIView {
             }
         }()
 
+        let cBottom: UIColor = {
+            if isFullPageMode {
+                if AppGlassTheme.isEnabled { return cMid.withAlphaComponent(0.24) }
+                if isDark {
+                    switch mood {
+                    case .sunny, .partlySunny:
+                        return UIColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1.0)
+                    case .cloudy:
+                        return UIColor(red: 0.10, green: 0.12, blue: 0.17, alpha: 1.0)
+                    case .lightRain, .stormRain:
+                        return UIColor(red: 0.07, green: 0.11, blue: 0.16, alpha: 1.0)
+                    }
+                } else {
+                    switch mood {
+                    case .sunny, .partlySunny:
+                        return UIColor(red: 0.84, green: 0.91, blue: 0.98, alpha: 1.0)
+                    case .cloudy:
+                        return UIColor(red: 0.87, green: 0.90, blue: 0.94, alpha: 1.0)
+                    case .lightRain, .stormRain:
+                        return UIColor(red: 0.82, green: 0.87, blue: 0.92, alpha: 1.0)
+                    }
+                }
+            }
+            return cMid.withAlphaComponent(0)
+        }()
+
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.35)
-        bgGradient.colors = [cTop.cgColor, cMid.cgColor, cMid.withAlphaComponent(0).cgColor]
+        if isOpaqueBackdrop {
+            bgGradient.colors = [
+                cTop.withAlphaComponent(1.0).cgColor,
+                cMid.withAlphaComponent(1.0).cgColor,
+                cBottom.withAlphaComponent(1.0).cgColor,
+            ]
+        } else {
+            bgGradient.colors = [cTop.cgColor, cMid.cgColor, cBottom.cgColor]
+        }
         CATransaction.commit()
     }
 

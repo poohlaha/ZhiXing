@@ -34,6 +34,7 @@ final class MarketIndexManagerViewController: UIViewController {
         searchBar.delegate = self
         searchBar.translatesAutoresizingMaskIntoConstraints = false
 
+        tableView.backgroundColor = .clear
         tableView.dataSource = self
         tableView.delegate = self
         tableView.isEditing = true
@@ -159,7 +160,7 @@ extension MarketIndexManagerViewController: UITableViewDataSource, UITableViewDe
 // MARK: - 2. 独立「我的自选」页面（仅 股票 / 基金 两栏，默认空态，有持仓才显示市值卡）
 
 final class MarketWatchlistViewController: UIViewController {
-    private let segment = UISegmentedControl(items: ["股票", "基金"])
+    private let segment = ZXCapsuleTabBar(items: ["股票", "基金"])
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
 
@@ -503,13 +504,15 @@ final class MarketSearchViewController: UIViewController {
         title = "搜索股票"
         view.backgroundColor = MarketTheme.pageBackground
 
+        skyBackdropView.showsWeatherEffects = false
+        skyBackdropView.isFullPageMode = true
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
         NSLayoutConstraint.activate([
             skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
             skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            skyBackdropView.heightAnchor.constraint(equalToConstant: 240),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         setupSearchBar()
@@ -638,10 +641,10 @@ final class MarketSearchViewController: UIViewController {
         ]
         for item in items {
             let chip = UIControl()
-            chip.backgroundColor = MarketTheme.cardBackground
+            chip.backgroundColor = StockDetailUI.translucentCardBg
             chip.layer.cornerRadius = 15
-            chip.layer.borderWidth = 0.8
-            chip.layer.borderColor = FundSurfaceTheme.cardBorder.resolvedColor(with: traitCollection).cgColor
+            chip.layer.borderWidth = 0.5
+            chip.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
 
             let stack = UIStackView()
             stack.axis = .horizontal
@@ -742,6 +745,7 @@ final class MarketSearchViewController: UIViewController {
     }
 
     private func setupResultsTable() {
+        tableView.backgroundColor = .clear
         tableView.dataSource = self
         tableView.delegate = self
         tableView.keyboardDismissMode = .onDrag
@@ -781,7 +785,9 @@ final class MarketSearchViewController: UIViewController {
             btn.titleLabel?.font = .systemFont(ofSize: 13, weight: .regular)
             btn.titleLabel?.lineBreakMode = .byTruncatingTail
             btn.setTitleColor(.label, for: .normal)
-            btn.backgroundColor = MarketTheme.cardBackground
+            btn.backgroundColor = StockDetailUI.translucentCardBg
+            btn.layer.borderWidth = 0.5
+            btn.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
             btn.layer.cornerRadius = 15
             btn.applyContentInsets(UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
             btn.addAction(UIAction { [weak self] _ in
@@ -799,7 +805,9 @@ final class MarketSearchViewController: UIViewController {
                 for: .normal
             )
             toggleBtn.tintColor = .secondaryLabel
-            toggleBtn.backgroundColor = MarketTheme.cardBackground
+            toggleBtn.backgroundColor = StockDetailUI.translucentCardBg
+            toggleBtn.layer.borderWidth = 0.5
+            toggleBtn.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
             toggleBtn.layer.cornerRadius = 15
             toggleBtn.applyContentInsets(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             toggleBtn.addTarget(self, action: #selector(toggleHistoryExpand), for: .touchUpInside)
@@ -878,18 +886,20 @@ final class MarketSearchViewController: UIViewController {
 
     private func makeBoardCardShell(title: String, icon: String) -> (UIView, UIStackView) {
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.layer.cornerRadius = 15
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
         card.widthAnchor.constraint(equalToConstant: 248).isActive = true
 
-        // 顶部柔和橙红渐变条
+        // 顶部柔和橙红半透条（自然融入背景）
         let headerBg = UIView()
         headerBg.backgroundColor = UIColor { trait in
             trait.userInterfaceStyle == .dark
                 ? UIColor(red: 0.94, green: 0.36, blue: 0.18, alpha: 0.14)
-                : UIColor(red: 1.0, green: 0.95, blue: 0.93, alpha: 1.0)
+                : UIColor(red: 0.98, green: 0.48, blue: 0.32, alpha: 0.09)
         }
         headerBg.translatesAutoresizingMaskIntoConstraints = false
 

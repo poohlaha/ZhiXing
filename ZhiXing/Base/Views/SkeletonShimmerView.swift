@@ -55,22 +55,23 @@ final class SkeletonShimmerView: UIView {
     private func updateColors() {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let base = isDark
-            ? UIColor.white.withAlphaComponent(0.08)
-            : UIColor(red: 0.91, green: 0.92, blue: 0.94, alpha: 1.0)
+            ? UIColor.white.withAlphaComponent(0.07)
+            : UIColor.white.withAlphaComponent(0.24)
         let peak = isDark
-            ? UIColor.white.withAlphaComponent(0.20)
-            : UIColor.white.withAlphaComponent(0.78)
+            ? UIColor.white.withAlphaComponent(0.18)
+            : UIColor.white.withAlphaComponent(0.58)
         let mid = isDark
-            ? UIColor.white.withAlphaComponent(0.11)
-            : UIColor.white.withAlphaComponent(0.25)
+            ? UIColor.white.withAlphaComponent(0.10)
+            : UIColor.white.withAlphaComponent(0.22)
+        let zeroWhite = UIColor.white.withAlphaComponent(0.0)
 
         baseLayer.fillColor = base.cgColor
         shimmerLayer.colors = [
-            UIColor.clear.cgColor,
+            zeroWhite.cgColor,
             mid.cgColor,
             peak.cgColor,
             mid.cgColor,
-            UIColor.clear.cgColor,
+            zeroWhite.cgColor,
         ]
     }
 
@@ -315,7 +316,7 @@ enum SkeletonPresets {
     /// 股票首页首屏骨架（3 指数卡 + 3×2 板块 + 排行榜）
     static func marketHomePage() -> UIView {
         let wrap = UIView()
-        wrap.backgroundColor = MarketTheme.pageBackground
+        wrap.backgroundColor = .clear
 
         let sk = SkeletonShimmerView()
         sk.translatesAutoresizingMaskIntoConstraints = false
@@ -364,7 +365,7 @@ enum SkeletonPresets {
 
     private static func makeCardContainer() -> UIView {
         let c = UIView()
-        c.backgroundColor = MarketTheme.cardBackground
+        c.backgroundColor = StockDetailUI.translucentCardBg
         c.layer.cornerRadius = 16
         c.clipsToBounds = true
         return c

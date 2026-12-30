@@ -132,7 +132,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let stickyTabsView = StockDetailStickyTabsView()
     private var stickyTopConstraint: NSLayoutConstraint!
 
-    // Tab 内容视图（个股：资金/动态/1图看懂/简况；ETF：动态/持仓/简况）
+    // Tab 内容视图（个股：资金/动态/1图看懂/简况；ETF：动态/持仓/简况；海外指数：关联基金/资讯）
     private let tabContainer = UIView()
     private var tabHostTopConstraint: NSLayoutConstraint!
     private var tabHostLeadingConstraint: NSLayoutConstraint!
@@ -143,6 +143,18 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private let etfProfileTabView = StockETFProfileTabView()
     private let oneChartTabView = StockOneChartTabView()
     private let profileTabView = StockProfileTabView()
+    private let overseasRelatedFundsView = OverseasIndexRelatedFundsView()
+    private let overseasNewsTabView = OverseasIndexNewsTabView()
+    private var overseasNewsPage = 1
+    /// 资讯列表下滑较多时右下角浮现的磨砂玻璃「回到资讯顶部」按钮
+    private let newsScrollTopBtn = UIControl()
+
+    /// 除中国（沪深京）以外的指数（港股、美股、全球指数）底部切换为「关联基金 / 资讯」双 Tab
+    private var isOverseasIndexTabMode: Bool {
+        guard quote.region != .cnSH && quote.region != .cnSZ else { return false }
+        if quote.kind == .index { return true }
+        return quote.isUSMajorIndex || quote.isOverseasMajorIndex || quote.id.hasPrefix("em_100_")
+    }
 
     // 底部实用栏 & 快捷大盘弹层
     private let bottomBar = UIView()
@@ -161,9 +173,16 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     // 盘口下拉遮罩 & AH 价格相对走势下拉遮罩（顶部锚定在主行情下方，展开时不遮住主行情）
     private let pankouDropdown = StockPankouDropdownView()
     private let ahDropdown = StockAHPremiumDropdownView()
+    private let dropdownScrollCutoutMask: CAShapeLayer = {
+        let l = CAShapeLayer()
+        l.fillRule = .evenOdd
+        return l
+    }()
     private var pankouTopConstraint: NSLayoutConstraint!
     private var ahTopConstraint: NSLayoutConstraint!
     private let quoteHeaderRow = UIStackView()
+    private weak var pankouChevronIcon: UIImageView?
+    private weak var ahChevronIcon: UIImageView?
 
     /// 美股 23 小时盘前/盘后/夜盘可展开报价区 & 跨市场联动（图5）
     private var selectedUSSession: USMarketSession = MarketStore.shared.selectedUSSession {
@@ -236,7 +255,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     private func applyHeaderBackdropAppearance() {
         skyBackdropView.isHidden = false
-        skyBackdropView.setMood(MarketSkyMood.mood(forChangePercent: quote.changePercent))
+        let mood = MarketSkyMood.mood(forChangePercent: quote.changePercent)
+        skyBackdropView.setMood(mood)
+        stickyTabsView.setSkyMood(mood)
         upperBlockContainer.backgroundColor = .clear
     }
 
@@ -318,7 +339,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     // MARK: - 页面布局
 
     private func setupLayout() {
-        // 与股票首页一致的顶部渐入背板（实体模式展示柔蓝渐入，液态玻璃模式隐藏让全局弥散光斑无缝透出）
+        // 全屏沉浸式动态天气背景（贯通导航栏、行情图表、盘口与底部卡片，整体协调统一）
+        skyBackdropView.isFullPageMode = true
         skyBackdropView.isUserInteractionEnabled = false
         skyBackdropView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(skyBackdropView)
@@ -326,7 +348,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             skyBackdropView.topAnchor.constraint(equalTo: view.topAnchor),
             skyBackdropView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             skyBackdropView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            skyBackdropView.heightAnchor.constraint(equalToConstant: 280),
+            skyBackdropView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         scrollView.delegate = self
@@ -345,11 +367,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         let upperBlock = buildUpperQuoteAndChartBlock()
         contentStack.addArrangedSubview(upperBlock)
 
-        // 配置吸顶 Tab（ETF 仅显示 动态/持仓/简况，默认选中动态-新闻）
-        stickyTabsView.configureForETF(quote.isExchangeETF)
-        dynamicTabView.isETFMode = quote.isExchangeETF
-        if quote.isExchangeETF {
-            dynamicTabView.selectSubTab(0)
+        // 配置吸顶 Tab（除中国以外的指数：关联基金/资讯；ETF：动态/持仓/简况；个股/A股指数：资金/动态/1图看懂/简况）
+        if isOverseasIndexTabMode {
+            stickyTabsView.configureForOverseasIndex(true)
+        } else {
+            stickyTabsView.configureForETF(quote.isExchangeETF)
+            dynamicTabView.isETFMode = quote.isExchangeETF
+            if quote.isExchangeETF {
+                dynamicTabView.selectSubTab(0)
+            }
         }
 
         // 商品/外汇详情页：隐藏相关板块及下方全部 Tab 卡片（图5）
@@ -359,13 +385,16 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         stickyPlaceholderHeight.isActive = true
         contentStack.addArrangedSubview(stickyPlaceholder)
 
-        // Tab 内容区（使用垂直 StackView，隐藏非激活 Tab 时高度自动收起无约束冲突）
-        tabContainer.backgroundColor = Self.softTabContainerBg
+        // Tab 内容区（透明底直接透出全屏沉浸式天气背景，与上方浑然一体）
+        tabContainer.backgroundColor = .clear
         tabContainer.isHidden = isCommodity
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(tabContainer)
 
-        let tabHostStack = UIStackView(arrangedSubviews: [capitalTabView, dynamicTabView, etfHoldingsTabView, etfProfileTabView, oneChartTabView, profileTabView])
+        let tabHostStack = UIStackView(arrangedSubviews: [
+            capitalTabView, dynamicTabView, etfHoldingsTabView, etfProfileTabView,
+            oneChartTabView, profileTabView, overseasRelatedFundsView, overseasNewsTabView,
+        ])
         tabHostStack.axis = .vertical
         tabHostStack.spacing = 0
         tabHostStack.translatesAutoresizingMaskIntoConstraints = false
@@ -379,7 +408,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             tabHostTrailingConstraint,
             tabHostStack.bottomAnchor.constraint(equalTo: tabContainer.bottomAnchor, constant: -24),
         ])
-        showTabPane(quote.isExchangeETF ? .dynamic : .capital)
+        showTabPane(isOverseasIndexTabMode ? .relatedFunds : (quote.isExchangeETF ? .dynamic : .capital))
 
         // 浮动吸顶双行 Tab（叠在 scrollView 之上）
         stickyTabsView.isHidden = quote.kind == .commodity
@@ -389,6 +418,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
         // 底部实用栏
         setupBottomBar()
+
+        // 资讯分页回顶磨砂悬浮按钮（右下角，位于底栏上方，与天气背景融合）
+        setupNewsScrollTopButton()
 
         // 快捷大盘弹层（位于底栏上方）
         quickMarketPopup.isHidden = true
@@ -665,6 +697,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             let chevIcon = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)))
             chevIcon.tintColor = .tertiaryLabel
             chevIcon.translatesAutoresizingMaskIntoConstraints = false
+            pankouChevronIcon = chevIcon
             chevWrap.addSubview(chevIcon)
             NSLayoutConstraint.activate([
                 chevIcon.centerXAnchor.constraint(equalTo: chevWrap.centerXAnchor),
@@ -812,6 +845,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             let chevIcon = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .medium)))
             chevIcon.tintColor = .tertiaryLabel
             chevIcon.translatesAutoresizingMaskIntoConstraints = false
+            pankouChevronIcon = chevIcon
             chevWrap.addSubview(chevIcon)
             NSLayoutConstraint.activate([
                 chevIcon.centerXAnchor.constraint(equalTo: chevWrap.centerXAnchor),
@@ -872,6 +906,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         ahRightLbl.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         let ahChev = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)))
         ahChev.tintColor = .tertiaryLabel
+        ahChevronIcon = ahChev
         let ahRow = UIStackView(arrangedSubviews: [ahLeftLbl, UIView(), ahRightLbl, ahChev])
         ahRow.axis = .horizontal
         ahRow.alignment = .center
@@ -1128,8 +1163,8 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         chartAreaRow.spacing = 8
         stack.addArrangedSubview(chartAreaRow)
 
-        // 6. 相关板块横滑条（ETF / 商品 / 外汇不显示相关板块）
-        if !quote.isExchangeETF && quote.kind != .commodity {
+        // 6. 相关板块横滑条（ETF / 商品 / 外汇 / 除中国以外的指数不显示相关板块）
+        if !quote.isExchangeETF && quote.kind != .commodity && !isOverseasIndexTabMode {
             let boardScroll = UIScrollView()
             boardScroll.showsHorizontalScrollIndicator = false
             boardScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -1152,24 +1187,32 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func setupBottomBar() {
-        bottomBar.backgroundColor = MarketTheme.cardBackground
+        bottomBar.backgroundColor = .clear
         bottomBar.layer.cornerRadius = 31
-        bottomBar.layer.borderWidth = 0.5
-        bottomBar.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
         bottomBar.layer.shadowColor = UIColor.black.cgColor
-        bottomBar.layer.shadowOpacity = 0.10
+        bottomBar.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.30 : 0.10
         bottomBar.layer.shadowOffset = CGSize(width: 0, height: 4)
-        bottomBar.layer.shadowRadius = 12
-        bottomBar.zx_configureGlassSurface(
-            cornerRadius: 31,
-            level: .elevated,
-            solidBackground: MarketTheme.cardBackground,
-            solidBorderColor: UIColor.separator.withAlphaComponent(0.35),
-            solidBorderWidth: 0.5,
-            showsShadow: true
-        )
+        bottomBar.layer.shadowRadius = 14
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
+
+        let bottomBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        bottomBlur.layer.cornerRadius = 31
+        bottomBlur.clipsToBounds = true
+        bottomBlur.layer.borderWidth = 0.5
+        bottomBlur.layer.borderColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.16)
+                : UIColor.white.withAlphaComponent(0.78)
+        }.cgColor
+        bottomBlur.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.addSubview(bottomBlur)
+        NSLayoutConstraint.activate([
+            bottomBlur.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            bottomBlur.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            bottomBlur.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
+            bottomBlur.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+        ])
 
         // 左下：行业板块快捷弹层触发
         bottomSectorChev.text = "⌃"
@@ -1386,6 +1429,49 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self?.openWebPage(urlStr)
         }
 
+        overseasNewsTabView.onOpenURL = { [weak self] _, urlStr in
+            self?.openWebPage(urlStr)
+        }
+
+        overseasNewsTabView.onLoadMore = { [weak self] in
+            guard let self else { return }
+            let nextPage = self.overseasNewsPage + 1
+            StockDetailService.shared.fetchOverseasIndexNews(for: self.quote, page: nextPage, pageSize: 20) { [weak self] articles, hasMore in
+                guard let self else { return }
+                self.overseasNewsPage = nextPage
+                self.overseasNewsTabView.append(news: articles, hasMore: hasMore)
+            }
+        }
+
+        overseasRelatedFundsView.onSelectETF = { [weak self] item in
+            guard let self else { return }
+            let rawCode = String(item.id.dropFirst(2))
+            let reg: MarketRegion = item.id.hasPrefix("sh") ? .cnSH : .cnSZ
+            let target = MarketQuote(
+                id: item.id, code: rawCode, name: item.name, shortName: item.name,
+                kind: .stock, region: reg, price: item.nav, prevClose: item.nav,
+                open: item.nav, high: item.nav, low: item.nav, change: 0,
+                changePercent: item.changePct ?? 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+            )
+            self.navigationController?.pushViewController(MarketStockDetailViewController(quote: target), animated: true)
+        }
+
+        overseasRelatedFundsView.onSelectOTCFund = { [weak self] item in
+            guard let self else { return }
+            let target = MarketQuote(
+                id: "fund_\(item.id)", code: item.id, name: item.name, shortName: item.name,
+                kind: .fund, region: .fund, price: item.nav, prevClose: item.nav,
+                open: item.nav, high: item.nav, low: item.nav, change: 0,
+                changePercent: 0, volumeText: "--", turnoverRateText: "--", peText: "--", marketCapText: "--"
+            )
+            self.navigationController?.pushViewController(MarketFundDetailViewController(quote: target), animated: true)
+        }
+
+        overseasRelatedFundsView.onTapTrackingErrorInfo = { [weak self] in
+            let msg = "跟踪误差衡量指数基金收益率与标的指数收益率之间的偏离程度。跟踪误差越小，说明基金越紧密地拟合标的指数走势。"
+            self?.present(StockInfoModalViewController(title: "跟踪误差说明", message: msg), animated: true)
+        }
+
         etfHoldingsTabView.onSelectHolding = { [weak self] targetQuote in
             self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: targetQuote), animated: true)
         }
@@ -1448,18 +1534,34 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             self.scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: true)
         }
 
+        pankouDropdown.onCardFrameChanged = { [weak self] cardFrame in
+            guard let self, !self.pankouDropdown.isHidden else { return }
+            self.applyScrollDropdownCutout(from: self.pankouDropdown, cardFrame: cardFrame)
+        }
         pankouDropdown.onDismiss = { [weak self] in
             self?.pankouDropdown.isHidden = true
+            self?.clearScrollDropdownCutout()
+            self?.pankouChevronIcon?.isHidden = false
         }
         pankouDropdown.onShowInfo = { [weak self] title, msg in
             self?.showSimpleAlert(title: title, message: msg)
         }
 
+        ahDropdown.onCardFrameChanged = { [weak self] cardFrame in
+            guard let self, !self.ahDropdown.isHidden else { return }
+            self.applyScrollDropdownCutout(from: self.ahDropdown, cardFrame: cardFrame)
+        }
         ahDropdown.onDismiss = { [weak self] in
             self?.ahDropdown.isHidden = true
+            self?.clearScrollDropdownCutout()
+            self?.setAHChevron(expanded: false)
+            self?.pankouChevronIcon?.isHidden = false
         }
         ahDropdown.onJumpToPair = { [weak self] in
             self?.ahDropdown.isHidden = true
+            self?.clearScrollDropdownCutout()
+            self?.setAHChevron(expanded: false)
+            self?.pankouChevronIcon?.isHidden = false
             self?.openPairedAHStock()
         }
         ahDropdown.onChangeYears = { [weak self] years in
@@ -1513,10 +1615,83 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    private func setupNewsScrollTopButton() {
+        newsScrollTopBtn.alpha = 0
+        newsScrollTopBtn.isHidden = true
+        newsScrollTopBtn.backgroundColor = MarketTheme.primaryColor.withAlphaComponent(0.86)
+        newsScrollTopBtn.layer.cornerRadius = 21
+        newsScrollTopBtn.layer.borderWidth = 0.5
+        newsScrollTopBtn.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        newsScrollTopBtn.layer.shadowColor = MarketTheme.primaryColor.cgColor
+        newsScrollTopBtn.layer.shadowOpacity = 0.28
+        newsScrollTopBtn.layer.shadowRadius = 10
+        newsScrollTopBtn.layer.shadowOffset = CGSize(width: 0, height: 4)
+        newsScrollTopBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView(image: UIImage(
+            systemName: "arrow.up",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        ))
+        icon.tintColor = .white
+        icon.isUserInteractionEnabled = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        newsScrollTopBtn.addSubview(icon)
+
+        newsScrollTopBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let targetY = max(0, self.stickyPlaceholder.convert(self.stickyPlaceholder.bounds, to: self.scrollView).minY)
+            self.scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+        }, for: .touchUpInside)
+
+        view.addSubview(newsScrollTopBtn)
+        NSLayoutConstraint.activate([
+            newsScrollTopBtn.widthAnchor.constraint(equalToConstant: 42),
+            newsScrollTopBtn.heightAnchor.constraint(equalToConstant: 42),
+            newsScrollTopBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            newsScrollTopBtn.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -14),
+
+            icon.centerXAnchor.constraint(equalTo: newsScrollTopBtn.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: newsScrollTopBtn.centerYAnchor),
+        ])
+    }
+
+    private func updateNewsScrollTopButtonVisibility() {
+        let placeholderY = stickyPlaceholder.convert(stickyPlaceholder.bounds, to: scrollView).minY
+        let shouldShow = isOverseasIndexTabMode
+            && !overseasNewsTabView.isHidden
+            && scrollView.contentOffset.y > placeholderY + 260
+        if shouldShow {
+            if newsScrollTopBtn.isHidden {
+                newsScrollTopBtn.isHidden = false
+                newsScrollTopBtn.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+                UIView.animate(withDuration: 0.20) {
+                    self.newsScrollTopBtn.alpha = 1
+                    self.newsScrollTopBtn.transform = .identity
+                }
+            }
+        } else if !newsScrollTopBtn.isHidden {
+            UIView.animate(withDuration: 0.16, animations: {
+                self.newsScrollTopBtn.alpha = 0
+                self.newsScrollTopBtn.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+            }) { _ in
+                self.newsScrollTopBtn.isHidden = true
+            }
+        }
+    }
+
     private func updateStickyTabsPosition() {
         let placeholderY = stickyPlaceholder.convert(stickyPlaceholder.bounds, to: scrollView).minY
         let targetTop = max(0, placeholderY - scrollView.contentOffset.y)
         stickyTopConstraint.constant = targetTop
+        stickyTabsView.setPinned(targetTop <= 0.5)
+        // 海外指数「资讯」Tab 滚到底部自动加载下一页
+        if isOverseasIndexTabMode, !overseasNewsTabView.isHidden {
+            let maxOffset = scrollView.contentSize.height - scrollView.bounds.height
+            if maxOffset > 80, scrollView.contentOffset.y >= maxOffset - 160 {
+                overseasNewsTabView.triggerLoadMoreIfNeeded()
+            }
+        }
+        updateNewsScrollTopButtonVisibility()
     }
 
     private static var softTabContainerBg: UIColor {
@@ -1535,13 +1710,16 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         let isETFProfile = quote.isExchangeETF && tab == .profile
         etfProfileTabView.isHidden = !isETFProfile
         profileTabView.isHidden = !(!quote.isExchangeETF && tab == .profile)
+        overseasRelatedFundsView.isHidden = tab != .relatedFunds
+        overseasNewsTabView.isHidden = tab != .news
+        updateNewsScrollTopButtonVisibility()
 
-        // ETF 简况与持仓均通栏无缝衔接在 Tab 下方，无顶部灰缝（对齐图2）
+        // ETF 简况与持仓均通栏无缝衔接在 Tab 下方，其余模式透出全屏天气背景
         let isETFSeamless = quote.isExchangeETF && (tab == .profile || tab == .holdings)
         tabHostTopConstraint.constant = isETFSeamless ? 0 : 10
         tabHostLeadingConstraint.constant = isETFSeamless ? 0 : 12
         tabHostTrailingConstraint.constant = isETFSeamless ? 0 : -12
-        tabContainer.backgroundColor = isETFSeamless ? MarketTheme.cardBackground : Self.softTabContainerBg
+        tabContainer.backgroundColor = (isETFSeamless && !AppGlassTheme.isEnabled) ? MarketTheme.cardBackground : .clear
     }
 
     private func presentRankInfoModal(investType: String) {
@@ -1565,20 +1743,38 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         container.addSubview(dimDismiss)
 
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
-        card.layer.cornerRadius = 12
+        card.backgroundColor = .clear
+        card.layer.cornerRadius = 14
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.14
-        card.layer.shadowRadius = 14
-        card.layer.shadowOffset = CGSize(width: 0, height: 4)
+        card.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.34 : 0.14
+        card.layer.shadowRadius = 16
+        card.layer.shadowOffset = CGSize(width: 0, height: 6)
         card.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(card)
+
+        let cardBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        cardBlur.layer.cornerRadius = 14
+        cardBlur.clipsToBounds = true
+        cardBlur.layer.borderWidth = 0.5
+        cardBlur.layer.borderColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.16)
+                : UIColor.white.withAlphaComponent(0.75)
+        }.cgColor
+        cardBlur.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(cardBlur)
+        NSLayoutConstraint.activate([
+            cardBlur.topAnchor.constraint(equalTo: card.topAnchor),
+            cardBlur.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            cardBlur.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            cardBlur.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
 
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        cardBlur.contentView.addSubview(stack)
 
         let dismissAction: () -> Void = {
             UIView.animate(withDuration: 0.14, animations: { container.alpha = 0 }) { _ in
@@ -2001,20 +2197,38 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         container.addSubview(dimDismiss)
 
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
-        card.layer.cornerRadius = 12
+        card.backgroundColor = .clear
+        card.layer.cornerRadius = 14
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = 0.14
-        card.layer.shadowRadius = 14
-        card.layer.shadowOffset = CGSize(width: 0, height: 4)
+        card.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.34 : 0.14
+        card.layer.shadowRadius = 16
+        card.layer.shadowOffset = CGSize(width: 0, height: 6)
         card.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(card)
+
+        let cardBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        cardBlur.layer.cornerRadius = 14
+        cardBlur.clipsToBounds = true
+        cardBlur.layer.borderWidth = 0.5
+        cardBlur.layer.borderColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.16)
+                : UIColor.white.withAlphaComponent(0.75)
+        }.cgColor
+        cardBlur.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(cardBlur)
+        NSLayoutConstraint.activate([
+            cardBlur.topAnchor.constraint(equalTo: card.topAnchor),
+            cardBlur.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            cardBlur.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            cardBlur.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
 
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        cardBlur.contentView.addSubview(stack)
 
         let dismissAction: () -> Void = {
             UIView.animate(withDuration: 0.14, animations: { container.alpha = 0 }) { _ in
@@ -2503,18 +2717,53 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     // MARK: - 盘口 & 快捷大盘弹层 & 底窗
 
+    private func applyScrollDropdownCutout(from dropdown: UIView, cardFrame: CGRect) {
+        guard cardFrame.height > 1 else { return }
+        let holeInScroll = dropdown.convert(cardFrame, to: scrollView)
+        let path = UIBezierPath(rect: scrollView.bounds)
+        let hole = UIBezierPath(
+            roundedRect: holeInScroll,
+            byRoundingCorners: [.bottomLeft, .bottomRight],
+            cornerRadii: CGSize(width: 18, height: 18)
+        )
+        path.append(hole)
+        dropdownScrollCutoutMask.frame = scrollView.bounds
+        dropdownScrollCutoutMask.path = path.cgPath
+        scrollView.layer.mask = dropdownScrollCutoutMask
+    }
+
+    private func clearScrollDropdownCutout() {
+        scrollView.layer.mask = nil
+    }
+
     private func dropdownTopOffsetUnderQuoteHeader() -> CGFloat {
         let rect = quoteHeaderRow.convert(quoteHeaderRow.bounds, to: view)
         let safeTop = view.safeAreaInsets.top
-        return max(0, rect.maxY - safeTop + 6)
+        return max(0, rect.maxY - safeTop + 18)
     }
 
     private func openPankouDropdown() {
         guard !quote.isOverseasMajorIndex, !quote.isUSMajorIndex, let pk = pankou else { return }
+        // 同时只能展开一个面板：先收起 AH 面板（若有）
+        if !ahDropdown.isHidden {
+            ahDropdown.isHidden = true
+            clearScrollDropdownCutout()
+            setAHChevron(expanded: false)
+        }
+        if !pankouDropdown.isHidden {
+            pankouDropdown.isHidden = true
+            clearScrollDropdownCutout()
+            pankouChevronIcon?.isHidden = false
+            return
+        }
         pankouTopConstraint.constant = dropdownTopOffsetUnderQuoteHeader()
         let isUSStock = quote.region == .us && quote.kind != .index
+        pankouDropdown.setMood(skyBackdropView.mood)
         pankouDropdown.configure(pankou: pk, stockCode: quote.code, isETF: quote.isExchangeETF, isUSStock: isUSStock, priceDecimals: quote.priceDecimals)
         pankouDropdown.isHidden = false
+        pankouDropdown.setNeedsLayout()
+        pankouDropdown.layoutIfNeeded()
+        pankouChevronIcon?.isHidden = true
         // 顺带拉取最新盘口，确保换手率/成交量实时同步
         StockDetailService.shared.fetchPankouDetail(for: quote) { [weak self] latest in
             guard let self, latest.isLive else { return }
@@ -2700,11 +2949,24 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             }
         }
 
-        StockDetailService.shared.fetchDynamicData(for: quote) { [weak self] news, anns, reports, stats in
-            guard let self else { return }
-            self.reportStats = stats
-            self.dynamicTabView.configure(price: self.quote.price, news: news, announcements: anns, reports: reports, stats: stats)
-            self.rebuildOneChart()
+        if isOverseasIndexTabMode {
+            let initialFunds = OverseasRelatedFundCatalog.items(for: quote)
+            overseasRelatedFundsView.configure(for: quote, items: initialFunds)
+            OverseasRelatedFundCatalog.fetchLiveMetrics(for: initialFunds) { [weak self] liveFunds in
+                guard let self else { return }
+                self.overseasRelatedFundsView.configure(for: self.quote, items: liveFunds)
+            }
+            overseasNewsPage = 1
+            StockDetailService.shared.fetchOverseasIndexNews(for: quote, page: 1, pageSize: 20) { [weak self] articles, hasMore in
+                self?.overseasNewsTabView.configure(news: articles, hasMore: hasMore)
+            }
+        } else {
+            StockDetailService.shared.fetchDynamicData(for: quote) { [weak self] news, anns, reports, stats in
+                guard let self else { return }
+                self.reportStats = stats
+                self.dynamicTabView.configure(price: self.quote.price, news: news, announcements: anns, reports: reports, stats: stats)
+                self.rebuildOneChart()
+            }
         }
     }
 
@@ -2949,7 +3211,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func renderQuoteHeader() {
-        skyBackdropView.setMood(MarketSkyMood.mood(forChangePercent: quote.changePercent))
+        let mood = MarketSkyMood.mood(forChangePercent: quote.changePercent)
+        skyBackdropView.setMood(mood)
+        stickyTabsView.setSkyMood(mood)
         if let prev = lastDisplayedPrice, abs(quote.price - prev) > 0.0001 {
             flashPriceBackground(delta: quote.price - prev)
         }
@@ -3164,11 +3428,34 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    private func setAHChevron(expanded: Bool) {
+        ahChevronIcon?.image = UIImage(
+            systemName: expanded ? "chevron.up" : "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        )
+    }
+
     private func openAHDropdown() {
         guard let left = ahLeftLbl.attributedText, let right = ahRightLbl.attributedText else { return }
-        ahTopConstraint.constant = dropdownTopOffsetUnderQuoteHeader()
+        // 同时只能展开一个面板：先收起盘口面板（若有）
+        if !pankouDropdown.isHidden {
+            pankouDropdown.isHidden = true
+            clearScrollDropdownCutout()
+            pankouChevronIcon?.isHidden = false
+        }
+        if !ahDropdown.isHidden {
+            ahDropdown.isHidden = true
+            clearScrollDropdownCutout()
+            setAHChevron(expanded: false)
+            return
+        }
+        let ahRect = ahBar.convert(ahBar.bounds, to: view)
+        ahTopConstraint.constant = max(0, ahRect.maxY - view.safeAreaInsets.top + 4)
         ahDropdown.configureHeader(left: left, right: right)
         ahDropdown.isHidden = false
+        setAHChevron(expanded: true)
+        ahDropdown.setNeedsLayout()
+        ahDropdown.layoutIfNeeded()
         ahDropdown.setLoading(true)
         loadAHRatioHistory(years: 1)
     }

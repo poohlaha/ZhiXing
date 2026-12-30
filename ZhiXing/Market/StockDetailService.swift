@@ -742,34 +742,96 @@ final class StockDetailService {
         completion: @escaping ([(date: String, ratioPct: Double)]) -> Void
     ) {
         let group = DispatchGroup()
+        let lock = NSLock()
         var aMap: [String: Double] = [:]
         var hMap: [String: Double] = [:]
         let periodKey = years <= 1 ? "day" : "week"
         let limit = years <= 1 ? 250 : min(520, years * 52)
 
-        func fetchCloseMap(_ sym: String, store: @escaping ([String: Double]) -> Void) {
-            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
-            group.enter()
-            session.zxDataTask(with: url) { data, _, _ in
-                defer { group.leave() }
+        func normalizeASym(_ raw: String) -> String {
+            let low = raw.lowercased()
+            if low.hasPrefix("sh") || low.hasPrefix("sz") || low.hasPrefix("bj") { return low }
+            let digits = raw.filter(\.isNumber)
+            if digits.hasPrefix("6") { return "sh\(digits)" }
+            if digits.hasPrefix("8") || digits.hasPrefix("4") || digits.hasPrefix("9") { return "bj\(digits)" }
+            return "sz\(digits)"
+        }
+
+        func normalizeHKSym(_ raw: String) -> String {
+            let low = raw.lowercased()
+            if low.hasPrefix("hk") { return low }
+            let digits = raw.filter(\.isNumber)
+            return "hk" + String(repeating: "0", count: max(0, 5 - digits.count)) + digits
+        }
+
+        let normA = normalizeASym(aId)
+        let normHK = normalizeHKSym(hkId)
+
+        func fetchEastmoneyCloseMap(secid: String, store: @escaping ([String: Double]) -> Void) {
+            let klt = years <= 1 ? 101 : 102
+            guard let url = URL(string: "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=\(secid)&fields1=f1,f2,f3&fields2=f51,f53&klt=\(klt)&fqt=1&end=20500101&lmt=\(limit)") else {
+                store([:])
+                return
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            session.dataTask(with: req) { data, _, _ in
                 guard let data,
                       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let dataDict = root["data"] as? [String: Any],
-                      let symDict = dataDict[sym] as? [String: Any],
-                      let rows = (symDict["qfq\(periodKey)"] as? [[Any]]) ?? (symDict[periodKey] as? [[Any]])
-                else { return }
+                      let d = root["data"] as? [String: Any],
+                      let klines = d["klines"] as? [String]
+                else {
+                    store([:])
+                    return
+                }
                 var map: [String: Double] = [:]
-                for row in rows where row.count >= 3 {
-                    if let dt = row[0] as? String, let c = Double("\(row[2])"), c > 0 {
-                        map[dt] = c
+                for line in klines {
+                    let cols = line.components(separatedBy: ",")
+                    if cols.count >= 2, let c = Double(cols[1]), c > 0 {
+                        map[cols[0]] = c
                     }
                 }
                 store(map)
             }.resume()
         }
 
-        fetchCloseMap(aId) { aMap = $0 }
-        fetchCloseMap(hkId) { hMap = $0 }
+        func fetchCloseMap(_ sym: String, isHK: Bool, store: @escaping ([String: Double]) -> Void) {
+            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
+            group.enter()
+            session.zxDataTask(with: url) { data, _, _ in
+                var map: [String: Double] = [:]
+                if let data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let dataDict = root["data"] as? [String: Any],
+                   let symDict = dataDict[sym] as? [String: Any],
+                   let rows = (symDict["qfq\(periodKey)"] as? [[Any]]) ?? (symDict[periodKey] as? [[Any]])
+                {
+                    for row in rows where row.count >= 3 {
+                        if let dt = row[0] as? String, let c = Double("\(row[2])"), c > 0 {
+                            map[dt] = c
+                        }
+                    }
+                }
+                if !map.isEmpty {
+                    store(map)
+                    group.leave()
+                } else {
+                    let digits = sym.filter(\.isNumber)
+                    let secid = isHK ? "116.\(digits)" : (sym.hasPrefix("sh") ? "1.\(digits)" : "0.\(digits)")
+                    fetchEastmoneyCloseMap(secid: secid) { fallback in
+                        store(fallback)
+                        group.leave()
+                    }
+                }
+            }.resume()
+        }
+
+        fetchCloseMap(normA, isHK: false) { m in
+            lock.lock(); aMap = m; lock.unlock()
+        }
+        fetchCloseMap(normHK, isHK: true) { m in
+            lock.lock(); hMap = m; lock.unlock()
+        }
 
         group.notify(queue: .main) { [weak self] in
             let fxHKDCNY = self?.latestHKDCNY ?? 0.855
@@ -4091,6 +4153,119 @@ final class StockDetailService {
             )
             completion(snapshot)
         }
+    }
+
+    /// 海外指数（港股 / 美股 / 全球）分页实时财经资讯（优先东财国际/指数财经快讯，支持 page 分页，新浪财经兜底）
+    func fetchOverseasIndexNews(for quote: MarketQuote, page: Int = 1, pageSize: Int = 20, completion: @escaping ([StockDynamicArticle], Bool) -> Void) {
+        let sec = eastMoneySecID(for: quote) ?? "100.DJIA"
+        let emUrlStr = "https://np-listapi.eastmoney.com/comm/wap/getListInfo?cb=&client=wap&type=1&mTypeAndCode=\(sec)&pageSize=\(pageSize)&pageIndex=\(page)"
+        let fallbackSina: () -> Void = { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion([], false) }
+                return
+            }
+            let lid = (quote.region == .hk) ? "1687" : "2516"
+            let pageId = (quote.region == .hk) ? "155" : "153"
+            guard let url = URL(string: "https://feed.mix.sina.com.cn/api/roll/get?pageid=\(pageId)&lid=\(lid)&num=\(pageSize)&page=\(page)") else {
+                DispatchQueue.main.async { completion([], false) }
+                return
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            self.session.dataTask(with: req) { data, _, _ in
+                var articles: [StockDynamicArticle] = []
+                if let data,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let result = root["result"] as? [String: Any],
+                   let list = result["data"] as? [[String: Any]]
+                {
+                    let nowTS = Date().timeIntervalSince1970
+                    let mdFmt = DateFormatter()
+                    mdFmt.dateFormat = "MM-dd HH:mm"
+                    articles = list.compactMap { row in
+                        guard let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !title.isEmpty
+                        else { return nil }
+                        let media = ((row["media_name"] as? String) ?? "新浪财经").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let rawUrl = (row["wapurl"] as? String) ?? (row["url"] as? String) ?? ""
+                        let ctimeVal: Double = {
+                            if let s = row["ctime"] as? String, let d = Double(s) { return d }
+                            if let d = row["ctime"] as? Double { return d }
+                            if let i = row["ctime"] as? Int { return Double(i) }
+                            return 0
+                        }()
+                        let timeText: String = {
+                            guard ctimeVal > 0 else { return "最新" }
+                            let diff = max(0, Int(nowTS - ctimeVal))
+                            if diff < 60 { return "刚刚" }
+                            if diff < 3600 { return "\(diff / 60)分钟前" }
+                            if diff < 86400 { return "\(diff / 3600)小时前" }
+                            return mdFmt.string(from: Date(timeIntervalSince1970: ctimeVal))
+                        }()
+                        return StockDynamicArticle(
+                            title: title,
+                            source: media.isEmpty ? "财经资讯" : media,
+                            dateText: timeText,
+                            tag: "要闻",
+                            summary: title,
+                            urlString: rawUrl.isEmpty ? nil : rawUrl,
+                            ratingText: nil,
+                            targetPrice: nil
+                        )
+                    }
+                }
+                DispatchQueue.main.async { completion(articles, articles.count >= pageSize) }
+            }.resume()
+        }
+
+        guard let emUrl = URL(string: emUrlStr) else {
+            fallbackSina()
+            return
+        }
+        session.dataTask(with: makeRequest(url: emUrl)) { data, _, _ in
+            var emList: [StockDynamicArticle] = []
+            if let data,
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let d = root["data"] as? [String: Any],
+               let rows = d["list"] as? [[String: Any]]
+            {
+                let fullFmt = DateFormatter()
+                fullFmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                let now = Date()
+                emList = rows.compactMap { row in
+                    guard let title = (row["Art_Title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !title.isEmpty
+                    else { return nil }
+                    let media = (row["Art_MediaName"] as? String) ?? "东方财富"
+                    let rawTime = (row["Art_ShowTime"] as? String) ?? ""
+                    let timeText: String = {
+                        if let dt = fullFmt.date(from: rawTime) {
+                            let diff = max(0, Int(now.timeIntervalSince(dt)))
+                            if diff < 60 { return "刚刚" }
+                            if diff < 3600 { return "\(diff / 60)分钟前" }
+                            if diff < 86400 { return "\(diff / 3600)小时前" }
+                        }
+                        return String(rawTime.prefix(16).suffix(11))
+                    }()
+                    let urlStr = (row["Art_Url"] as? String) ?? (row["Art_OriginUrl"] as? String)
+                    return StockDynamicArticle(
+                        title: title,
+                        source: media,
+                        dateText: timeText,
+                        tag: "要闻",
+                        summary: title,
+                        urlString: urlStr,
+                        ratingText: nil,
+                        targetPrice: nil
+                    )
+                }
+            }
+            if !emList.isEmpty {
+                DispatchQueue.main.async { completion(emList, emList.count >= pageSize) }
+            } else {
+                fallbackSina()
+            }
+        }.resume()
     }
 
     // MARK: - 5. 动态 Tab（新闻 / 公告 / 研报 + 评级统计）

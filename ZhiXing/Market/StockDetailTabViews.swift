@@ -10,17 +10,36 @@ import UIKit
 // MARK: - 通用卡片与排版辅助
 
 enum StockDetailUI {
+    /// 详情页与股票/基金页面统一轻透半透明卡片底色（融入全屏背景，浅/深/玻璃全兼容）
+    static var translucentCardBg: UIColor {
+        if AppGlassTheme.isEnabled {
+            return AppGlassTheme.cardTintColor(level: .regular)
+        }
+        return UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.055)
+                : UIColor.white.withAlphaComponent(0.24)
+        }
+    }
+
+    static var translucentCardBorder: UIColor {
+        if AppGlassTheme.isEnabled {
+            return AppGlassTheme.cardBorderColor(level: .regular)
+        }
+        return UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.11)
+                : UIColor.white.withAlphaComponent(0.45)
+        }
+    }
+
     static func makeCard(padding: CGFloat = 14) -> (UIView, UIStackView) {
         let card = UIView()
-        card.backgroundColor = MarketTheme.cardBackground
+        card.backgroundColor = translucentCardBg
         card.layer.cornerRadius = 15
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = translucentCardBorder.cgColor
         card.clipsToBounds = true
-        card.zx_configureGlassSurface(
-            cornerRadius: 15,
-            level: .regular,
-            solidBackground: MarketTheme.cardBackground,
-            showsShadow: false
-        )
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 10

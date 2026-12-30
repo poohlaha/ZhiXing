@@ -329,12 +329,12 @@ class FundCardContainerView: UIView {
             }
         } else {
             glassBackingView.isHidden = true
-            backgroundColor = FundSurfaceTheme.cardBackground
+            backgroundColor = StockDetailUI.translucentCardBg
             FundSurfaceTheme.applyCardChrome(
                 to: layer,
                 traitCollection: traitCollection,
                 cornerRadius: cornerRadiusValue,
-                borderColor: customBorderColor,
+                borderColor: customBorderColor ?? StockDetailUI.translucentCardBorder,
                 showsShadow: showsShadow
             )
         }
