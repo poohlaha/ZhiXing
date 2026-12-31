@@ -840,7 +840,8 @@ final class MarketStockWatchlistViewController: UIViewController {
             let safeIdx = max(0, min(quotes.count - 1, self.selectedTopIndex))
             let target = quotes[safeIdx]
             self.closeAllOverlays()
-            self.navigationController?.pushViewController(MarketStockDetailViewController(quote: target), animated: true)
+            let detail: UIViewController = target.isCNIndex ? CNIndexDetailViewController(quote: target) : MarketStockDetailViewController(quote: target)
+            self.navigationController?.pushViewController(detail, animated: true)
         })
         idxCurveView.translatesAutoresizingMaskIntoConstraints = false
         idxCurveView.heightAnchor.constraint(equalToConstant: 158).isActive = true
@@ -1935,7 +1936,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         NSLayoutConstraint.activate(constraints)
 
         ctrl.addAction(UIAction { [weak self] _ in
-            self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
+            let detail: UIViewController = q.isCNIndex ? CNIndexDetailViewController(quote: q) : MarketStockDetailViewController(quote: q)
+            self?.navigationController?.pushViewController(detail, animated: true)
         }, for: .touchUpInside)
 
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleRowLongPress(_:)))
@@ -1985,7 +1987,8 @@ final class MarketStockWatchlistViewController: UIViewController {
                 ls.centerYAnchor.constraint(equalTo: lCtrl.centerYAnchor, constant: mainCenterYOffset),
             ])
             lCtrl.addAction(UIAction { [weak self] _ in
-                self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
+                let detail: UIViewController = q.isCNIndex ? CNIndexDetailViewController(quote: q) : MarketStockDetailViewController(quote: q)
+                self?.navigationController?.pushViewController(detail, animated: true)
             }, for: .touchUpInside)
             let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleRowLongPress(_:)))
             lp.minimumPressDuration = 0.4
@@ -2008,7 +2011,8 @@ final class MarketStockWatchlistViewController: UIViewController {
                 rRow.bottomAnchor.constraint(equalTo: rRowCtrl.bottomAnchor),
             ])
             rRowCtrl.addAction(UIAction { [weak self] _ in
-                self?.navigationController?.pushViewController(MarketStockDetailViewController(quote: q), animated: true)
+                let detail: UIViewController = q.isCNIndex ? CNIndexDetailViewController(quote: q) : MarketStockDetailViewController(quote: q)
+                self?.navigationController?.pushViewController(detail, animated: true)
             }, for: .touchUpInside)
             for col in enabledCols {
                 if col.key == "pct" {

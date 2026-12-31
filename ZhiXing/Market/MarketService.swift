@@ -3313,6 +3313,27 @@ final class MarketService {
             group.leave()
         }
 
+        // 3. 并发拉取东财实时盘中个股异动（push2ex.eastmoney.com，覆盖 14:00~15:00 尾盘真实封板/火箭发射异动，补全财联社午后空档）
+        var emChanges: [[String: Any]] = []
+        let emURLStr = "https://push2ex.eastmoney.com/getAllStockChanges?type=8201,4,16,8193&pageindex=0&pagesize=24&ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wzchanges"
+        if let emURL = URL(string: emURLStr) {
+            group.enter()
+            var req = URLRequest(url: emURL)
+            req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+            session.dataTask(with: req) { data, _, _ in
+                defer { group.leave() }
+                guard let data,
+                      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let dataDict = root["data"] as? [String: Any],
+                      let list = dataDict["allstock"] as? [[String: Any]]
+                else { return }
+                lock.lock()
+                emChanges = list
+                lock.unlock()
+            }.resume()
+        }
+
         group.notify(queue: .main) {
             let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
             var cal = Calendar(identifier: .gregorian)
@@ -3325,7 +3346,7 @@ final class MarketService {
             timeFmt.dateFormat = "HH:mm"
 
             let genericSubjects: Set = ["盘面直播", "看盘", "盘面", "A股", "股市直播", "市场", "主力资金", "快评", "收评", "午评", "早评"]
-            let sectorKeywords = ["板块", "概念", "拉升", "走强", "走弱", "下挫", "大涨", "大跌", "低开", "高开", "异动", "翻红", "跳水", "涨停", "跌停", "活跃"]
+            let sectorKeywords = ["板块", "概念", "拉升", "走强", "走弱", "下挫", "大涨", "大跌", "低开", "高开", "异动", "翻红", "跳水", "涨停", "跌停", "活跃", "净流入"]
 
             // 找出最新一个有盘中快讯的交易日（避免盘后或周末混入前一天）
             var latestTradingDay: String?
@@ -3356,8 +3377,8 @@ final class MarketService {
                 let rawContent = (row["content"] as? String) ?? (row["brief"] as? String) ?? rawTitle
                 guard !rawContent.isEmpty else { continue }
 
-                // 跳过纯成交额播报、ETF 收盘、商品期货等非板块异动
-                if rawTitle.contains("ETF") || rawTitle.contains("期货") || rawTitle.contains("成交额突破") || rawTitle.contains("快评") || rawTitle.contains("主力资金监控") {
+                // 跳过纯成交额播报、ETF 播报、商品期货、早午收评（保留含具体板块的主力资金监控异动）
+                if rawTitle.contains("ETF") || rawContent.contains("ETF") || rawTitle.contains("期货") || rawTitle.contains("成交额突破") || rawTitle.contains("快评") || rawTitle.contains("收评") || rawTitle.contains("午评") || rawTitle.contains("早评") {
                     continue
                 }
 
@@ -3433,6 +3454,69 @@ final class MarketService {
                     content: cleaned,
                     stocks: stocks
                 ))
+            }
+
+            // 合并东财尾盘真实封涨停/火箭发射异动（覆盖 14:15~15:00，避免午后无新电报时停在 13:57）
+            let maxCLSMinute = events.map(\.minuteOffset).max() ?? 0
+            if !emChanges.isEmpty {
+                var addedCodes = Set<String>()
+                var afternoonList: [MarketMovementEvent] = []
+                for row in emChanges {
+                    guard let tm = row["tm"] as? Int,
+                          let code = row["c"] as? String,
+                          let name = row["n"] as? String,
+                          let t = row["t"] as? Int,
+                          let info = row["i"] as? String,
+                          !addedCodes.contains(code)
+                    else { continue }
+                    let hh = tm / 10000
+                    let mm = (tm / 100) % 100
+                    let mins = hh * 60 + mm
+                    guard mins >= 570, mins <= 900 else { continue }
+                    let offset: Int = {
+                        if mins <= 690 { return mins - 570 }
+                        if mins < 780 { return 120 }
+                        return min(240, 120 + (mins - 780))
+                    }()
+                    guard offset > maxCLSMinute else { continue }
+                    let cols = info.split(separator: ",")
+                    let pctRatio: Double = {
+                        if let last = cols.last, let v = Double(last), abs(v) <= 0.35 { return v }
+                        if cols.count >= 2, let v = Double(cols[1]), abs(v) <= 0.35 { return v }
+                        if cols.count >= 3, let v = Double(cols[2]), abs(v) <= 0.35 { return v }
+                        return 0
+                    }()
+                    let pct = pctRatio * 100.0
+                    let actionName: String = {
+                        switch t {
+                        case 4, 16: return "封涨停"
+                        case 8201: return "火箭发射"
+                        case 8193: return "大笔买入"
+                        default: return "盘中异动"
+                        }
+                    }()
+                    let isSH = (row["m"] as? Int ?? 0) == 1
+                    let symId = "\(isSH ? "sh" : "sz")\(code)"
+                    let timeStr = String(format: "%02d:%02d", hh, mm)
+                    let pctText = String(format: "%+.2f%%", pct)
+                    let content = "\(name)（\(code)）尾盘\(actionName)，现涨跌幅 \(pctText)，资金快速拉升异动。"
+                    let stk = MarketMovementStock(id: symId, name: name, changePercent: pct)
+                    afternoonList.append(MarketMovementEvent(
+                        id: "em_\(tm)_\(code)",
+                        timeText: timeStr,
+                        minuteOffset: offset,
+                        sectorName: name,
+                        sectorChangePercent: pct,
+                        content: content,
+                        stocks: [stk]
+                    ))
+                    addedCodes.insert(code)
+                    if afternoonList.count >= 3 { break }
+                }
+                if !afternoonList.isEmpty {
+                    events = afternoonList + events
+                    events.sort { $0.minuteOffset > $1.minuteOffset }
+                }
             }
 
             completion(events)

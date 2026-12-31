@@ -56,6 +56,7 @@ final class StockDetailMainChartView: UIView, UIGestureRecognizerDelegate {
     private var panStartEndIndex = 0
     private var longPressGesture: UILongPressGestureRecognizer!
     private var panGesture: UIPanGestureRecognizer!
+    var historyPanGesture: UIPanGestureRecognizer { panGesture }
 
     var currentVisibleRange: Range<Int> {
         guard !candles.isEmpty else { return 0 ..< 0 }

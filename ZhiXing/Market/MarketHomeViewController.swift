@@ -30,6 +30,8 @@ final class MarketHomeViewController: UIViewController {
     private var selectedRegion: StockRegionTab = .cn
     private var cnIndicesExpanded = false
     private var globalIndicesExpanded = false
+    private var isRenderingSharePoster = false
+    private let screenshotObserver = MarketScreenshotShareObserver()
     private var sectorByFlow = false
     private var sectorMoveExpanded = false
     private var cnRankTab = 0
@@ -118,6 +120,10 @@ final class MarketHomeViewController: UIViewController {
         setupNavigationBar()
         setupLayout()
         setupCenterLoadingHUD()
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            return (self.buildHomeSharePayload(), self.renderMarketHomeFullPoster())
+        }
         seedInitialIndices()
         restoreCachedHomeData()
         renderAll()
@@ -248,13 +254,23 @@ final class MarketHomeViewController: UIViewController {
         searchBtn.heightAnchor.constraint(equalToConstant: 28).isActive = true
         searchBtn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
 
+        let shareBtn = UIButton(type: .system)
+        shareBtn.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: iconConfig), for: .normal)
+        shareBtn.tintColor = .label
+        shareBtn.accessibilityLabel = "分享行情"
+        shareBtn.translatesAutoresizingMaskIntoConstraints = false
+        shareBtn.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        shareBtn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        shareBtn.transform = CGAffineTransform(translationX: 0, y: -1.5)
+        shareBtn.addTarget(self, action: #selector(openShareHome), for: .touchUpInside)
+
         colorToggleButton.translatesAutoresizingMaskIntoConstraints = false
         colorToggleButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
         colorToggleButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         colorToggleButton.addTarget(self, action: #selector(toggleColorScheme), for: .touchUpInside)
         updateColorToggleIcon()
 
-        let rightStack = UIStackView(arrangedSubviews: [watchBtn, monitorBtn, searchBtn, colorToggleButton])
+        let rightStack = UIStackView(arrangedSubviews: [watchBtn, monitorBtn, shareBtn, searchBtn, colorToggleButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = 4
@@ -972,14 +988,125 @@ final class MarketHomeViewController: UIViewController {
         }
     }
 
+    @objc private func openShareHome() {
+        MarketShareCardSheetViewController.present(
+            from: self,
+            payload: buildHomeSharePayload(),
+            customPosterImage: renderMarketHomeFullPoster()
+        )
+    }
+
+    private func buildHomeSharePayload() -> MarketSharePayload {
+        if topMode == .commodity {
+            let lead = commodityQuotes.first.map { "\($0.name) \($0.formattedPrice)（\(MarketTheme.formatPercent($0.changePercent))）" } ?? "黄金与大宗商品实时行情"
+            return .marketHome(
+                title: "商品行情",
+                subtitle: "知行 · 商品首页",
+                summary: "【知行商品行情】\(lead)"
+            )
+        } else {
+            let regionName = selectedRegion.rawValue
+            let lead = (indicesByRegion[selectedRegion.key]?.first).map {
+                "\($0.name) \($0.formattedPrice)（\(MarketTheme.formatPercent($0.changePercent))）"
+            } ?? "\(regionName)大盘实时行情"
+            return .marketHome(
+                title: "股票行情 · \(regionName)",
+                subtitle: "知行 · 股票首页",
+                summary: "【知行股票行情 · \(regionName)】\(lead)"
+            )
+        }
+    }
+
+    /// 合成与股票首页 / 商品首页视觉完全一致的整页高清长图（原样天空/行情背景 + 当前选中内容 + 指数与自定义卡片全展开）
+    private func renderMarketHomeFullPoster() -> UIImage? {
+        if topMode == .stock {
+            isRenderingSharePoster = true
+            renderIndexStrip()
+        }
+        view.layoutIfNeeded()
+
+        defer {
+            if topMode == .stock {
+                isRenderingSharePoster = false
+                renderIndexStrip()
+                view.layoutIfNeeded()
+            }
+        }
+
+        let pageW = max(scrollView.bounds.width, view.bounds.width)
+        guard pageW > 40 else { return nil }
+
+        let headerH: CGFloat = 50
+        let pillsH: CGFloat = (topMode == .stock && !regionPillsBar.isHidden) ? regionPillsBar.bounds.height : 0
+        let contentH = contentStack.bounds.height
+        let footerH: CGFloat = 44
+        let totalH = headerH + pillsH + 8 + contentH + footerH
+
+        let scale: CGFloat = totalH > 3200 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let isDark = traitCollection.userInterfaceStyle == .dark
+
+        return UIGraphicsImageRenderer(size: CGSize(width: pageW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+
+            // 1. 按 1:1 比例绘制页面背景（绝不纵向拉伸太阳/云层），下方自然衔接底色
+            let fallbackBg = view.backgroundColor?.resolvedColor(with: traitCollection) ?? .systemGroupedBackground
+            skyBackdropView.renderForLongPoster(in: cg, width: pageW, totalHeight: totalH, fallbackBottomColor: fallbackBg)
+
+            // 2. 顶部标题
+            let titleText = topMode == .commodity ? "商品行情" : "股票行情 · \(selectedRegion.rawValue)"
+            let titleAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 18, weight: .heavy),
+                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection),
+            ]
+            let tSize = (titleText as NSString).size(withAttributes: titleAttr)
+            (titleText as NSString).draw(at: CGPoint(x: (pageW - tSize.width) * 0.5, y: 15), withAttributes: titleAttr)
+
+            var curY = headerH
+            // 3. 股票市场胶囊栏
+            if pillsH > 0 {
+                cg.saveGState()
+                cg.translateBy(x: 0, y: curY)
+                regionPillsBar.layer.render(in: cg)
+                cg.restoreGState()
+                curY += pillsH
+            }
+
+            curY += 8
+            // 4. 页面主体（严格保留当前选中板块/榜单，且所有大盘指数与自定义卡片完整网格展开）
+            let insetX = max(0, (pageW - contentStack.bounds.width) * 0.5)
+            cg.saveGState()
+            cg.translateBy(x: insetX, y: curY)
+            contentStack.layer.render(in: cg)
+            cg.restoreGState()
+
+            // 5. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.40)
+            let leftText = topMode == .commodity ? "知行 · 商品行情" : "知行 · 股票行情（\(selectedRegion.rawValue)）"
+            (leftText as NSString).draw(
+                in: CGRect(x: 16, y: footY, width: pageW - 140, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: pageW - 16 - rSize.width, y: footY), withAttributes: rAttr)
+        }
+    }
+
     private func renderIndexStrip() {
         guard topMode == .stock else { return }
         let items = indicesByRegion[selectedRegion.key] ?? []
         let canExpand = (selectedRegion == .cn) || (selectedRegion == .global && items.count > 3)
         let isExpanded = (selectedRegion == .cn && cnIndicesExpanded) || (selectedRegion == .global && globalIndicesExpanded)
-        let showGrid = canExpand && isExpanded
+        let showGrid = isRenderingSharePoster || (canExpand && isExpanded)
 
-        indexExpandBtn.isHidden = !canExpand
+        indexExpandBtn.isHidden = isRenderingSharePoster || !canExpand
         updateIndexExpandButton()
 
         indexScrollView.isHidden = showGrid
@@ -989,7 +1116,7 @@ final class MarketHomeViewController: UIViewController {
             indexGridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let cols = 3
             var gridCards: [UIView] = items.map { makeSparkIndexCard($0, isGrid: true) }
-            if selectedRegion == .global {
+            if !isRenderingSharePoster && selectedRegion == .global {
                 gridCards.append(makeCustomAddCard(for: .global, isGrid: true))
             }
             let rows = (gridCards.count + cols - 1) / cols
@@ -2031,7 +2158,7 @@ final class MarketHomeViewController: UIViewController {
                     let p = UILabel(); p.text = MarketTheme.formatPercent(sec.changePercent); p.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold); p.textColor = MarketTheme.changeColor(for: sec.changePercent)
                     let s = UIStackView(arrangedSubviews: [n, p]); s.axis = .vertical; s.spacing = 4; s.isUserInteractionEnabled = false; s.translatesAutoresizingMaskIntoConstraints = false
                     tile.addSubview(s); pin(s, in: tile, inset: 11)
-                    tile.addAction(UIAction { [weak self] _ in self?.pushVC(MarketSectorDetailViewController(sector: sec)) }, for: .touchUpInside)
+                    tile.addAction(UIAction { [weak self] _ in self?.pushVC(CNSectorDetailViewController(sector: sec)) }, for: .touchUpInside)
                     row.addArrangedSubview(tile)
                 }
                 grid.addArrangedSubview(row)
@@ -3337,7 +3464,13 @@ final class MarketHomeViewController: UIViewController {
     @objc private func openFloatingMonitorManage() { pushVC(FloatingMonitorManageViewController()) }
     @objc private func openSearch() { pushVC(MarketSearchViewController()) }
     @objc private func openIndexManager() { pushVC(MarketIndexManagerViewController()) }
-    private func openStockDetail(_ q: MarketQuote) { pushVC(MarketStockDetailViewController(quote: q)) }
+    private func openStockDetail(_ q: MarketQuote) {
+        if q.isCNIndex {
+            pushVC(CNIndexDetailViewController(quote: q))
+        } else {
+            pushVC(MarketStockDetailViewController(quote: q))
+        }
+    }
     private func pushVC(_ vc: UIViewController) { vc.hidesBottomBarWhenPushed = true; navigationController?.pushViewController(vc, animated: true) }
 }
 

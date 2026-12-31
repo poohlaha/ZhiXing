@@ -1221,6 +1221,8 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
     private var isSyncingScroll = false
 
     private var categoryButtons: [UIButton] = []
+    private let categoryUnderline = UIView()
+    private var categoryUnderlineCenterX: NSLayoutConstraint?
     private var sortHeaderViews: [SectorSortHeaderControl] = []
     private let headerRightScroll = UIScrollView()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -1241,37 +1243,74 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
     }
 
     private func setupUI() {
-        // 1. 顶部 4 个分类胶囊（全部 / 行业 / 概念 / 地域）
+        // 1. 顶部带动画下划线的 4-Tab 栏（全部 / 行业 / 概念 / 地域，无底色、融入背景）
+        let tabsBar = UIView()
+        tabsBar.backgroundColor = .clear
+        tabsBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabsBar)
+
         let pillsStack = UIStackView()
         pillsStack.axis = .horizontal
-        pillsStack.spacing = 10
-        pillsStack.alignment = .center
+        pillsStack.distribution = .fillEqually
+        pillsStack.alignment = .fill
         pillsStack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(pillsStack)
+        tabsBar.addSubview(pillsStack)
 
         for cat in MarketSectorRankCategory.allCases {
             let btn = UIButton(type: .system)
             btn.setTitle(cat.title, for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
-            btn.layer.cornerRadius = 15
-            btn.applyContentInsets(UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16))
+            btn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .medium)
             btn.addAction(UIAction { [weak self] _ in
                 guard let self, self.selectedCategory != cat else { return }
                 self.selectedCategory = cat
-                self.updateCategoryPillsVisual()
+                self.updateCategoryPillsVisual(animated: true)
                 self.loadData()
             }, for: .touchUpInside)
             categoryButtons.append(btn)
             pillsStack.addArrangedSubview(btn)
         }
-        pillsStack.addArrangedSubview(UIView())
-        updateCategoryPillsVisual()
 
-        // 2. 吸顶表头行（左侧固定「名称」 + 右侧可横滑排序列头）
+        categoryUnderline.backgroundColor = AppTheme.primaryColor
+        categoryUnderline.layer.cornerRadius = 1.5
+        categoryUnderline.translatesAutoresizingMaskIntoConstraints = false
+        tabsBar.addSubview(categoryUnderline)
+
+        let initCX = categoryUnderline.centerXAnchor.constraint(equalTo: categoryButtons[0].centerXAnchor)
+        categoryUnderlineCenterX = initCX
+        NSLayoutConstraint.activate([
+            tabsBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            tabsBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            tabsBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            tabsBar.heightAnchor.constraint(equalToConstant: 38),
+
+            pillsStack.topAnchor.constraint(equalTo: tabsBar.topAnchor),
+            pillsStack.leadingAnchor.constraint(equalTo: tabsBar.leadingAnchor),
+            pillsStack.trailingAnchor.constraint(equalTo: tabsBar.trailingAnchor),
+            pillsStack.bottomAnchor.constraint(equalTo: tabsBar.bottomAnchor, constant: -4),
+
+            initCX,
+            categoryUnderline.bottomAnchor.constraint(equalTo: tabsBar.bottomAnchor, constant: -1),
+            categoryUnderline.widthAnchor.constraint(equalToConstant: 22),
+            categoryUnderline.heightAnchor.constraint(equalToConstant: 3),
+        ])
+        updateCategoryPillsVisual(animated: false)
+
+        // 2. 融合背景的半透明大卡片容器（无竖线、无表头横线、左侧名称列完全透出背景）
+        let tableCard = UIView()
+        tableCard.backgroundColor = StockDetailUI.translucentCardBg
+        tableCard.layer.cornerRadius = 16
+        tableCard.layer.cornerCurve = .continuous
+        tableCard.layer.borderWidth = 0.5
+        tableCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
+        tableCard.clipsToBounds = true
+        tableCard.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableCard)
+
+        // 吸顶表头行（左侧固定「名称」 + 右侧可横滑排序列头）
         let headerBar = UIView()
         headerBar.backgroundColor = .clear
         headerBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(headerBar)
+        tableCard.addSubview(headerBar)
 
         let nameHeader = UILabel()
         nameHeader.text = "名称"
@@ -1305,11 +1344,6 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
         }
         updateSortHeadersVisual()
 
-        let headerSep = UIView()
-        headerSep.backgroundColor = UIColor.separator.withAlphaComponent(0.3)
-        headerSep.translatesAutoresizingMaskIntoConstraints = false
-        headerBar.addSubview(headerSep)
-
         // 3. 列表主体
         tableView.dataSource = self
         tableView.delegate = self
@@ -1320,25 +1354,26 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
         tableView.translatesAutoresizingMaskIntoConstraints = false
         refreshCtrl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
         tableView.refreshControl = refreshCtrl
-        view.addSubview(tableView)
+        tableCard.addSubview(tableView)
 
         loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
         NSLayoutConstraint.activate([
-            pillsStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            pillsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            pillsStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            tableCard.topAnchor.constraint(equalTo: tabsBar.bottomAnchor, constant: 10),
+            tableCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            tableCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            tableCard.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
 
-            headerBar.topAnchor.constraint(equalTo: pillsStack.bottomAnchor, constant: 12),
-            headerBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            headerBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerBar.topAnchor.constraint(equalTo: tableCard.topAnchor, constant: 4),
+            headerBar.leadingAnchor.constraint(equalTo: tableCard.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: tableCard.trailingAnchor),
             headerBar.heightAnchor.constraint(equalToConstant: 34),
 
-            nameHeader.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 16),
+            nameHeader.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 14),
             nameHeader.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            nameHeader.widthAnchor.constraint(equalToConstant: leftColumnWidth - 16),
+            nameHeader.widthAnchor.constraint(equalToConstant: leftColumnWidth - 14),
 
             headerRightScroll.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: leftColumnWidth),
             headerRightScroll.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
@@ -1347,30 +1382,38 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
 
             headerColsStack.topAnchor.constraint(equalTo: headerRightScroll.contentLayoutGuide.topAnchor),
             headerColsStack.leadingAnchor.constraint(equalTo: headerRightScroll.contentLayoutGuide.leadingAnchor),
-            headerColsStack.trailingAnchor.constraint(equalTo: headerRightScroll.contentLayoutGuide.trailingAnchor, constant: -16),
+            headerColsStack.trailingAnchor.constraint(equalTo: headerRightScroll.contentLayoutGuide.trailingAnchor, constant: -12),
             headerColsStack.bottomAnchor.constraint(equalTo: headerRightScroll.contentLayoutGuide.bottomAnchor),
             headerColsStack.heightAnchor.constraint(equalTo: headerRightScroll.frameLayoutGuide.heightAnchor),
 
             tableView.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: tableCard.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: tableCard.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: tableCard.bottomAnchor),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
         ])
     }
 
-    private func updateCategoryPillsVisual() {
-        let isDark = traitCollection.userInterfaceStyle == .dark
-        let activeBg: UIColor = isDark ? MarketTheme.primaryColor : .label
-        let activeFg: UIColor = isDark ? .white : .systemBackground
-        let inactiveBg: UIColor = isDark ? MarketTheme.softFill : UIColor(red: 0.96, green: 0.965, blue: 0.973, alpha: 1)
+    private func updateCategoryPillsVisual(animated: Bool = true) {
+        var activeBtn: UIButton?
         for (i, cat) in MarketSectorRankCategory.allCases.enumerated() {
             let on = cat == selectedCategory
             let b = categoryButtons[i]
-            b.backgroundColor = on ? activeBg : inactiveBg
-            b.applyForegroundColor(on ? activeFg : .secondaryLabel)
+            b.backgroundColor = .clear
+            b.titleLabel?.font = .systemFont(ofSize: 14.5, weight: on ? .bold : .medium)
+            b.setTitleColor(on ? .label : .secondaryLabel, for: .normal)
+            if on { activeBtn = b }
+        }
+        if let target = activeBtn {
+            categoryUnderlineCenterX?.isActive = false
+            categoryUnderlineCenterX = categoryUnderline.centerXAnchor.constraint(equalTo: target.centerXAnchor)
+            categoryUnderlineCenterX?.isActive = true
+            categoryUnderline.backgroundColor = AppTheme.primaryColor
+            if animated {
+                UIView.animate(withDuration: 0.22) { self.view.layoutIfNeeded() }
+            }
         }
     }
 
@@ -1470,7 +1513,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
         }
         cell.onTapRow = { [weak self] in
             self?.navigationController?.pushViewController(
-                MarketSectorDetailViewController(sector: item.toMarketSector()),
+                CNSectorDetailViewController(sector: item.toMarketSector()),
                 animated: true
             )
         }
@@ -1481,7 +1524,7 @@ final class MarketSectorRankingViewController: UIViewController, UITableViewData
         tableView.deselectRow(at: indexPath, animated: true)
         let item = sortedItems[indexPath.row]
         navigationController?.pushViewController(
-            MarketSectorDetailViewController(sector: item.toMarketSector()),
+            CNSectorDetailViewController(sector: item.toMarketSector()),
             animated: true
         )
     }
@@ -1541,19 +1584,20 @@ final class SectorSortHeaderControl: UIControl {
 
     private func updateArrows() {
         let inactive = UIColor.tertiaryLabel.withAlphaComponent(0.45)
+        titleLabel.font = .systemFont(ofSize: 12, weight: .regular)
         switch sortState {
         case .none:
             upArrow.textColor = inactive
             downArrow.textColor = inactive
             titleLabel.textColor = .tertiaryLabel
         case .ascending:
-            upArrow.textColor = .label
+            upArrow.textColor = AppTheme.primaryColor
             downArrow.textColor = inactive
-            titleLabel.textColor = .label
+            titleLabel.textColor = .secondaryLabel
         case .descending:
             upArrow.textColor = inactive
-            downArrow.textColor = .label
-            titleLabel.textColor = .label
+            downArrow.textColor = AppTheme.primaryColor
+            titleLabel.textColor = .secondaryLabel
         }
     }
 }
@@ -1729,8 +1773,8 @@ final class MarketMovementChartView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), rect.width > 80, rect.height > 60 else { return }
-        let topPad: CGFloat = 6
-        let bottomPad: CGFloat = 20
+        let topPad: CGFloat = 14
+        let bottomPad: CGFloat = 24
         let plotRect = CGRect(x: 0, y: topPad, width: rect.width, height: max(20, rect.height - topPad - bottomPad))
 
         // 1. 4×4 淡灰虚线网格
@@ -1767,7 +1811,7 @@ final class MarketMovementChartView: UIView {
         let baseClose = shPrevClose > 0 ? shPrevClose : shCloses[0]
         let minP = shCloses.min() ?? baseClose
         let maxP = shCloses.max() ?? baseClose
-        let maxDev = max(baseClose * 0.002, max(abs(maxP - baseClose), abs(minP - baseClose)) * 1.25)
+        let maxDev = max(baseClose * 0.002, max(abs(maxP - baseClose), abs(minP - baseClose)) * 1.06)
         let yMax = baseClose + maxDev
         let yMin = baseClose - maxDev
         let ySpan = max(0.01, yMax - yMin)
@@ -1801,14 +1845,34 @@ final class MarketMovementChartView: UIView {
         }
 
         let linePath = UIBezierPath()
+        let areaPath = UIBezierPath()
         for i in 0 ..< shCloses.count {
             let pt = pointFor(minuteIdx: i)
-            if i == 0 { linePath.move(to: pt) }
-            else { linePath.addLine(to: pt) }
+            if i == 0 {
+                linePath.move(to: pt)
+                areaPath.move(to: CGPoint(x: pt.x, y: plotRect.maxY))
+                areaPath.addLine(to: pt)
+            } else {
+                linePath.addLine(to: pt)
+                areaPath.addLine(to: pt)
+            }
         }
+        let lastPt = pointFor(minuteIdx: shCloses.count - 1)
+        areaPath.addLine(to: CGPoint(x: lastPt.x, y: plotRect.maxY))
+        areaPath.close()
+
+        let strokeCol = UIColor(red: 0.17, green: 0.45, blue: 0.90, alpha: 1)
+        ctx.saveGState()
+        areaPath.addClip()
+        let gradColors = [strokeCol.withAlphaComponent(0.18).cgColor, strokeCol.withAlphaComponent(0.02).cgColor] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: gradColors, locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: plotRect.minY), end: CGPoint(x: 0, y: plotRect.maxY), options: [])
+        }
+        ctx.restoreGState()
+
         linePath.lineWidth = 1.35
         linePath.lineJoinStyle = .round
-        UIColor(red: 0.17, green: 0.45, blue: 0.90, alpha: 1).setStroke()
+        strokeCol.setStroke()
         linePath.stroke()
 
         // 3. 精选最多 7 个不重复板块的真实异动打点 + 竖直引线 + 红绿边框胶囊标签（自动避让防重叠）
@@ -2149,7 +2213,7 @@ final class MarketMovementDetailViewController: UIViewController {
                 mainNetInflowYi: 0,
                 category: .stock
             )
-            self?.navigationController?.pushViewController(MarketSectorDetailViewController(sector: sec), animated: true)
+            self?.navigationController?.pushViewController(CNSectorDetailViewController(sector: sec), animated: true)
         })
 
         for st in event.stocks.prefix(5) {
@@ -2228,10 +2292,10 @@ final class MarketMovementDetailViewController: UIViewController {
         let ctrl = UIControl()
         ctrl.backgroundColor = UIColor { trait in
             trait.userInterfaceStyle == .dark
-                ? MarketTheme.softFill
-                : UIColor(red: 0.96, green: 0.965, blue: 0.973, alpha: 1)
+                ? UIColor.white.withAlphaComponent(0.065)
+                : UIColor.white.withAlphaComponent(0.32)
         }
-        ctrl.layer.cornerRadius = 4
+        ctrl.layer.cornerRadius = 8
 
         let nameLbl = UILabel()
         nameLbl.text = title

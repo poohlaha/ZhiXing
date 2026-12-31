@@ -1155,9 +1155,9 @@ final class FundHistoryFullViewController: UIViewController, UITableViewDataSour
         title = "历史业绩"
         view.backgroundColor = MarketTheme.pageBackground
 
-        // 顶部下划线样式 3-Tab 栏（对齐图3：历史业绩 / 历史净值 / 历史分红）
+        // 顶部下划线样式 3-Tab 栏（无背景、融入天空背景）
         let tabBar = UIView()
-        tabBar.backgroundColor = MarketTheme.cardBackground
+        tabBar.backgroundColor = .clear
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tabBar)
 
@@ -1183,7 +1183,8 @@ final class FundHistoryFullViewController: UIViewController, UITableViewDataSour
         tabBar.addSubview(indicatorBar)
 
         let tabSep = UIView()
-        tabSep.backgroundColor = UIColor.separator.withAlphaComponent(0.22)
+        tabSep.backgroundColor = .clear
+        tabSep.isHidden = true
         tabSep.translatesAutoresizingMaskIntoConstraints = false
         tabBar.addSubview(tabSep)
 
@@ -1191,8 +1192,11 @@ final class FundHistoryFullViewController: UIViewController, UITableViewDataSour
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
 
-        card.backgroundColor = MarketTheme.cardBackground
-        card.layer.cornerRadius = 14
+        card.backgroundColor = StockDetailUI.translucentCardBg
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(card)
 
@@ -1201,10 +1205,13 @@ final class FundHistoryFullViewController: UIViewController, UITableViewDataSour
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(bodyStack)
 
-        // 历史净值分页容器（支持向下滚动自动加载下一页，仅顶部圆角、白底贴到底部）
-        navCard.backgroundColor = MarketTheme.cardBackground
-        navCard.layer.cornerRadius = 14
+        // 历史净值分页容器（半透明融入背景，支持向下滚动自动加载下一页）
+        navCard.backgroundColor = StockDetailUI.translucentCardBg
+        navCard.layer.cornerRadius = 16
+        navCard.layer.cornerCurve = .continuous
         navCard.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        navCard.layer.borderWidth = 0.5
+        navCard.layer.borderColor = StockDetailUI.translucentCardBorder.cgColor
         navCard.clipsToBounds = true
         navCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(navCard)

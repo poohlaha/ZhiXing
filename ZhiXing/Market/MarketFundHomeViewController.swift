@@ -18,8 +18,10 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 
     // 导航栏右侧控件（与股票首页完全统一）
     private let watchButton = UIButton(type: .system)
+    private let shareButton = UIButton(type: .system)
     private let searchButton = UIButton(type: .system)
     private let colorToggleButton = UIButton(type: .system)
+    private let screenshotObserver = MarketScreenshotShareObserver()
 
     // Hero 估值与温度卡片
     private let heroCard = FundCardContainerView(cornerRadius: 20, showsShadow: true)
@@ -59,6 +61,10 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
 
         setupNavigationBar()
         setupLayout()
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            return (self.buildFundHomeSharePayload(), self.renderFundHomeFullPoster())
+        }
         renderContent()
         fetchLiveData()
 
@@ -114,6 +120,16 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         watchButton.applyContentInsets(UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9))
         watchButton.addTarget(self, action: #selector(openWatchlist), for: .touchUpInside)
 
+        shareButton.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: iconConfig), for: .normal)
+        shareButton.accessibilityLabel = "分享基金首页"
+        shareButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            shareButton.widthAnchor.constraint(equalToConstant: 28),
+            shareButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        shareButton.transform = CGAffineTransform(translationX: 0, y: -1.5)
+        shareButton.addTarget(self, action: #selector(openShareFundHome), for: .touchUpInside)
+
         searchButton.setImage(UIImage(systemName: "magnifyingglass", withConfiguration: iconConfig), for: .normal)
         searchButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -129,7 +145,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         ])
         colorToggleButton.addTarget(self, action: #selector(toggleColorScheme), for: .touchUpInside)
 
-        let rightStack = UIStackView(arrangedSubviews: [watchButton, searchButton, colorToggleButton])
+        let rightStack = UIStackView(arrangedSubviews: [watchButton, shareButton, searchButton, colorToggleButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = 4
@@ -141,6 +157,7 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
     private func applyNavBarChrome() {
         watchButton.backgroundColor = MarketTheme.primarySoftBackground
         watchButton.applyForegroundColor(MarketTheme.primaryColor)
+        shareButton.tintColor = .label
         searchButton.tintColor = .label
         updateColorToggleIcon()
     }
@@ -188,6 +205,82 @@ final class MarketFundHomeViewController: UIViewController, UIScrollViewDelegate
         let vc = MarketFundHoldingsViewController()
         vc.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(vc, animated: true)
+    }
+
+    @objc private func openShareFundHome() {
+        MarketShareCardSheetViewController.present(
+            from: self,
+            payload: buildFundHomeSharePayload(),
+            customPosterImage: renderFundHomeFullPoster()
+        )
+    }
+
+    private func buildFundHomeSharePayload() -> MarketSharePayload {
+        let tabNames = ["热门", "涨幅", "稳健"]
+        let tabTitle = tabNames[min(max(selectedFundTab, 0), tabNames.count - 1)]
+        let pctStr = MarketTheme.formatPercent(heroIntradayPct)
+        return .marketHome(
+            title: "基金行情 · \(tabTitle)",
+            subtitle: "知行 · 基金首页",
+            summary: "【知行基金行情】市场今日估算 \(pctStr)，当前筛选：\(tabTitle)基金与主题板块热力图"
+        )
+    }
+
+    /// 合成与基金首页视觉完全一致的整页高清长图（原样柔和行情背景 + Hero估值卡 + 主题板块 + 当前选中筛选下的热门基金）
+    private func renderFundHomeFullPoster() -> UIImage? {
+        view.layoutIfNeeded()
+        let pageW = max(scrollView.bounds.width, view.bounds.width)
+        guard pageW > 40 else { return nil }
+
+        let headerH: CGFloat = 50
+        let contentH = contentStack.bounds.height
+        let footerH: CGFloat = 44
+        let totalH = headerH + 6 + contentH + footerH
+
+        let scale: CGFloat = totalH > 3200 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let isDark = traitCollection.userInterfaceStyle == .dark
+
+        return UIGraphicsImageRenderer(size: CGSize(width: pageW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+
+            // 1. 按 1:1 比例绘制基金首页柔和行情背景，下方自然延续底色
+            let fallbackBg = FundSurfaceTheme.pageBackground.resolvedColor(with: traitCollection)
+            skyBackdropView.renderForLongPoster(in: cg, width: pageW, totalHeight: totalH, fallbackBottomColor: fallbackBg)
+
+            // 2. 顶部标题
+            let titleAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 18, weight: .heavy),
+                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection),
+            ]
+            let titleText = "基金行情" as NSString
+            let tSize = titleText.size(withAttributes: titleAttr)
+            titleText.draw(at: CGPoint(x: (pageW - tSize.width) * 0.5, y: 15), withAttributes: titleAttr)
+
+            // 3. 页面主体（严格保留当前选中的热门/涨幅/稳健基金与主题板块）
+            let insetX = max(0, (pageW - contentStack.bounds.width) * 0.5)
+            cg.saveGState()
+            cg.translateBy(x: insetX, y: headerH + 6)
+            contentStack.layer.render(in: cg)
+            cg.restoreGState()
+
+            // 4. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.40)
+            let leftText = "知行 · 基金行情"
+            (leftText as NSString).draw(
+                in: CGRect(x: 16, y: footY, width: pageW - 140, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: pageW - 16 - rSize.width, y: footY), withAttributes: rAttr)
+        }
     }
 
     @objc private func openSearch() {

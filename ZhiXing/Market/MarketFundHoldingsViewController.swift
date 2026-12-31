@@ -203,7 +203,9 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
     private let backButton = UIButton(type: .system)
     private let navTitleLabel = UILabel()
     private let alipayJumpButton = UIControl()
+    private let shareHoldingsButton = UIButton(type: .system)
     private let addHoldingButton = UIButton(type: .system)
+    private let screenshotObserver = MarketScreenshotShareObserver()
 
     // 市场热点（额度放开提醒 + 基金公告 + 实时财经新闻，最多 5 张轮播，不含板块）
     private var liveHotNews: [MarketService.MarketHotNewsItem] = []
@@ -257,6 +259,7 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
 
     // 内联占位槽（未吸顶时承载 headerControlsView，吸顶后保持高度不抖动）
     private let inlineHeaderSlot = UIView()
+    private var inlineHeaderSlotHeightConstraint: NSLayoutConstraint?
     private let headerControlsView = FundHoldingsStickyHeaderView()
 
     private let holdingsListStack = UIStackView()
@@ -329,8 +332,17 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
         hotspotCarouselView.startAutoScroll()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            return (self.buildHoldingsSharePayload(), self.renderHoldingsFullPoster())
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        screenshotObserver.stop()
         hotspotCarouselView.stopAutoScroll()
         closeSortDropdown(animated: false)
         if let top = navigationController?.topViewController,
@@ -338,6 +350,132 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
            !(top is FundHolidayTradingRulesViewController)
         {
             navigationController?.setNavigationBarHidden(false, animated: animated)
+        }
+    }
+
+    @objc private func openShareHoldings() {
+        MarketShareCardSheetViewController.present(
+            from: self,
+            payload: buildHoldingsSharePayload(),
+            customPosterImage: renderHoldingsFullPoster()
+        )
+    }
+
+    private func buildHoldingsSharePayload() -> MarketSharePayload {
+        let holdings = MarketStore.shared.holdings
+        let fundHoldings = holdings.filter { $0.key.hasPrefix("fund_") && $0.value.shares > 0 }
+        var totalAmt = 0.0
+        var totalCost = 0.0
+        var totalEst = 0.0
+        var totalCum = 0.0
+        for (itemId, h) in fundHoldings {
+            let code = String(itemId.dropFirst(5))
+            let nav = MarketFundWatchlistViewController.cachedFundNav(for: code) ?? h.costPrice
+            let amt = h.shares * nav
+            let holdPnl = (nav - h.costPrice) * h.shares
+            totalAmt += amt
+            totalCost += h.shares * h.costPrice
+            totalCum += holdPnl + h.realizedProfit
+            if let est = MarketFundWatchlistViewController.cachedFundEstimate(for: code) {
+                totalEst += amt * (est.estPct / 100.0)
+            }
+        }
+        let holdPnl = totalAmt - totalCost
+        let estPct = totalAmt > 0 ? (totalEst / totalAmt * 100.0) : nil
+        let holdPct = totalCost > 0 ? (holdPnl / totalCost * 100.0) : nil
+        return .holdings(
+            totalAmount: totalAmt,
+            todayEst: totalEst,
+            todayEstPct: estPct,
+            holdProfit: holdPnl,
+            holdProfitPct: holdPct,
+            cumProfit: totalCum,
+            holdingCount: fundHoldings.count
+        )
+    }
+
+    /// 合成与基金持仓页视觉完全一致的整页高清长图（同款主题背景 + 全部持仓基金，自动隐藏视图图标/排序按钮/分组栏与市场热点滚动卡片）
+    private func renderHoldingsFullPoster() -> UIImage? {
+        let prevGroup = activeGroup
+        let switchedGroup = (prevGroup != .smart(.all))
+        if switchedGroup {
+            activeGroup = .smart(.all)
+            renderAll()
+        }
+        headerControlsView.setShareExportMode(true)
+        inlineHeaderSlotHeightConstraint?.constant = FundHoldingsStickyHeaderView.exportHeight
+        view.layoutIfNeeded()
+        defer {
+            headerControlsView.setShareExportMode(false)
+            inlineHeaderSlotHeightConstraint?.constant = FundHoldingsStickyHeaderView.fixedHeight
+            if switchedGroup {
+                activeGroup = prevGroup
+                renderAll()
+            }
+            view.layoutIfNeeded()
+        }
+
+        let pageW = max(scrollView.bounds.width, view.bounds.width)
+        guard pageW > 40 else { return nil }
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let primary = AppTheme.primaryColor.resolvedColor(with: traitCollection)
+        let pageBg = FundSurfaceTheme.pageBackground.resolvedColor(with: traitCollection)
+
+        let topPad: CGFloat = 14
+        let heroH = heroContainer.bounds.height
+        // 精确按持仓列表实际内容高度裁剪，去掉底部多余空白
+        let sheetContentH = max(140, holdingsListStack.frame.maxY + 18)
+        let footerH: CGFloat = 44
+        let totalH = topPad + heroH + 6 + sheetContentH + footerH
+
+        let scale: CGFloat = totalH > 3200 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+
+        return UIGraphicsImageRenderer(size: CGSize(width: pageW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+
+            // 1. 与基金持仓页完全一致的背景：上半部分纯主题色，下半部分平滑衔接页面底色
+            pageBg.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: pageW, height: totalH))
+            let purpleH = topPad + heroH + 34
+            primary.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: pageW, height: purpleH))
+
+            // 2. 顶部资产与收益汇总区
+            cg.saveGState()
+            cg.translateBy(x: 0, y: topPad)
+            heroContainer.layer.render(in: cg)
+            cg.restoreGState()
+
+            // 3. 持仓主体圆角卡片（仅保留「我的持有 + 列头 + 全部持仓列表」，无红框控件与热点滚动卡）
+            let sheetY = topPad + heroH + 6
+            let sheetRect = CGRect(x: 0, y: sheetY, width: pageW, height: sheetContentH)
+            cg.saveGState()
+            let clipPath = UIBezierPath(
+                roundedRect: sheetRect,
+                byRoundingCorners: [.topLeft, .topRight],
+                cornerRadii: CGSize(width: 20, height: 20)
+            )
+            clipPath.addClip()
+            cg.translateBy(x: 0, y: sheetY)
+            holdingsSheetView.layer.render(in: cg)
+            cg.restoreGState()
+
+            // 4. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.40)
+            ("知行 · 我的基金持仓" as NSString).draw(
+                in: CGRect(x: 16, y: footY, width: pageW - 140, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: pageW - 16 - rSize.width, y: footY), withAttributes: rAttr)
         }
     }
 
@@ -564,9 +702,22 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
             self?.presentAddHoldingPicker()
         }, for: .touchUpInside)
 
+        shareHoldingsButton.setImage(
+            UIImage(
+                systemName: "square.and.arrow.up",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            ),
+            for: .normal
+        )
+        shareHoldingsButton.tintColor = .white
+        shareHoldingsButton.accessibilityLabel = "分享基金持仓"
+        shareHoldingsButton.translatesAutoresizingMaskIntoConstraints = false
+        shareHoldingsButton.addTarget(self, action: #selector(openShareHoldings), for: .touchUpInside)
+
         navRow.addSubview(backButton)
         navRow.addSubview(navTitleLabel)
         navRow.addSubview(alipayJumpButton)
+        navRow.addSubview(shareHoldingsButton)
         navRow.addSubview(addHoldingButton)
 
         // 假期通知条
@@ -642,10 +793,15 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
 
             addHoldingButton.trailingAnchor.constraint(equalTo: navRow.trailingAnchor, constant: -8),
             addHoldingButton.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
-            addHoldingButton.widthAnchor.constraint(equalToConstant: 34),
-            addHoldingButton.heightAnchor.constraint(equalToConstant: 34),
+            addHoldingButton.widthAnchor.constraint(equalToConstant: 32),
+            addHoldingButton.heightAnchor.constraint(equalToConstant: 32),
 
-            alipayJumpButton.trailingAnchor.constraint(equalTo: addHoldingButton.leadingAnchor, constant: -4),
+            shareHoldingsButton.trailingAnchor.constraint(equalTo: addHoldingButton.leadingAnchor, constant: -2),
+            shareHoldingsButton.centerYAnchor.constraint(equalTo: navRow.centerYAnchor, constant: -2.0),
+            shareHoldingsButton.widthAnchor.constraint(equalToConstant: 30),
+            shareHoldingsButton.heightAnchor.constraint(equalToConstant: 30),
+
+            alipayJumpButton.trailingAnchor.constraint(equalTo: shareHoldingsButton.leadingAnchor, constant: -6),
             alipayJumpButton.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
 
             noticeBar.topAnchor.constraint(equalTo: pinnedTopChrome.bottomAnchor),
@@ -841,6 +997,9 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
         let exactBottom = holdingsListStack.bottomAnchor.constraint(equalTo: holdingsSheetView.bottomAnchor, constant: -28)
         exactBottom.priority = .fittingSizeLevel
 
+        let slotH = inlineHeaderSlot.heightAnchor.constraint(equalToConstant: FundHoldingsStickyHeaderView.fixedHeight)
+        inlineHeaderSlotHeightConstraint = slotH
+
         NSLayoutConstraint.activate([
             holdingsSheetGlassBacking.topAnchor.constraint(equalTo: holdingsSheetView.topAnchor),
             holdingsSheetGlassBacking.leadingAnchor.constraint(equalTo: holdingsSheetView.leadingAnchor),
@@ -850,7 +1009,7 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
             inlineHeaderSlot.topAnchor.constraint(equalTo: holdingsSheetView.topAnchor),
             inlineHeaderSlot.leadingAnchor.constraint(equalTo: holdingsSheetView.leadingAnchor),
             inlineHeaderSlot.trailingAnchor.constraint(equalTo: holdingsSheetView.trailingAnchor),
-            inlineHeaderSlot.heightAnchor.constraint(equalToConstant: FundHoldingsStickyHeaderView.fixedHeight),
+            slotH,
 
             holdingsListStack.topAnchor.constraint(equalTo: inlineHeaderSlot.bottomAnchor),
             holdingsListStack.leadingAnchor.constraint(equalTo: holdingsSheetView.leadingAnchor),
@@ -2463,6 +2622,7 @@ final class MarketFundHoldingsViewController: UIViewController, UIScrollViewDele
 
 private final class FundHoldingsStickyHeaderView: UIView {
     static let fixedHeight: CGFloat = 122
+    static let exportHeight: CGFloat = 80
 
     var onTapViewSwitcher: (() -> Void)?
     var onTapSortDropdown: (() -> Void)?
@@ -2490,6 +2650,21 @@ private final class FundHoldingsStickyHeaderView: UIView {
     private var toolbarTrail: NSLayoutConstraint?
     private var colLead: NSLayoutConstraint?
     private var colTrail: NSLayoutConstraint?
+    private var pillsTopConstraint: NSLayoutConstraint?
+    private var pillsHeightConstraint: NSLayoutConstraint?
+    private var colTopConstraint: NSLayoutConstraint?
+
+    /// 分享导出模式：隐藏视图图标、排序下拉/箭头与分组胶囊并收拢高度，保留紧凑干净的「我的持有 + 列头」
+    func setShareExportMode(_ enabled: Bool) {
+        viewSwitchButton.isHidden = enabled
+        sortButton.isHidden = enabled
+        verticalHairline.isHidden = enabled
+        sortDirButton.isHidden = enabled
+        pillsScrollView.isHidden = enabled
+        pillsTopConstraint?.constant = enabled ? 0 : 8
+        pillsHeightConstraint?.constant = enabled ? 0 : 32
+        colTopConstraint?.constant = enabled ? 6 : 8
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2593,10 +2768,16 @@ private final class FundHoldingsStickyHeaderView: UIView {
         let tT = toolbarRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
         let cL = colHeaderRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
         let cT = colHeaderRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        let pTop = pillsScrollView.topAnchor.constraint(equalTo: toolbarRow.bottomAnchor, constant: 8)
+        let pH = pillsScrollView.heightAnchor.constraint(equalToConstant: 32)
+        let colTop = colHeaderRow.topAnchor.constraint(equalTo: pillsScrollView.bottomAnchor, constant: 8)
         toolbarLead = tL
         toolbarTrail = tT
         colLead = cL
         colTrail = cT
+        pillsTopConstraint = pTop
+        pillsHeightConstraint = pH
+        colTopConstraint = colTop
 
         NSLayoutConstraint.activate([
             toolbarRow.topAnchor.constraint(equalTo: topAnchor, constant: 12),
@@ -2625,10 +2806,10 @@ private final class FundHoldingsStickyHeaderView: UIView {
             sortButton.centerYAnchor.constraint(equalTo: toolbarRow.centerYAnchor),
 
             // 需求 4：分组胶囊横滑区域左右与 toolbarRow 对称留白（滑动时右侧也保留与左侧相同的空距）
-            pillsScrollView.topAnchor.constraint(equalTo: toolbarRow.bottomAnchor, constant: 8),
+            pTop,
             pillsScrollView.leadingAnchor.constraint(equalTo: toolbarRow.leadingAnchor),
             pillsScrollView.trailingAnchor.constraint(equalTo: toolbarRow.trailingAnchor),
-            pillsScrollView.heightAnchor.constraint(equalToConstant: 32),
+            pH,
 
             pillsStack.topAnchor.constraint(equalTo: pillsScrollView.contentLayoutGuide.topAnchor),
             pillsStack.bottomAnchor.constraint(equalTo: pillsScrollView.contentLayoutGuide.bottomAnchor),
@@ -2636,7 +2817,7 @@ private final class FundHoldingsStickyHeaderView: UIView {
             pillsStack.trailingAnchor.constraint(equalTo: pillsScrollView.contentLayoutGuide.trailingAnchor),
             pillsStack.heightAnchor.constraint(equalTo: pillsScrollView.frameLayoutGuide.heightAnchor),
 
-            colHeaderRow.topAnchor.constraint(equalTo: pillsScrollView.bottomAnchor, constant: 8),
+            colTop,
             cL, cT,
             colHeaderRow.heightAnchor.constraint(equalToConstant: 24),
 

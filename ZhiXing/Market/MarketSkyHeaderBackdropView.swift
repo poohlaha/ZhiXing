@@ -169,7 +169,7 @@ final class MarketSkyHeaderBackdropView: UIView {
 
     // 右上角自然大气阳光与柔焦光束容器
     private let sunContainer = CALayer()
-    private var sunAtmosphereLayer: CAGradientLayer?
+    private var sunAtmosphereLayer: CALayer?
     private var sunShaftLayerA: CALayer?
     private var sunShaftLayerB: CALayer?
     private var sunCoreLayer: CAGradientLayer?
@@ -490,14 +490,31 @@ final class MarketSkyHeaderBackdropView: UIView {
         }
     }
 
-    // MARK: - 1. 自然发光大太阳（零灰边纯暖色光晕 + 清晰高亮太阳核 + 柔和羽化光芒）
+    /// 将天空/行情背景按 1:1 比例绘制到长图画布（绝不纵向拉伸太阳/云层），下方自然平滑延续到底色
+    func renderForLongPoster(in cg: CGContext, width: CGFloat, totalHeight: CGFloat, fallbackBottomColor: UIColor) {
+        let bottomCGColor = (bgGradient.colors?.last).map { ($0 as! CGColor) }
+        if let bottomCGColor {
+            cg.setFillColor(bottomCGColor)
+        } else {
+            fallbackBottomColor.setFill()
+        }
+        cg.fill(CGRect(x: 0, y: 0, width: width, height: totalHeight))
+
+        guard bounds.width > 10, bounds.height > 10 else { return }
+        cg.saveGState()
+        cg.scaleBy(x: width / bounds.width, y: 1.0)
+        layer.render(in: cg)
+        cg.restoreGState()
+    }
+
+    // MARK: - 1. 自然大气发光太阳（柔和纯净光学晕染 + 澄澈高亮太阳核，无生硬几何射线）
 
     private func addBigWeatherSun(isStrong: Bool, isDark: Bool) {
-        let sunOrigin = CGPoint(x: bounds.width - 44, y: 46)
-        let moodFactor: CGFloat = isStrong ? 1.0 : 0.65
+        let sunOrigin = CGPoint(x: bounds.width - 52, y: 54)
+        let f: CGFloat = isStrong ? 1.0 : 0.65
 
-        // 1) 纯净暖光大气晕染（所有色标均用同色系 alpha=0 收尾，绝不用 UIColor.clear 避免插值出灰黑脏边）
-        let atmoSize = max(bounds.width * 1.05, 360)
+        // 1) 柔和宽域大气散射光晕（平滑径向衰减，无锯齿射线、无灰边）
+        let atmoSize = max(bounds.width * 0.78, 280)
         let atmo = CAGradientLayer()
         atmo.type = .radial
         atmo.bounds = CGRect(x: 0, y: 0, width: atmoSize, height: atmoSize)
@@ -506,77 +523,36 @@ final class MarketSkyHeaderBackdropView: UIView {
         atmo.endPoint = CGPoint(x: 1.0, y: 1.0)
         if isDark {
             atmo.colors = [
-                UIColor(red: 1.00, green: 0.88, blue: 0.62, alpha: 0.36 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.82, blue: 0.50, alpha: 0.16 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.80, blue: 0.50, alpha: 0.04 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.80, blue: 0.50, alpha: 0.0).cgColor,
+                UIColor(red: 1.00, green: 0.94, blue: 0.78, alpha: 0.24 * f).cgColor,
+                UIColor(red: 1.00, green: 0.89, blue: 0.68, alpha: 0.11 * f).cgColor,
+                UIColor(red: 1.00, green: 0.86, blue: 0.64, alpha: 0.03 * f).cgColor,
+                UIColor(red: 1.00, green: 0.86, blue: 0.64, alpha: 0.0).cgColor,
             ]
         } else {
             atmo.colors = [
-                UIColor(red: 1.00, green: 0.97, blue: 0.86, alpha: 0.58 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.95, blue: 0.80, alpha: 0.26 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.94, blue: 0.78, alpha: 0.07 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.94, blue: 0.78, alpha: 0.0).cgColor,
+                UIColor(red: 1.00, green: 0.99, blue: 0.93, alpha: 0.42 * f).cgColor,
+                UIColor(red: 1.00, green: 0.97, blue: 0.87, alpha: 0.18 * f).cgColor,
+                UIColor(red: 1.00, green: 0.96, blue: 0.84, alpha: 0.04 * f).cgColor,
+                UIColor(red: 1.00, green: 0.96, blue: 0.84, alpha: 0.0).cgColor,
             ]
         }
-        atmo.locations = [0.0, 0.32, 0.66, 1.0]
+        atmo.locations = [0.0, 0.34, 0.68, 1.0]
         sunContainer.addSublayer(atmo)
         sunAtmosphereLayer = atmo
 
-        // 2) 柔焦丁达尔斜向光束（像素级余弦平滑羽化，无几何硬边、无灰边）
-        let shaftSize = max(bounds.width * 0.95, 340)
-        if let imgA = Self.sharedSoftShaftImage(variant: "A", isDark: isDark) {
-            let layerA = CALayer()
-            layerA.bounds = CGRect(x: 0, y: 0, width: shaftSize, height: shaftSize)
-            layerA.position = sunOrigin
-            layerA.contents = imgA
-            layerA.contentsGravity = .resize
-            let baseAlpha: Float = isDark
-                ? (isStrong ? 0.36 : 0.18)
-                : (isStrong ? 0.55 : 0.30)
-            layerA.opacity = baseAlpha
+        // 2) 极淡彩虹大气光环（苹果天气晴天微弱镜头晕环，不抢眼）
+        let haloSize = max(bounds.width * 0.82, 300)
+        let haloLayer = CALayer()
+        haloLayer.bounds = CGRect(x: 0, y: 0, width: haloSize, height: haloSize)
+        haloLayer.position = sunOrigin
+        haloLayer.contents = Self.makeWeatherSunHaloImage(size: haloSize).cgImage
+        haloLayer.contentsScale = UIScreen.main.scale
+        haloLayer.opacity = Float((isDark ? 0.16 : 0.32) * f)
+        sunContainer.addSublayer(haloLayer)
+        sunShaftLayerA = haloLayer
 
-            let swayA = CABasicAnimation(keyPath: "transform.rotation.z")
-            swayA.fromValue = -0.04
-            swayA.toValue = 0.04
-            swayA.duration = 9.0
-            swayA.autoreverses = true
-            swayA.repeatCount = .infinity
-            swayA.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            swayA.isRemovedOnCompletion = false
-            layerA.add(swayA, forKey: "shaftSwayA")
-
-            sunContainer.addSublayer(layerA)
-            sunShaftLayerA = layerA
-        }
-
-        if let imgB = Self.sharedSoftShaftImage(variant: "B", isDark: isDark) {
-            let layerB = CALayer()
-            layerB.bounds = CGRect(x: 0, y: 0, width: shaftSize * 0.85, height: shaftSize * 0.85)
-            layerB.position = sunOrigin
-            layerB.contents = imgB
-            layerB.contentsGravity = .resize
-            let baseAlpha: Float = isDark
-                ? (isStrong ? 0.24 : 0.12)
-                : (isStrong ? 0.38 : 0.20)
-            layerB.opacity = baseAlpha
-
-            let swayB = CABasicAnimation(keyPath: "transform.rotation.z")
-            swayB.fromValue = 0.035
-            swayB.toValue = -0.045
-            swayB.duration = 12.5
-            swayB.autoreverses = true
-            swayB.repeatCount = .infinity
-            swayB.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            swayB.isRemovedOnCompletion = false
-            layerB.add(swayB, forKey: "shaftSwayB")
-
-            sunContainer.addSublayer(layerB)
-            sunShaftLayerB = layerB
-        }
-
-        // 3) 天气页同款高亮大太阳核心 + 暖金日冕（全暖色通道 alpha=0 收尾，绝无灰边）
-        let coreSize: CGFloat = isStrong ? 148 : 116
+        // 3) 澄澈高亮太阳核心 + 紧致柔光日冕（呼吸脉动）
+        let coreSize: CGFloat = isStrong ? 90 : 72
         let core = CAGradientLayer()
         core.type = .radial
         core.bounds = CGRect(x: 0, y: 0, width: coreSize, height: coreSize)
@@ -585,25 +561,25 @@ final class MarketSkyHeaderBackdropView: UIView {
         core.endPoint = CGPoint(x: 1.0, y: 1.0)
         if isDark {
             core.colors = [
-                UIColor(red: 1.00, green: 0.99, blue: 0.93, alpha: 0.92 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.94, blue: 0.76, alpha: 0.74 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.86, blue: 0.58, alpha: 0.30 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.86, blue: 0.58, alpha: 0.0).cgColor,
+                UIColor(red: 1.00, green: 0.996, blue: 0.97, alpha: 0.88 * f).cgColor,
+                UIColor(red: 1.00, green: 0.96, blue: 0.85, alpha: 0.56 * f).cgColor,
+                UIColor(red: 1.00, green: 0.91, blue: 0.72, alpha: 0.16 * f).cgColor,
+                UIColor(red: 1.00, green: 0.91, blue: 0.72, alpha: 0.0).cgColor,
             ]
         } else {
             core.colors = [
-                UIColor(red: 1.00, green: 0.996, blue: 0.95, alpha: 0.99 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.965, blue: 0.84, alpha: 0.86 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.925, blue: 0.70, alpha: 0.34 * moodFactor).cgColor,
-                UIColor(red: 1.00, green: 0.925, blue: 0.70, alpha: 0.0).cgColor,
+                UIColor(red: 1.00, green: 0.998, blue: 0.98, alpha: 0.96 * f).cgColor,
+                UIColor(red: 1.00, green: 0.98, blue: 0.91, alpha: 0.68 * f).cgColor,
+                UIColor(red: 1.00, green: 0.95, blue: 0.82, alpha: 0.18 * f).cgColor,
+                UIColor(red: 1.00, green: 0.95, blue: 0.82, alpha: 0.0).cgColor,
             ]
         }
-        core.locations = [0.0, 0.28, 0.58, 1.0]
+        core.locations = [0.0, 0.24, 0.52, 1.0]
 
         let pulse = CABasicAnimation(keyPath: "transform.scale")
         pulse.fromValue = 0.97
         pulse.toValue = 1.04
-        pulse.duration = 5.4
+        pulse.duration = 4.6
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -612,6 +588,80 @@ final class MarketSkyHeaderBackdropView: UIView {
 
         sunContainer.addSublayer(core)
         sunCoreLayer = core
+    }
+
+    private static func makeWeatherSunRaysImage(size: CGFloat) -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: size / 2, y: size / 2)
+            let rayCount = 12
+            let outerRadius = size * 0.48
+
+            for i in 0 ..< rayCount {
+                let angle = (CGFloat(i) / CGFloat(rayCount)) * .pi * 2
+                let spread: CGFloat = (i % 2 == 0) ? 0.13 : 0.085
+                let length = (i % 2 == 0) ? outerRadius : outerRadius * 0.78
+
+                cg.saveGState()
+                let path = CGMutablePath()
+                path.move(to: center)
+                path.addLine(to: CGPoint(
+                    x: center.x + cos(angle - spread) * length,
+                    y: center.y + sin(angle - spread) * length
+                ))
+                path.addLine(to: CGPoint(
+                    x: center.x + cos(angle + spread) * length,
+                    y: center.y + sin(angle + spread) * length
+                ))
+                path.closeSubpath()
+                cg.addPath(path)
+                cg.clip()
+
+                let colors = [
+                    UIColor(red: 1.0, green: 0.99, blue: 0.92, alpha: 0.44).cgColor,
+                    UIColor(red: 1.0, green: 0.96, blue: 0.84, alpha: 0.0).cgColor,
+                ] as CFArray
+                if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+                    cg.drawRadialGradient(
+                        grad,
+                        startCenter: center,
+                        startRadius: 0,
+                        endCenter: center,
+                        endRadius: length,
+                        options: []
+                    )
+                }
+                cg.restoreGState()
+            }
+        }
+    }
+
+    private static func makeWeatherSunHaloImage(size: CGFloat) -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: size / 2, y: size / 2)
+            let radius = size / 2
+            let colors = [
+                UIColor(red: 1.0, green: 0.98, blue: 0.90, alpha: 0.0).cgColor,
+                UIColor(red: 1.0, green: 0.96, blue: 0.84, alpha: 0.16).cgColor,
+                UIColor(red: 0.70, green: 0.93, blue: 1.0, alpha: 0.12).cgColor,
+                UIColor(red: 1.0, green: 0.86, blue: 0.70, alpha: 0.12).cgColor,
+                UIColor(red: 1.0, green: 0.86, blue: 0.70, alpha: 0.0).cgColor,
+            ] as CFArray
+            let locations: [CGFloat] = [0.42, 0.56, 0.68, 0.78, 0.92]
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
+                cg.drawRadialGradient(
+                    grad,
+                    startCenter: center,
+                    startRadius: 0,
+                    endCenter: center,
+                    endRadius: radius,
+                    options: []
+                )
+            }
+        }
     }
 
     /// 逐像素生成零硬边的柔焦丁达尔斜向光束纹理（仅向屏幕左下方天空自然散射）

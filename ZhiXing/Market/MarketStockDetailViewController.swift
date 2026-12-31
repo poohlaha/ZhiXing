@@ -24,6 +24,7 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private var currentCandles: [MarketCandle] = []
 
     private var liveTimer: Timer?
+    private let screenshotObserver = MarketScreenshotShareObserver()
     private var isRefreshingQuote = false
     private var lastDisplayedPrice: Double?
 
@@ -158,7 +159,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     // 底部实用栏 & 快捷大盘弹层
     private let bottomBar = UIView()
-    private let bottomSectorChev = UILabel()
+    private let etfDiscussionUnreadDot = UIView()
+    private var latestETFDiscussionPostId: String?
+    private let bottomSectorChev = UIImageView()
     private let bottomSectorPctLbl = UILabel()
     private let bottomSectorNameLbl = UILabel()
     private let watchBtn = UIButton(type: .system)
@@ -228,6 +231,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         renderQuoteHeader()
         updateWatchButton()
         setupQuickMarketDefaults()
+        if quote.isExchangeETF {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleETFDiscussionReadChanged),
+                name: FundDiscussionReadStore.didChangeNotification,
+                object: nil
+            )
+            checkETFDiscussionUnreadDot()
+        }
         loadAllData()
         loadCNIndexStatsIfNeeded()
 
@@ -280,8 +292,18 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         liveTimer = timer
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            let pts = self.currentCandles.suffix(60).map(\.close)
+            return (.stock(quote: self.quote, points: pts), self.renderStockDetailFullPoster())
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        screenshotObserver.stop()
         liveTimer?.invalidate()
         liveTimer = nil
     }
@@ -294,6 +316,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     /// 供分屏工作台刷新按钮调用，手动刷新最新报价与图表
     func reloadFromSplitPane() {
+        if quote.isExchangeETF {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleETFDiscussionReadChanged),
+                name: FundDiscussionReadStore.didChangeNotification,
+                object: nil
+            )
+            checkETFDiscussionUnreadDot()
+        }
         loadAllData()
         loadCNIndexStatsIfNeeded()
     }
@@ -322,34 +353,193 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         navigationItem.scrollEdgeAppearance = navAppearance
         navigationItem.standardAppearance = navAppearance
 
-        let searchBtn = UIBarButtonItem(
-            image: UIImage(systemName: "magnifyingglass"),
-            style: .plain,
-            target: self,
-            action: #selector(openSearch)
-        )
-        searchBtn.tintColor = .label
-
-        let shareBtn = UIBarButtonItem(
-            image: UIImage(systemName: "square.and.arrow.up"),
-            style: .plain,
-            target: self,
-            action: #selector(openShareStock)
+        // 紧凑对齐右上角分享 + 搜索图标（分享图标更小巧并靠近右侧搜索）
+        let shareBtn = UIButton(type: .system)
+        shareBtn.setImage(
+            UIImage(systemName: "square.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)),
+            for: .normal
         )
         shareBtn.tintColor = .label
-        navigationItem.rightBarButtonItems = [searchBtn, shareBtn]
+        shareBtn.translatesAutoresizingMaskIntoConstraints = false
+        shareBtn.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        shareBtn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        shareBtn.transform = CGAffineTransform(translationX: 0, y: -1.5)
+        shareBtn.addTarget(self, action: #selector(openShareStock), for: .touchUpInside)
+
+        let searchBtn = UIButton(type: .system)
+        searchBtn.setImage(
+            UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.5, weight: .medium)),
+            for: .normal
+        )
+        searchBtn.tintColor = .label
+        searchBtn.translatesAutoresizingMaskIntoConstraints = false
+        searchBtn.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        searchBtn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        searchBtn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
+
+        let rightStack = UIStackView(arrangedSubviews: [shareBtn, searchBtn])
+        rightStack.axis = .horizontal
+        rightStack.alignment = .center
+        rightStack.spacing = 6
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: rightStack)
     }
 
     @objc private func openShareStock() {
         let pts = currentCandles.suffix(60).map(\.close)
         MarketShareCardSheetViewController.present(
             from: self,
-            payload: .stock(quote: quote, points: pts)
+            payload: .stock(quote: quote, points: pts),
+            customPosterImage: renderStockDetailFullPoster()
         )
+    }
+
+    /// 合成与股票/ETF/指数详情页视觉完全一致的整页高清长图：
+    /// - 场内 ETF：自动分享「简况」（保留当前选中的历史业绩/历史净值按钮及下方全部数据）
+    /// - 国外指数（如道琼斯）：自动分享「关联基金」（保留当前选中的 ETF基金 / 场外基金）
+    /// - 普通个股/A股指数：自动分享「资金」（首个 Tab 完整数据）
+    private func renderStockDetailFullPoster() -> UIImage? {
+        let prevTab = stickyTabsView.selectedMainTab
+        let targetTab: StockDetailMainTab = {
+            if quote.isExchangeETF { return .profile }
+            if isOverseasIndexTabMode { return .relatedFunds }
+            return .capital
+        }()
+        let shouldSwitchTab = quote.kind != .commodity && prevTab != targetTab
+        if shouldSwitchTab {
+            stickyTabsView.selectMainTab(targetTab, notify: false)
+            showTabPane(targetTab)
+        }
+        view.layoutIfNeeded()
+
+        defer {
+            if shouldSwitchTab {
+                stickyTabsView.selectMainTab(prevTab, notify: false)
+                showTabPane(prevTab)
+                view.layoutIfNeeded()
+            }
+        }
+
+        let pageW = max(scrollView.bounds.width, view.bounds.width)
+        guard pageW > 40 else { return nil }
+
+        let headerH: CGFloat = 54
+        let upperH = upperBlockContainer.bounds.height
+        let tabsH: CGFloat = stickyTabsView.isHidden ? 0 : stickyTabsView.bounds.height
+        let tabBodyH: CGFloat = tabContainer.isHidden ? 0 : tabContainer.bounds.height
+        let footerH: CGFloat = 44
+        let totalH = headerH + upperH + tabsH + tabBodyH + footerH
+
+        let scale: CGFloat = totalH > 3200 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let isDark = traitCollection.userInterfaceStyle == .dark
+
+        return UIGraphicsImageRenderer(size: CGSize(width: pageW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+
+            // 1. 按 1:1 比例绘制股票详情页天气天空背景（绝不纵向拉伸太阳/云层），下方自然延续底色
+            let fallbackBg = isDark ? UIColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 1) : UIColor(red: 0.93, green: 0.96, blue: 0.99, alpha: 1)
+            skyBackdropView.renderForLongPoster(in: cg, width: pageW, totalHeight: totalH, fallbackBottomColor: fallbackBg)
+
+            // 2. 顶部股票名称与状态标题栏
+            let titleAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 17, weight: .bold),
+                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection),
+            ]
+            let subAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
+                .foregroundColor: UIColor.secondaryLabel.resolvedColor(with: traitCollection),
+            ]
+            let tStr = quote.name as NSString
+            let sStr = "\(quote.code) · \(quote.statusText)" as NSString
+            let tSize = tStr.size(withAttributes: titleAttr)
+            let sSize = sStr.size(withAttributes: subAttr)
+            tStr.draw(at: CGPoint(x: (pageW - tSize.width) * 0.5, y: 12), withAttributes: titleAttr)
+            sStr.draw(at: CGPoint(x: (pageW - sSize.width) * 0.5, y: 34), withAttributes: subAttr)
+
+            // 3. 上部行情报价与分时/K线图
+            var curY = headerH
+            cg.saveGState()
+            cg.translateBy(x: 0, y: curY)
+            upperBlockContainer.layer.render(in: cg)
+            cg.restoreGState()
+            curY += upperH
+
+            // 4. 底部 Tab 栏（如 资金 / 动态 / 1图看懂 / 简况）
+            if tabsH > 0 {
+                cg.saveGState()
+                cg.translateBy(x: 0, y: curY)
+                stickyTabsView.layer.render(in: cg)
+                cg.restoreGState()
+                curY += tabsH
+            }
+
+            // 5. 第一个/当前 Tab 完整数据内容（如资金主力散户博弈环形图与大小单明细）
+            if tabBodyH > 0 {
+                cg.saveGState()
+                cg.translateBy(x: 0, y: curY)
+                tabContainer.layer.render(in: cg)
+                cg.restoreGState()
+            }
+
+            // 6. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.40)
+            let leftText = "知行 · \(quote.name) (\(quote.code))"
+            (leftText as NSString).draw(
+                in: CGRect(x: 16, y: footY, width: pageW - 140, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: pageW - 16 - rSize.width, y: footY), withAttributes: rAttr)
+        }
     }
 
     @objc private func openSearch() {
         let vc = MarketSearchViewController()
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    private func checkETFDiscussionUnreadDot() {
+        let code = quote.code
+        FundDiscussionService.shared.fetchLatestPostId(fundCode: code) { [weak self] latestId in
+            guard let self else { return }
+            self.latestETFDiscussionPostId = latestId
+            guard let latestId, !latestId.isEmpty else {
+                self.etfDiscussionUnreadDot.isHidden = true
+                return
+            }
+            let seenId = FundDiscussionReadStore.shared.lastSeenPostId(for: code)
+            self.etfDiscussionUnreadDot.isHidden = (seenId == latestId)
+        }
+    }
+
+    @objc private func handleETFDiscussionReadChanged() {
+        guard let latestId = latestETFDiscussionPostId else {
+            etfDiscussionUnreadDot.isHidden = true
+            return
+        }
+        let seenId = FundDiscussionReadStore.shared.lastSeenPostId(for: quote.code)
+        etfDiscussionUnreadDot.isHidden = (seenId == latestId)
+    }
+
+    @objc private func openETFDiscussion() {
+        if let latestId = latestETFDiscussionPostId {
+            FundDiscussionReadStore.shared.markSeen(fundCode: quote.code, latestPostId: latestId)
+            etfDiscussionUnreadDot.isHidden = true
+        }
+        let initialCandles = currentPeriod.isIntraday ? currentCandles : []
+        let vc = MarketFundDiscussionViewController(
+            etfQuote: quote,
+            initialCandles: initialCandles,
+            initialPrevClose: mainChart.prevClose > 0 ? mainChart.prevClose : quote.prevClose
+        )
+        vc.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(vc, animated: true)
     }
 
@@ -1231,11 +1421,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
             bottomBlur.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
         ])
 
-        // 左下：行业板块快捷弹层触发
-        bottomSectorChev.text = "⌃"
-        bottomSectorChev.font = .systemFont(ofSize: 10, weight: .semibold)
-        bottomSectorChev.textColor = .secondaryLabel
-        bottomSectorChev.textAlignment = .center
+        // 左下：行业板块快捷弹层触发（使用 SF Symbol 图标，展开时 180° 旋转，避免 Unicode 字符大小不一致）
+        bottomSectorChev.image = UIImage(
+            systemName: "chevron.up",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+        )
+        bottomSectorChev.tintColor = .secondaryLabel
+        bottomSectorChev.contentMode = .scaleAspectFit
+        bottomSectorChev.translatesAutoresizingMaskIntoConstraints = false
+        bottomSectorChev.heightAnchor.constraint(equalToConstant: 10).isActive = true
 
         bottomSectorPctLbl.text = "+0.00%"
         bottomSectorPctLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .bold)
@@ -1250,9 +1444,49 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         leftSectorStack.axis = .vertical
         leftSectorStack.spacing = 1
         leftSectorStack.alignment = .center
-        leftSectorStack.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        leftSectorStack.widthAnchor.constraint(equalToConstant: quote.isExchangeETF ? 60 : 72).isActive = true
         leftSectorStack.setContentHuggingPriority(.required, for: .horizontal)
         leftSectorStack.addGestureRecognizer(ClosureTapGesture { [weak self] in self?.toggleQuickMarketPopup() })
+
+        // ETF 专属：上证指数旁「讨论区」入口（含未读更新小红点）
+        var barItems: [UIView] = [leftSectorStack]
+        if quote.isExchangeETF {
+            let discBtn = UIButton(type: .system)
+            var discCfg = UIButton.Configuration.plain()
+            discCfg.image = UIImage(
+                systemName: "bubble.left.and.text.bubble.right",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+            )
+            discCfg.title = "讨论区"
+            discCfg.imagePlacement = .top
+            discCfg.imagePadding = 3
+            discCfg.contentInsets = .zero
+            discCfg.baseForegroundColor = .secondaryLabel
+            discCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 10.5, weight: .medium)
+                return out
+            }
+            discBtn.configuration = discCfg
+            discBtn.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            discBtn.addTarget(self, action: #selector(openETFDiscussion), for: .touchUpInside)
+
+            etfDiscussionUnreadDot.backgroundColor = .systemRed
+            etfDiscussionUnreadDot.layer.cornerRadius = 3.5
+            etfDiscussionUnreadDot.layer.borderWidth = 1.0
+            etfDiscussionUnreadDot.layer.borderColor = UIColor.systemBackground.cgColor
+            etfDiscussionUnreadDot.isHidden = true
+            etfDiscussionUnreadDot.isUserInteractionEnabled = false
+            etfDiscussionUnreadDot.translatesAutoresizingMaskIntoConstraints = false
+            discBtn.addSubview(etfDiscussionUnreadDot)
+            NSLayoutConstraint.activate([
+                etfDiscussionUnreadDot.topAnchor.constraint(equalTo: discBtn.topAnchor, constant: 1),
+                etfDiscussionUnreadDot.trailingAnchor.constraint(equalTo: discBtn.trailingAnchor, constant: -6),
+                etfDiscussionUnreadDot.widthAnchor.constraint(equalToConstant: 7),
+                etfDiscussionUnreadDot.heightAnchor.constraint(equalToConstant: 7),
+            ])
+            barItems.append(discBtn)
+        }
 
         // 中间：加入自选按钮（撑满中间区域）
         watchBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .semibold)
@@ -1335,10 +1569,11 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
         collapseBottomBtn.isHidden = true
         collapseBottomBtn.addTarget(self, action: #selector(collapseBottomBarTapped), for: .touchUpInside)
 
-        let barStack = UIStackView(arrangedSubviews: [leftSectorStack, watchBtn, alertBtn, refreshBtn, collapseBottomBtn])
+        barItems.append(contentsOf: [watchBtn, alertBtn, refreshBtn, collapseBottomBtn])
+        let barStack = UIStackView(arrangedSubviews: barItems)
         barStack.axis = .horizontal
         barStack.alignment = .center
-        barStack.spacing = 10
+        barStack.spacing = quote.isExchangeETF ? 6 : 10
         barStack.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(barStack)
 
@@ -2823,7 +3058,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
     private func toggleQuickMarketPopup() {
         let willShow = quickMarketPopup.isHidden
         quickMarketPopup.isHidden = !willShow
-        bottomSectorChev.text = willShow ? "⌄" : "⌃"
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseInOut]) {
+            self.bottomSectorChev.transform = willShow ? CGAffineTransform(rotationAngle: .pi) : .identity
+        }
         if willShow, let first = quickMarketItems.first {
             StockDetailService.shared.fetchQuickMarketItem(secID: first.secID, fallbackName: first.name) { [weak self] price, chg, pct, pre, pts in
                 guard let self else { return }
@@ -2835,7 +3072,9 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     private func closeQuickMarketPopup() {
         quickMarketPopup.isHidden = true
-        bottomSectorChev.text = "⌃"
+        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseInOut]) {
+            self.bottomSectorChev.transform = .identity
+        }
     }
 
     private func updateBottomSectorButton(name: String, pct: Double) {
@@ -2874,6 +3113,15 @@ final class MarketStockDetailViewController: UIViewController, UIScrollViewDeleg
 
     @objc private func manualRefresh() {
         RefreshSoundManager.shared.playIfEnabled()
+        if quote.isExchangeETF {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleETFDiscussionReadChanged),
+                name: FundDiscussionReadStore.didChangeNotification,
+                object: nil
+            )
+            checkETFDiscussionUnreadDot()
+        }
         loadAllData()
     }
 

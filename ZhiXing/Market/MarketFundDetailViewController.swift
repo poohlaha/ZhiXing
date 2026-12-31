@@ -391,6 +391,7 @@ final class MarketFundDetailViewController: UIViewController {
     private var chartModeIndex = 0 // 0=业绩走势, 1=回撤修复
     private var inlinePerfTabIndex = 0 // 0=历史业绩, 1=历史净值, 2=定投收益, 3=历史分红
     private var holdingsExpanded = false
+    private var isRenderingSharePoster = false
 
     // 动态可刷新区域容器（真实数据到达后刷新）
     private let heroSubLbl = UILabel()
@@ -420,10 +421,12 @@ final class MarketFundDetailViewController: UIViewController {
     private let mainStack = UIStackView()
 
     // 4个锚点分区容器
+    private var heroHeaderView: UIView?
     private let perfSection = UIStackView()
     private let holdSection = UIStackView()
     private let profileSection = UIStackView()
     private let rulesSection = UIStackView()
+    private let screenshotObserver = MarketScreenshotShareObserver()
 
     /// 额度提醒按钮
     private let quotaRemindButton = UIButton(type: .system)
@@ -512,8 +515,27 @@ final class MarketFundDetailViewController: UIViewController {
         updateWatchAndHoldingButtons()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            let pts = self.bundle.perfSeries.suffix(60).map(\.fundReturn)
+            let riskTag = "\(self.bundle.riskLevelText) · \(self.bundle.fundTypeText)"
+            let payload: MarketSharePayload = .fund(
+                quote: self.bundle.quote,
+                oneYearPct: self.bundle.oneYearPct,
+                dayPct: self.bundle.quote.changePercent,
+                navText: self.bundle.quote.formattedPrice,
+                riskTag: riskTag,
+                points: pts
+            )
+            return (payload, self.renderFundDetailFullPoster())
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        screenshotObserver.stop()
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
@@ -625,13 +647,13 @@ final class MarketFundDetailViewController: UIViewController {
         backBtn.addTarget(self, action: #selector(goBack), for: .touchUpInside)
 
         let shareBtn = UIButton(type: .system)
-        shareBtn.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.5, weight: .medium)), for: .normal)
+        shareBtn.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
         shareBtn.tintColor = .white
         shareBtn.translatesAutoresizingMaskIntoConstraints = false
         shareBtn.addTarget(self, action: #selector(openShareFund), for: .touchUpInside)
 
         let searchBtn = UIButton(type: .system)
-        searchBtn.setImage(UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)), for: .normal)
+        searchBtn.setImage(UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.5, weight: .medium)), for: .normal)
         searchBtn.tintColor = .white
         searchBtn.translatesAutoresizingMaskIntoConstraints = false
         searchBtn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
@@ -704,13 +726,13 @@ final class MarketFundDetailViewController: UIViewController {
 
             searchBtn.trailingAnchor.constraint(equalTo: navRow.trailingAnchor, constant: -12),
             searchBtn.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
-            searchBtn.widthAnchor.constraint(equalToConstant: 36),
-            searchBtn.heightAnchor.constraint(equalToConstant: 36),
+            searchBtn.widthAnchor.constraint(equalToConstant: 32),
+            searchBtn.heightAnchor.constraint(equalToConstant: 32),
 
             shareBtn.trailingAnchor.constraint(equalTo: searchBtn.leadingAnchor, constant: -4),
-            shareBtn.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
-            shareBtn.widthAnchor.constraint(equalToConstant: 36),
-            shareBtn.heightAnchor.constraint(equalToConstant: 36),
+            shareBtn.centerYAnchor.constraint(equalTo: navRow.centerYAnchor, constant: -1.5),
+            shareBtn.widthAnchor.constraint(equalToConstant: 32),
+            shareBtn.heightAnchor.constraint(equalToConstant: 32),
 
             stickyTitleStack.leadingAnchor.constraint(equalTo: backBtn.trailingAnchor, constant: 8),
             stickyTitleStack.trailingAnchor.constraint(equalTo: shareBtn.leadingAnchor, constant: -8),
@@ -906,6 +928,7 @@ final class MarketFundDetailViewController: UIViewController {
     @objc private func openShareFund() {
         let pts = bundle.perfSeries.suffix(60).map(\.fundReturn)
         let riskTag = "\(bundle.riskLevelText) · \(bundle.fundTypeText)"
+        let fullPoster = renderFundDetailFullPoster()
         MarketShareCardSheetViewController.present(
             from: self,
             payload: .fund(
@@ -915,8 +938,136 @@ final class MarketFundDetailViewController: UIViewController {
                 navText: bundle.quote.formattedPrice,
                 riskTag: riskTag,
                 points: pts
-            )
+            ),
+            customPosterImage: fullPoster
         )
+    }
+
+    /// 合成与基金详情页视觉完全一致的整页高清长图（顶部全宽星空/皮肤头 + 重叠衔接的核心指标卡 + 当前选中的业绩/回撤/历史Tab + 全部展开的重仓股票/基金/债券 + 基金档案/基金经理/交易规则/基金公司，排除「基金产品概要」）
+    private func renderFundDetailFullPoster() -> UIImage? {
+        guard let hh = heroHeaderView else { return nil }
+        let pageW = max(scrollView.bounds.width, view.bounds.width)
+        guard pageW > 40 else { return nil }
+
+        // 临时展开全部重仓（股票/基金/债券），并隐藏「基金产品概要」卡片
+        isRenderingSharePoster = true
+        renderInlineHoldings()
+        let productSummaryCard: UIView? = rulesSection.arrangedSubviews.count >= 3 ? rulesSection.arrangedSubviews.last : nil
+        let prevProductHidden = productSummaryCard?.isHidden ?? false
+        productSummaryCard?.isHidden = true
+        view.layoutIfNeeded()
+
+        defer {
+            isRenderingSharePoster = false
+            renderInlineHoldings()
+            productSummaryCard?.isHidden = prevProductHidden
+            view.layoutIfNeeded()
+        }
+
+        let cardInset: CGFloat = 14
+        let overlap: CGFloat = 20
+        let gap: CGFloat = 12
+        let footerH: CGFloat = 44
+
+        let heroH = hh.bounds.height
+        let metricsH = heroMetricsSlot.isHidden ? 0 : heroMetricsSlot.bounds.height
+        let perfH = perfSection.isHidden ? 0 : perfSection.bounds.height
+        let holdH = holdSection.isHidden ? 0 : holdSection.bounds.height
+        let profileH = profileSection.isHidden ? 0 : profileSection.bounds.height
+        let rulesH = rulesSection.isHidden ? 0 : rulesSection.bounds.height
+
+        var totalH = heroH
+        if metricsH > 0 { totalH = max(totalH, heroH - overlap + metricsH) }
+        if perfH > 0 { totalH += gap + perfH }
+        if holdH > 0 { totalH += gap + holdH }
+        if profileH > 0 { totalH += gap + profileH }
+        if rulesH > 0 { totalH += gap + rulesH }
+        totalH += footerH
+
+        let scale: CGFloat = totalH > 3600 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let bgCol = FundSurfaceTheme.pageBackground.resolvedColor(with: traitCollection)
+
+        return UIGraphicsImageRenderer(size: CGSize(width: pageW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+
+            // 1. 与基金详情页完全一致的页面底色（无多余外边框）
+            bgCol.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: pageW, height: totalH))
+
+            // 2. 顶部全宽皮肤/星空头部
+            cg.saveGState()
+            hh.layer.render(in: cg)
+            cg.restoreGState()
+
+            var curY = heroH - overlap
+
+            // 3. 核心收益指标卡（与实际页面一致向上重叠 20pt）
+            if metricsH > 0 {
+                cg.saveGState()
+                cg.translateBy(x: cardInset, y: curY)
+                heroMetricsSlot.layer.render(in: cg)
+                cg.restoreGState()
+                curY += metricsH
+            }
+
+            // 4. 业绩区（严格保留当前选中的 业绩走势/回撤修复 及 历史业绩/历史净值/定投收益/历史分红）
+            if perfH > 0 {
+                curY += gap
+                cg.saveGState()
+                cg.translateBy(x: cardInset, y: curY)
+                perfSection.layer.render(in: cg)
+                cg.restoreGState()
+                curY += perfH
+            }
+
+            // 5. 持仓区（完整展示全部重仓股票 / 基金 / 债券）
+            if holdH > 0 {
+                curY += gap
+                cg.saveGState()
+                cg.translateBy(x: cardInset, y: curY)
+                holdSection.layer.render(in: cg)
+                cg.restoreGState()
+                curY += holdH
+            }
+
+            // 6. 基金档案 & 基金经理
+            if profileH > 0 {
+                curY += gap
+                cg.saveGState()
+                cg.translateBy(x: cardInset, y: curY)
+                profileSection.layer.render(in: cg)
+                cg.restoreGState()
+                curY += profileH
+            }
+
+            // 7. 交易规则 & 基金公司（已隐藏基金产品概要）
+            if rulesH > 0 {
+                curY += gap
+                cg.saveGState()
+                cg.translateBy(x: cardInset, y: curY)
+                rulesSection.layer.render(in: cg)
+                cg.restoreGState()
+            }
+
+            // 8. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.40)
+            let leftText = "知行 · \(bundle.quote.name) (\(bundle.quote.code))"
+            (leftText as NSString).draw(
+                in: CGRect(x: cardInset + 2, y: footY, width: pageW - cardInset * 2 - 115, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: pageW - cardInset - 2 - rSize.width, y: footY), withAttributes: rAttr)
+        }
     }
 
     private func makePKBottomButton(action: Selector) -> UIButton {
@@ -1025,6 +1176,7 @@ final class MarketFundDetailViewController: UIViewController {
         heroTextStack.spacing = 6
         heroTextStack.translatesAutoresizingMaskIntoConstraints = false
         heroHeader.addSubview(heroTextStack)
+        heroHeaderView = heroHeader
 
         mainStack.axis = .vertical
         mainStack.spacing = 12
@@ -2828,7 +2980,8 @@ final class MarketFundDetailViewController: UIViewController {
     private func renderInlineHoldings() {
         inlineHoldingsListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if let funds = bundle.quarters.first?.funds, !funds.isEmpty {
-            for item in funds.prefix(4) {
+            let list = isRenderingSharePoster ? funds : Array(funds.prefix(4))
+            for item in list {
                 let row = FundHoldingFundRowView(item: item)
                 row.onTap = { [weak self] in self?.openHeldFund(item) }
                 inlineHoldingsListStack.addArrangedSubview(row)
@@ -2837,7 +2990,8 @@ final class MarketFundDetailViewController: UIViewController {
         }
         let all = bundle.quarters.first?.stocks ?? []
         if all.isEmpty, let bonds = bundle.quarters.first?.bonds, !bonds.isEmpty {
-            for bond in bonds.prefix(5) {
+            let list = isRenderingSharePoster ? bonds : Array(bonds.prefix(5))
+            for bond in list {
                 let row = FundHoldingBondRowView(item: bond)
                 inlineHoldingsListStack.addArrangedSubview(row)
             }
@@ -2867,7 +3021,7 @@ final class MarketFundDetailViewController: UIViewController {
             inlineHoldingsListStack.addArrangedSubview(wrap)
             return
         }
-        let display = holdingsExpanded ? all : Array(all.prefix(4))
+        let display = (holdingsExpanded || isRenderingSharePoster) ? all : Array(all.prefix(4))
         for item in display {
             let row = FundHoldingStockRowView(item: item)
             if !item.quote.code.isEmpty {
@@ -2878,24 +3032,26 @@ final class MarketFundDetailViewController: UIViewController {
             inlineHoldingsListStack.addArrangedSubview(row)
         }
 
-        let toggleBtn = UIButton(type: .system)
-        var tCfg = UIButton.Configuration.plain()
-        tCfg.attributedTitle = AttributedString(
-            holdingsExpanded ? "收起重仓股票" : "展开前10大重仓股票",
-            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: UIColor.secondaryLabel])
-        )
-        tCfg.image = UIImage(systemName: holdingsExpanded ? "chevron.up" : "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .regular))
-        tCfg.imagePlacement = .trailing
-        tCfg.imagePadding = 4
-        tCfg.baseForegroundColor = .secondaryLabel
-        tCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 2, trailing: 0)
-        toggleBtn.configuration = tCfg
-        toggleBtn.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.holdingsExpanded.toggle()
-            self.renderInlineHoldings()
-        }, for: .touchUpInside)
-        inlineHoldingsListStack.addArrangedSubview(toggleBtn)
+        if !isRenderingSharePoster && all.count > 4 {
+            let toggleBtn = UIButton(type: .system)
+            var tCfg = UIButton.Configuration.plain()
+            tCfg.attributedTitle = AttributedString(
+                holdingsExpanded ? "收起重仓股票" : "展开前10大重仓股票",
+                attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: UIColor.secondaryLabel])
+            )
+            tCfg.image = UIImage(systemName: holdingsExpanded ? "chevron.up" : "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .regular))
+            tCfg.imagePlacement = .trailing
+            tCfg.imagePadding = 4
+            tCfg.baseForegroundColor = .secondaryLabel
+            tCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 2, trailing: 0)
+            toggleBtn.configuration = tCfg
+            toggleBtn.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.holdingsExpanded.toggle()
+                self.renderInlineHoldings()
+            }, for: .touchUpInside)
+            inlineHoldingsListStack.addArrangedSubview(toggleBtn)
+        }
     }
 
     // MARK: - 基金档案双卡（基金规模 4 柱图 + 个人/机构持有）

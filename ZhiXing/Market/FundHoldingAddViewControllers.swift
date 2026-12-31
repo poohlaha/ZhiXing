@@ -39,6 +39,21 @@ enum FundAlipayJumpHelper {
         openNextCandidate(candidates, index: 0, hostVC: hostVC, onDidOpen: nil)
     }
 
+    /// 复制 6 位股票/ETF 代码到剪贴板并直接跳转到支付宝「股票/自选股」页面（appId=20000134）
+    static func copyCodeAndOpenAlipayStocks(code: String, from hostVC: UIViewController) {
+        let clean = code.filter(\.isNumber)
+        if !clean.isEmpty {
+            UIPasteboard.general.string = clean
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        let candidates = [
+            "alipays://platformapi/startapp?appId=20000134",
+            "alipay://platformapi/startapp?appId=20000134",
+            "alipays://",
+        ]
+        openNextCandidate(candidates, index: 0, hostVC: hostVC, onDidOpen: nil)
+    }
+
     private static func openNextCandidate(
         _ urls: [String],
         index: Int,

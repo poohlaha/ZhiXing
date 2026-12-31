@@ -1031,9 +1031,24 @@ final class StockProfileTabView: UIStackView {
         st1.addArrangedSubview(introLbl)
 
         let toggleBtn = UIButton(type: .system)
-        toggleBtn.setTitle(introExpanded ? "收起 ⌃" : "更多 ⌄", for: .normal)
-        toggleBtn.titleLabel?.font = .systemFont(ofSize: 12)
-        toggleBtn.setTitleColor(.secondaryLabel, for: .normal)
+        var tCfg = UIButton.Configuration.plain()
+        tCfg.attributedTitle = AttributedString(
+            introExpanded ? "收起" : "更多",
+            attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+                .foregroundColor: UIColor.secondaryLabel,
+            ])
+        )
+        tCfg.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+        )
+        tCfg.imagePlacement = .trailing
+        tCfg.imagePadding = 4
+        tCfg.baseForegroundColor = .secondaryLabel
+        tCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        toggleBtn.configuration = tCfg
+        toggleBtn.imageView?.transform = introExpanded ? CGAffineTransform(rotationAngle: .pi) : .identity
         toggleBtn.addTarget(self, action: #selector(toggleIntro), for: .touchUpInside)
         st1.addArrangedSubview(toggleBtn)
         addArrangedSubview(c1)
@@ -1181,12 +1196,25 @@ final class StockProfileTabView: UIStackView {
         kLbl.font = .systemFont(ofSize: 12, weight: .medium)
         kLbl.textColor = .secondaryLabel
         let pBtn = UIButton(type: .system)
-        pBtn.setTitle("\(currentPeriod.period) ⌄", for: .normal)
-        pBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
-        pBtn.setTitleColor(.label, for: .normal)
+        var pCfg = UIButton.Configuration.plain()
+        pCfg.attributedTitle = AttributedString(
+            currentPeriod.period,
+            attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: UIColor.label,
+            ])
+        )
+        pCfg.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+        )
+        pCfg.imagePlacement = .trailing
+        pCfg.imagePadding = 4
+        pCfg.baseForegroundColor = .secondaryLabel
+        pCfg.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8)
+        pBtn.configuration = pCfg
         pBtn.backgroundColor = MarketTheme.softFill
         pBtn.layer.cornerRadius = 8
-        pBtn.applyContentInsets(UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
         pBtn.addTarget(self, action: #selector(cycleFinPeriod), for: .touchUpInside)
         topRow.addArrangedSubview(kLbl)
         topRow.addArrangedSubview(UIView())

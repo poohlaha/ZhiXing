@@ -247,21 +247,49 @@ private enum DiscussionUI {
     }
 }
 
-// MARK: - 页面 1：基金讨论区列表页
+// MARK: - 页面 1：基金 / ETF 讨论区列表页
 
 final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDelegate {
     private let bundle: FundDetailBundle
     private let liveEstPct: Double?
+    private let etfQuote: MarketQuote?
+    private var etfCandles: [MarketCandle]
+    private var etfPrevClose: Double
+    private var isETFMode: Bool { etfQuote != nil }
 
     private let skyBackdropView = MarketSkyHeaderBackdropView()
     private let scrollView = UIScrollView()
     private let refreshControl = WaterDropRefreshControl()
     private let contentStack = UIStackView()
-    private let tabBar = ZXCapsuleTabBar(items: FundDiscussionTab.allCases.map(\.title))
+    private lazy var tabBar: ZXCapsuleTabBar = {
+        let titles = isETFMode ? ["推荐", "最新"] : FundDiscussionTab.allCases.map(\.title)
+        return ZXCapsuleTabBar(items: titles)
+    }()
+    private let tabRefreshBtn = UIButton(type: .system)
     private let feedStack = UIStackView()
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
     private let scrollTopBtn = UIControl()
     private var isScrollTopVisible = false
+
+    // ETF 讨论区专属：顶部实时分时曲线 + 可上下拉动弹出框
+    private let etfCurveHeader = UIView()
+    private let etfPctLabel = UILabel()
+    private let etfStatusLabel = UILabel()
+    private let etfToggleCurveBtn = UIButton(type: .system)
+    private let etfMiniChartView = ETFDiscussionMiniChartView()
+    private let etfSheetContainer = UIView()
+    private var etfSheetTopConstraint: NSLayoutConstraint?
+    private var etfSheetCollapsedTop: CGFloat = 158
+    private let etfSheetExpandedTop: CGFloat = 38
+    private var isETFCurveCollapsed = false
+    private var panStartTop: CGFloat = 158
+    private var etfLiveTimer: Timer?
+    private let etfDanmakuContainer = UIView()
+    private var etfDanmakuTimer: Timer?
+    private var etfDanmakuIndex = 0
+    private var isScrubbingETFChart = false
+    private var latestETFPct: Double = 0
+    private var latestETFStatusText: String = ""
 
     private let heroPctLbl = UILabel()
     private let heroMetaLbl = UILabel()
@@ -272,10 +300,33 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
     private var postsByTab: [FundDiscussionTab: [FundDiscussionPost]] = [:]
     private var isFetching = false
 
-    init(bundle: FundDetailBundle, liveEstPct: Double? = nil) {
+    init(
+        bundle: FundDetailBundle,
+        liveEstPct: Double? = nil,
+        etfQuote: MarketQuote? = nil,
+        initialCandles: [MarketCandle] = [],
+        initialPrevClose: Double = 0
+    ) {
         self.bundle = bundle
         self.liveEstPct = liveEstPct
+        self.etfQuote = etfQuote
+        self.etfCandles = initialCandles
+        self.etfPrevClose = initialPrevClose
         super.init(nibName: nil, bundle: nil)
+    }
+
+    convenience init(
+        etfQuote: MarketQuote,
+        initialCandles: [MarketCandle] = [],
+        initialPrevClose: Double = 0
+    ) {
+        self.init(
+            bundle: MarketService.shared.fundDetailBundle(for: etfQuote),
+            liveEstPct: etfQuote.changePercent,
+            etfQuote: etfQuote,
+            initialCandles: initialCandles,
+            initialPrevClose: initialPrevClose > 0 ? initialPrevClose : etfQuote.prevClose
+        )
     }
 
     @available(*, unavailable)
@@ -283,7 +334,7 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "讨论区"
+        title = etfQuote?.name ?? "讨论区"
         view.backgroundColor = FundSurfaceTheme.pageBackground
 
         // 全屏柔和行情背景（跟随「我的 → 行情背景」）
@@ -306,14 +357,121 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
         let alipayPill = DiscussionUI.makeAlipayNavPill(target: self, action: #selector(jumpToAlipayTapped))
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: alipayPill)
 
-        setupLayout()
-        fetchLatestNavForHero()
+        if isETFMode {
+            setupETFDraggableLayout()
+            fetchETFIntradayCurve()
+        } else {
+            setupLayout()
+            fetchLatestNavForHero()
+        }
         fetchTabData(for: activeTab)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
+        if isETFMode {
+            startETFLiveTimer()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopETFLiveTimer()
+    }
+
+    deinit {
+        stopETFLiveTimer()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func startETFLiveTimer() {
+        stopETFLiveTimer()
+        etfLiveTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: true) { [weak self] _ in
+            self?.fetchETFIntradayCurve()
+        }
+        startETFDanmakuIfNeeded()
+    }
+
+    private func stopETFLiveTimer() {
+        etfLiveTimer?.invalidate()
+        etfLiveTimer = nil
+        etfDanmakuTimer?.invalidate()
+        etfDanmakuTimer = nil
+    }
+
+    private func installETFDanmakuOverlayIfNeeded() {
+        etfDanmakuContainer.isUserInteractionEnabled = false
+        etfDanmakuContainer.clipsToBounds = true
+        etfDanmakuContainer.translatesAutoresizingMaskIntoConstraints = false
+        etfMiniChartView.addSubview(etfDanmakuContainer)
+        NSLayoutConstraint.activate([
+            etfDanmakuContainer.topAnchor.constraint(equalTo: etfMiniChartView.topAnchor),
+            etfDanmakuContainer.leadingAnchor.constraint(equalTo: etfMiniChartView.leadingAnchor),
+            etfDanmakuContainer.trailingAnchor.constraint(equalTo: etfMiniChartView.trailingAnchor),
+            etfDanmakuContainer.bottomAnchor.constraint(equalTo: etfMiniChartView.bottomAnchor),
+        ])
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleGlobalDanmakuToggleChanged),
+            name: MarketDanmakuStore.didChangeNotification,
+            object: nil
+        )
+        startETFDanmakuIfNeeded()
+    }
+
+    @objc private func handleGlobalDanmakuToggleChanged() {
+        startETFDanmakuIfNeeded()
+    }
+
+    private func startETFDanmakuIfNeeded() {
+        etfDanmakuTimer?.invalidate()
+        etfDanmakuTimer = nil
+        let enabled = MarketDanmakuStore.shared.isEnabled
+        etfDanmakuContainer.isHidden = !enabled
+        if !enabled {
+            etfDanmakuContainer.subviews.forEach { $0.removeFromSuperview() }
+            return
+        }
+        spawnETFDanmakuBubble()
+        etfDanmakuTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: true) { [weak self] _ in
+            self?.spawnETFDanmakuBubble()
+        }
+    }
+
+    private func spawnETFDanmakuBubble() {
+        guard MarketDanmakuStore.shared.isEnabled, !isETFCurveCollapsed else { return }
+        let width = etfDanmakuContainer.bounds.width
+        let height = etfDanmakuContainer.bounds.height
+        guard width > 40, height > 30 else { return }
+        let samples = [
+            "量能放大了，盯紧午后承接",
+            "稳住心态，低吸高抛",
+            "分时承接很强，拿住筹码",
+            "看多做多，等待突破前高",
+            "尾盘资金回流明显",
+        ]
+        let text = samples[etfDanmakuIndex % samples.count]
+        etfDanmakuIndex += 1
+
+        let lbl = UILabel()
+        lbl.text = "  \(text)  "
+        lbl.font = .systemFont(ofSize: 11, weight: .medium)
+        lbl.textColor = .label
+        lbl.backgroundColor = StockDetailUI.translucentCardBg
+        lbl.layer.cornerRadius = 10
+        lbl.layer.masksToBounds = true
+        lbl.sizeToFit()
+        let lane = CGFloat(etfDanmakuIndex % 3)
+        let y = 10 + lane * max(24, (height - 34) / 3.0)
+        lbl.frame = CGRect(x: width + 10, y: y, width: lbl.bounds.width + 6, height: 21)
+        etfDanmakuContainer.addSubview(lbl)
+
+        UIView.animate(withDuration: 6.2, delay: 0, options: [.curveLinear]) {
+            lbl.frame.origin.x = -lbl.bounds.width - 16
+        } completion: { _ in
+            lbl.removeFromSuperview()
+        }
     }
 
     private func setupLayout() {
@@ -353,17 +511,8 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
         // 1. 顶部精简基金讨论区信息卡（不含「相关讨论区」）
         contentStack.addArrangedSubview(buildHeroCard())
 
-        // 2. 推荐 / 最新 / 基金经理 胶囊 Tab 栏
-        tabBar.onSelectionChanged = { [weak self] idx in
-            guard let self, let tab = FundDiscussionTab(rawValue: idx) else { return }
-            self.activeTab = tab
-            if self.postsByTab[tab] != nil {
-                self.renderFeed()
-            } else {
-                self.fetchTabData(for: tab)
-            }
-        }
-        contentStack.addArrangedSubview(tabBar)
+        // 2. 推荐 / 最新 / 基金经理 胶囊 Tab 栏 + 右侧刷新按钮
+        contentStack.addArrangedSubview(buildTabRowWithRefresh())
 
         // 3. 帖子列表容器
         feedStack.axis = .vertical
@@ -380,6 +529,342 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
         ])
 
         setupScrollTopButton(above: bottomBar)
+    }
+
+    private func buildTabRowWithRefresh() -> UIView {
+        tabBar.onSelectionChanged = { [weak self] idx in
+            guard let self, let tab = FundDiscussionTab(rawValue: idx) else { return }
+            self.activeTab = tab
+            if self.postsByTab[tab] != nil {
+                self.renderFeed()
+            } else {
+                self.fetchTabData(for: tab)
+            }
+        }
+        tabRefreshBtn.setImage(
+            UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)),
+            for: .normal
+        )
+        tabRefreshBtn.tintColor = .secondaryLabel
+        tabRefreshBtn.accessibilityLabel = "刷新讨论区"
+        tabRefreshBtn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tabRefreshBtn.widthAnchor.constraint(equalToConstant: 26),
+            tabRefreshBtn.heightAnchor.constraint(equalToConstant: 26),
+        ])
+        tabRefreshBtn.addTarget(self, action: #selector(handleTabRefreshButtonTapped), for: .touchUpInside)
+
+        let row = UIStackView(arrangedSubviews: [tabBar, UIView(), tabRefreshBtn])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        return row
+    }
+
+    @objc private func handleTabRefreshButtonTapped() {
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = CGFloat.pi * 2
+        spin.duration = 0.55
+        spin.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        tabRefreshBtn.imageView?.layer.add(spin, forKey: "refreshSpin")
+        postsByTab.removeValue(forKey: activeTab)
+        fetchTabData(for: activeTab)
+        if isETFMode {
+            fetchETFIntradayCurve()
+        }
+    }
+
+    /// ETF 讨论区布局：上半部实时分时曲线 + 下半部带顶部拖动条的可上下拉动弹出框
+    private func setupETFDraggableLayout() {
+        guard let etf = etfQuote else { return }
+
+        // 1. 顶部实时分时曲线区域
+        etfCurveHeader.backgroundColor = .clear
+        etfCurveHeader.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(etfCurveHeader)
+
+        latestETFPct = etf.changePercent
+        latestETFStatusText = etf.statusText
+        etfPctLabel.text = MarketTheme.formatPercent(etf.changePercent)
+        etfPctLabel.font = .monospacedDigitSystemFont(ofSize: 20, weight: .bold)
+        etfPctLabel.textColor = MarketTheme.changeColor(for: etf.changePercent)
+
+        etfStatusLabel.text = etf.statusText
+        etfStatusLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        etfStatusLabel.textColor = .secondaryLabel
+
+        updateETFCurveToggleButton()
+        etfToggleCurveBtn.addTarget(self, action: #selector(toggleETFCurveTapped), for: .touchUpInside)
+
+        let statusRow = UIStackView(arrangedSubviews: [etfPctLabel, etfStatusLabel, UIView(), etfToggleCurveBtn])
+        statusRow.axis = .horizontal
+        statusRow.alignment = .center
+        statusRow.spacing = 8
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+        etfCurveHeader.addSubview(statusRow)
+
+        etfMiniChartView.translatesAutoresizingMaskIntoConstraints = false
+        etfMiniChartView.update(candles: etfCandles, prevClose: etfPrevClose > 0 ? etfPrevClose : etf.prevClose)
+        etfMiniChartView.onScrubChange = { [weak self] candle in
+            guard let self else { return }
+            if let c = candle {
+                self.isScrubbingETFChart = true
+                let base = self.etfPrevClose > 0 ? self.etfPrevClose : max(0.0001, c.open)
+                let pct = (c.close - base) / base * 100.0
+                let dec = base < 10 ? 3 : 2
+                let priceStr = String(format: "%.\(dec)f", c.close)
+                self.etfPctLabel.text = MarketTheme.formatPercent(pct)
+                self.etfPctLabel.textColor = MarketTheme.changeColor(for: pct)
+                let rawDate = c.date
+                let timePart = rawDate.split(separator: " ").last.map(String.init) ?? (rawDate.isEmpty ? "分时" : rawDate)
+                self.etfStatusLabel.text = "\(timePart)  现价 \(priceStr)"
+            } else {
+                self.isScrubbingETFChart = false
+                self.etfPctLabel.text = MarketTheme.formatPercent(self.latestETFPct)
+                self.etfPctLabel.textColor = MarketTheme.changeColor(for: self.latestETFPct)
+                self.etfStatusLabel.text = self.latestETFStatusText
+            }
+        }
+        etfCurveHeader.addSubview(etfMiniChartView)
+        installETFDanmakuOverlayIfNeeded()
+
+        NSLayoutConstraint.activate([
+            etfCurveHeader.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            etfCurveHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            etfCurveHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            etfCurveHeader.heightAnchor.constraint(equalToConstant: etfSheetCollapsedTop + 8),
+
+            statusRow.topAnchor.constraint(equalTo: etfCurveHeader.topAnchor, constant: 4),
+            statusRow.leadingAnchor.constraint(equalTo: etfCurveHeader.leadingAnchor, constant: 16),
+            statusRow.trailingAnchor.constraint(equalTo: etfCurveHeader.trailingAnchor, constant: -16),
+            statusRow.heightAnchor.constraint(equalToConstant: 28),
+
+            etfMiniChartView.topAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 4),
+            etfMiniChartView.leadingAnchor.constraint(equalTo: etfCurveHeader.leadingAnchor, constant: 12),
+            etfMiniChartView.trailingAnchor.constraint(equalTo: etfCurveHeader.trailingAnchor, constant: -12),
+            etfMiniChartView.heightAnchor.constraint(equalToConstant: 114),
+        ])
+
+        // 2. 下半部可上下拉动弹出框（圆角顶边 + 顶部拖动短横线 + Tab/刷新 + 讨论列表 + 置灰底部输入框）
+        etfSheetContainer.backgroundColor = .clear
+        etfSheetContainer.layer.cornerRadius = 22
+        etfSheetContainer.layer.cornerCurve = .continuous
+        etfSheetContainer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        etfSheetContainer.layer.shadowColor = UIColor.black.cgColor
+        etfSheetContainer.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.32 : 0.08
+        etfSheetContainer.layer.shadowRadius = 14
+        etfSheetContainer.layer.shadowOffset = CGSize(width: 0, height: -4)
+        etfSheetContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(etfSheetContainer)
+
+        let sheetBg = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        sheetBg.layer.cornerRadius = 22
+        sheetBg.layer.cornerCurve = .continuous
+        sheetBg.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        sheetBg.clipsToBounds = true
+        sheetBg.contentView.backgroundColor = DiscussionUI.cardBg
+        sheetBg.layer.borderWidth = 0.5
+        sheetBg.layer.borderColor = DiscussionUI.cardBorder.cgColor
+        sheetBg.translatesAutoresizingMaskIntoConstraints = false
+        etfSheetContainer.addSubview(sheetBg)
+
+        // 顶部可拖动把手区域（一根居中短横线，上下拖动可展开/收起曲线）
+        let grabberZone = UIView()
+        grabberZone.backgroundColor = .clear
+        grabberZone.translatesAutoresizingMaskIntoConstraints = false
+        etfSheetContainer.addSubview(grabberZone)
+
+        let grabberPill = UIView()
+        grabberPill.backgroundColor = UIColor.label.withAlphaComponent(0.22)
+        grabberPill.layer.cornerRadius = 2
+        grabberPill.translatesAutoresizingMaskIntoConstraints = false
+        grabberZone.addSubview(grabberPill)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleETFSheetPan(_:)))
+        grabberZone.addGestureRecognizer(pan)
+        grabberZone.addGestureRecognizer(ClosureTapGesture { [weak self] in
+            self?.toggleETFCurveTapped()
+        })
+
+        let tabRow = buildTabRowWithRefresh()
+        tabRow.translatesAutoresizingMaskIntoConstraints = false
+        etfSheetContainer.addSubview(tabRow)
+        let tabPan = UIPanGestureRecognizer(target: self, action: #selector(handleETFSheetPan(_:)))
+        tabRow.addGestureRecognizer(tabPan)
+
+        let bottomBar = DiscussionUI.makeDisabledBottomBar(placeholder: "和股民一起聊聊~")
+        etfSheetContainer.addSubview(bottomBar)
+
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.backgroundColor = .clear
+        scrollView.delegate = self
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        refreshControl.addTarget(self, action: #selector(handlePullRefresh), for: .valueChanged)
+        scrollView.refreshControl = refreshControl
+        etfSheetContainer.addSubview(scrollView)
+
+        contentStack.axis = .vertical
+        contentStack.spacing = 10
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
+
+        feedStack.axis = .vertical
+        feedStack.spacing = 10
+        contentStack.addArrangedSubview(feedStack)
+
+        let topC = etfSheetContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: etfSheetCollapsedTop)
+        etfSheetTopConstraint = topC
+
+        NSLayoutConstraint.activate([
+            topC,
+            etfSheetContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            etfSheetContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            etfSheetContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            sheetBg.topAnchor.constraint(equalTo: etfSheetContainer.topAnchor),
+            sheetBg.leadingAnchor.constraint(equalTo: etfSheetContainer.leadingAnchor),
+            sheetBg.trailingAnchor.constraint(equalTo: etfSheetContainer.trailingAnchor),
+            sheetBg.bottomAnchor.constraint(equalTo: etfSheetContainer.bottomAnchor),
+
+            grabberZone.topAnchor.constraint(equalTo: etfSheetContainer.topAnchor),
+            grabberZone.leadingAnchor.constraint(equalTo: etfSheetContainer.leadingAnchor),
+            grabberZone.trailingAnchor.constraint(equalTo: etfSheetContainer.trailingAnchor),
+            grabberZone.heightAnchor.constraint(equalToConstant: 24),
+
+            grabberPill.centerXAnchor.constraint(equalTo: grabberZone.centerXAnchor),
+            grabberPill.centerYAnchor.constraint(equalTo: grabberZone.centerYAnchor),
+            grabberPill.widthAnchor.constraint(equalToConstant: 38),
+            grabberPill.heightAnchor.constraint(equalToConstant: 4),
+
+            tabRow.topAnchor.constraint(equalTo: grabberZone.bottomAnchor, constant: 2),
+            tabRow.leadingAnchor.constraint(equalTo: etfSheetContainer.leadingAnchor, constant: 12),
+            tabRow.trailingAnchor.constraint(equalTo: etfSheetContainer.trailingAnchor, constant: -12),
+
+            bottomBar.leadingAnchor.constraint(equalTo: etfSheetContainer.leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: etfSheetContainer.trailingAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: etfSheetContainer.bottomAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: tabRow.bottomAnchor, constant: 8),
+            scrollView.leadingAnchor.constraint(equalTo: etfSheetContainer.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: etfSheetContainer.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 2),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 12),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -12),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+        ])
+
+        loadingSpinner.hidesWhenStopped = true
+        loadingSpinner.color = AppTheme.primaryColor
+        loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+        etfSheetContainer.addSubview(loadingSpinner)
+        NSLayoutConstraint.activate([
+            loadingSpinner.centerXAnchor.constraint(equalTo: etfSheetContainer.centerXAnchor),
+            loadingSpinner.centerYAnchor.constraint(equalTo: etfSheetContainer.centerYAnchor),
+        ])
+
+        setupScrollTopButton(above: bottomBar)
+    }
+
+    private func updateETFCurveToggleButton() {
+        var cfg = UIButton.Configuration.plain()
+        cfg.attributedTitle = AttributedString(
+            isETFCurveCollapsed ? "展开" : "收起",
+            attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                .foregroundColor: UIColor.secondaryLabel,
+            ])
+        )
+        cfg.image = UIImage(
+            systemName: isETFCurveCollapsed ? "chevron.down" : "chevron.up",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 3
+        cfg.baseForegroundColor = .secondaryLabel
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 2)
+        etfToggleCurveBtn.configuration = cfg
+    }
+
+    @objc private func toggleETFCurveTapped() {
+        setETFCurveCollapsed(!isETFCurveCollapsed, animated: true)
+    }
+
+    private func setETFCurveCollapsed(_ collapsed: Bool, animated: Bool) {
+        isETFCurveCollapsed = collapsed
+        updateETFCurveToggleButton()
+        let targetTop = collapsed ? etfSheetExpandedTop : etfSheetCollapsedTop
+        etfSheetTopConstraint?.constant = targetTop
+        if animated {
+            UIView.animate(
+                withDuration: 0.34,
+                delay: 0,
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0.4,
+                options: [.curveEaseOut, .allowUserInteraction]
+            ) {
+                self.etfMiniChartView.alpha = collapsed ? 0.0 : 1.0
+                self.view.layoutIfNeeded()
+            }
+        } else {
+            etfMiniChartView.alpha = collapsed ? 0.0 : 1.0
+            view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func handleETFSheetPan(_ gesture: UIPanGestureRecognizer) {
+        guard let topC = etfSheetTopConstraint else { return }
+        let dy = gesture.translation(in: view).y
+        switch gesture.state {
+        case .began:
+            panStartTop = topC.constant
+        case .changed:
+            let next = min(etfSheetCollapsedTop + 26, max(etfSheetExpandedTop - 12, panStartTop + dy))
+            topC.constant = next
+            let progress = max(0, min(1, (next - etfSheetExpandedTop) / max(1, etfSheetCollapsedTop - etfSheetExpandedTop)))
+            etfMiniChartView.alpha = progress
+            view.layoutIfNeeded()
+        case .ended, .cancelled:
+            let vy = gesture.velocity(in: view).y
+            let mid = (etfSheetExpandedTop + etfSheetCollapsedTop) * 0.5
+            let shouldCollapse: Bool
+            if abs(vy) > 320 {
+                shouldCollapse = vy < 0
+            } else {
+                shouldCollapse = topC.constant < mid
+            }
+            setETFCurveCollapsed(shouldCollapse, animated: true)
+        default:
+            break
+        }
+    }
+
+    private func fetchETFIntradayCurve() {
+        guard let etf = etfQuote else { return }
+        StockDetailService.shared.fetchIntradaySeries(for: etf, isFiveDay: false) { [weak self] res in
+            guard let self else { return }
+            if !res.candles.isEmpty {
+                self.etfCandles = res.candles
+                if res.prevClose > 0 { self.etfPrevClose = res.prevClose }
+                self.etfMiniChartView.update(candles: self.etfCandles, prevClose: self.etfPrevClose)
+                if let last = res.candles.last, self.etfPrevClose > 0 {
+                    let pct = (last.close - self.etfPrevClose) / self.etfPrevClose * 100.0
+                    self.latestETFPct = pct
+                    let df = DateFormatter()
+                    df.dateFormat = "MM-dd HH:mm:ss"
+                    let prefix = res.isLiveSession ? "交易中" : "已收盘"
+                    self.latestETFStatusText = "\(prefix) \(df.string(from: Date()))"
+                    if !self.isScrubbingETFChart {
+                        self.etfPctLabel.text = MarketTheme.formatPercent(pct)
+                        self.etfPctLabel.textColor = MarketTheme.changeColor(for: pct)
+                        self.etfStatusLabel.text = self.latestETFStatusText
+                    }
+                }
+            }
+        }
     }
 
     private func setupScrollTopButton(above bottomBar: UIView) {
@@ -439,6 +924,10 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
     }
 
     @objc private func scrollBackToTabs() {
+        if isETFMode {
+            scrollView.setContentOffset(.zero, animated: true)
+            return
+        }
         let tabFrameInScroll = tabBar.convert(tabBar.bounds, to: scrollView)
         let targetY = max(0, tabFrameInScroll.minY - 8)
         scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
@@ -930,6 +1419,10 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
             moreLbl.text = "查看\(totalComments)条评论 ›"
             moreLbl.font = .systemFont(ofSize: 12, weight: .semibold)
             moreLbl.textColor = AppTheme.primaryColor
+            moreLbl.isUserInteractionEnabled = true
+            moreLbl.addGestureRecognizer(ClosureTapGesture { [weak self] in
+                self?.openPostDetail(post, related: allPosts, scrollToComments: true)
+            })
             replyStack.addArrangedSubview(moreLbl)
 
             NSLayoutConstraint.activate([
@@ -997,31 +1490,83 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
         return card
     }
 
-    private func openPostDetail(_ post: FundDiscussionPost, related: [FundDiscussionPost]) {
+    private func openPostDetail(_ post: FundDiscussionPost, related: [FundDiscussionPost], scrollToComments: Bool = false) {
         let rec = related.filter { $0.id != post.id }.prefix(4)
         let vc = MarketFundDiscussionDetailViewController(
             bundle: bundle,
             post: post,
-            recommendedPosts: Array(rec)
+            recommendedPosts: Array(rec),
+            scrollToCommentsOnAppear: scrollToComments
         )
         navigationController?.pushViewController(vc, animated: true)
     }
 
     private func sharePost(_ post: FundDiscussionPost) {
-        MarketShareCardSheetViewController.present(
-            from: self,
-            payload: .discussionPost(
-                fundName: bundle.quote.name,
-                fundCode: bundle.quote.code,
-                fundPct: bundle.quote.changePercent,
-                author: post.authorName,
-                title: post.title,
-                excerpt: post.excerpt,
-                commentCount: post.commentCount,
-                likeCount: post.likeCount,
-                postURL: post.webURL
-            )
+        let fundName = bundle.quote.name
+        let fundCode = bundle.quote.code
+        let fundPct = etfQuote != nil ? latestETFPct : bundle.quote.changePercent
+        let payload: MarketSharePayload = .discussionPost(
+            fundName: fundName,
+            fundCode: fundCode,
+            fundPct: fundPct,
+            author: post.authorName,
+            title: post.title,
+            excerpt: post.excerpt,
+            commentCount: post.commentCount,
+            likeCount: post.likeCount,
+            postURL: post.webURL
         )
+
+        // 拉取完整正文与高清配图，生成与详情页完全一致的超清长图海报
+        FundDiscussionService.shared.fetchPostDetail(
+            post: post,
+            fundCode: fundCode,
+            fundName: fundName
+        ) { [weak self] detail in
+            guard let self else { return }
+            let fullBody = detail.fullBody.isEmpty ? (post.fullBody.isEmpty ? post.excerpt : post.fullBody) : detail.fullBody
+            let imgURLs = detail.imageURLs.isEmpty ? post.imageURLs : detail.imageURLs
+            let tag = (detail.hashtag?.isEmpty == false) ? detail.hashtag : post.hashtag
+            var metaParts = [post.publishTimeText]
+            if detail.readCount > 0 { metaParts.append("\(detail.readCount)阅读") }
+            if let loc = detail.locationText, !loc.isEmpty { metaParts.append(loc) }
+            let authorMeta = metaParts.joined(separator: " · ")
+
+            var urlsToLoad = imgURLs
+            if let av = post.authorAvatarURL, !av.isEmpty {
+                urlsToLoad.append(av)
+            }
+            let group = DispatchGroup()
+            for u in urlsToLoad where DiscussionImageLoader.shared.cachedImage(for: u) == nil {
+                group.enter()
+                DiscussionImageLoader.shared.load(urlString: u) { _ in
+                    group.leave()
+                }
+            }
+            var presented = false
+            let showSheet = { [weak self] in
+                guard let self, !presented else { return }
+                presented = true
+                let quoteText = "相关基金：\(fundName)（\(fundCode)）· 日涨跌 \(MarketTheme.formatPercent(fundPct))，理性看待波动，注意仓位节奏。"
+                let poster = MarketFundDiscussionDetailViewController.renderPostDetailLongPoster(
+                    bundle: self.bundle,
+                    post: post,
+                    authorMetaText: authorMeta,
+                    quoteText: quoteText,
+                    bodyText: fullBody,
+                    imageURLs: imgURLs,
+                    hashtag: tag,
+                    traitCollection: self.traitCollection
+                )
+                MarketShareCardSheetViewController.present(
+                    from: self,
+                    payload: payload,
+                    customPosterImage: poster
+                )
+            }
+            group.notify(queue: .main) { showSheet() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { showSheet() }
+        }
     }
 
     private func presentImageBrowser(urls: [String], startIndex: Int) {
@@ -1031,7 +1576,11 @@ final class MarketFundDiscussionViewController: UIViewController, UIScrollViewDe
     }
 
     @objc private func jumpToAlipayTapped() {
-        FundAlipayJumpHelper.copyCodeAndOpenAlipay(code: bundle.quote.code, from: self)
+        if isETFMode {
+            FundAlipayJumpHelper.copyCodeAndOpenAlipayStocks(code: bundle.quote.code, from: self)
+        } else {
+            FundAlipayJumpHelper.copyCodeAndOpenAlipay(code: bundle.quote.code, from: self)
+        }
     }
 }
 
@@ -1041,10 +1590,13 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
     private let bundle: FundDetailBundle
     private let post: FundDiscussionPost
     private let recommendedPosts: [FundDiscussionPost]
+    private var scrollToCommentsOnAppear: Bool
+    private var commentsCardView: UIView?
 
     private let skyBackdropView = MarketSkyHeaderBackdropView()
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    private let screenshotObserver = MarketScreenshotShareObserver()
 
     private var authorCardView: UIView?
     private var bodyCardView: UIView?
@@ -1071,10 +1623,16 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
     private var resolvedBody: String = ""
     private var resolvedHashtag: String?
 
-    init(bundle: FundDetailBundle, post: FundDiscussionPost, recommendedPosts: [FundDiscussionPost]) {
+    init(
+        bundle: FundDetailBundle,
+        post: FundDiscussionPost,
+        recommendedPosts: [FundDiscussionPost],
+        scrollToCommentsOnAppear: Bool = false
+    ) {
         self.bundle = bundle
         self.post = post
         self.recommendedPosts = recommendedPosts
+        self.scrollToCommentsOnAppear = scrollToCommentsOnAppear
         resolvedImages = post.imageURLs
         resolvedBody = post.fullBody.isEmpty ? post.excerpt : post.fullBody
         resolvedHashtag = post.hashtag
@@ -1129,6 +1687,30 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
         loadDetail()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        screenshotObserver.start(in: self) { [weak self] in
+            guard let self else { return nil }
+            let payload: MarketSharePayload = .discussionPost(
+                fundName: self.bundle.quote.name,
+                fundCode: self.bundle.quote.code,
+                fundPct: self.bundle.quote.changePercent,
+                author: self.post.authorName,
+                title: self.post.title,
+                excerpt: self.resolvedBody,
+                commentCount: max(self.post.commentCount, self.comments.count),
+                likeCount: self.post.likeCount,
+                postURL: self.post.webURL
+            )
+            return (payload, self.renderDetailLongPoster())
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        screenshotObserver.stop()
+    }
+
     private func setupLayout() {
         // 底部整条置灰只读输入框（无点赞/评论/重复分享）
         let bottomBar = DiscussionUI.makeDisabledBottomBar(placeholder: "说说你的想法~")
@@ -1172,7 +1754,9 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
         contentStack.addArrangedSubview(bCard)
 
         // 3. 评论区卡（支持 更多评论 / 收起评论 180° 翻转箭头）
-        contentStack.addArrangedSubview(buildCommentsCard())
+        let cCard = buildCommentsCard()
+        commentsCardView = cCard
+        contentStack.addArrangedSubview(cCard)
 
         // 4. 评论区下方推荐话题 / 相关热帖
         if !recommendedPosts.isEmpty {
@@ -1854,6 +2438,18 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
             self.comments = detail.comments
             self.setCommentsCountText(max(self.post.commentCount, detail.comments.count))
             self.renderComments()
+            if self.scrollToCommentsOnAppear {
+                self.scrollToCommentsOnAppear = false
+                DispatchQueue.main.async {
+                    self.view.layoutIfNeeded()
+                    if let cCard = self.commentsCardView {
+                        let rect = cCard.convert(cCard.bounds, to: self.scrollView)
+                        let maxOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
+                        let targetY = min(maxOffset, max(0, rect.minY - 8))
+                        self.scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+                    }
+                }
+            }
         }
     }
 
@@ -2011,7 +2607,11 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
     }
 
     @objc private func jumpToAlipayTapped() {
-        FundAlipayJumpHelper.copyCodeAndOpenAlipay(code: bundle.quote.code, from: self)
+        if bundle.quote.isExchangeETF {
+            FundAlipayJumpHelper.copyCodeAndOpenAlipayStocks(code: bundle.quote.code, from: self)
+        } else {
+            FundAlipayJumpHelper.copyCodeAndOpenAlipay(code: bundle.quote.code, from: self)
+        }
     }
 
     @objc private func shareTapped() {
@@ -2035,6 +2635,28 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
 
     /// 使用 Core Graphics + Core Text 纯矢量 3x 高清绘制详情页评论前全部内容（头像作者卡 + 完整帖子正文/导语/配图/标签）为超清长图海报
     private func renderDetailLongPoster() -> UIImage? {
+        Self.renderPostDetailLongPoster(
+            bundle: bundle,
+            post: post,
+            authorMetaText: authorMetaLbl.text ?? post.publishTimeText,
+            quoteText: quoteLabel.attributedText?.string ?? "",
+            bodyText: bodyLabel.isHidden ? "" : (bodyLabel.attributedText?.string ?? ""),
+            imageURLs: resolvedImages,
+            hashtag: resolvedHashtag,
+            traitCollection: traitCollection
+        )
+    }
+
+    static func renderPostDetailLongPoster(
+        bundle: FundDetailBundle,
+        post: FundDiscussionPost,
+        authorMetaText: String,
+        quoteText: String,
+        bodyText: String,
+        imageURLs: [String],
+        hashtag: String?,
+        traitCollection: UITraitCollection
+    ) -> UIImage? {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let style = MarketBackdropStyleStore.shared.currentStyle
         let gradCols = style.gradientColors(isDark: isDark, alphaScale: 1.0)
@@ -2066,7 +2688,6 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
         )
         let titleH = ceil(titleAttr.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
 
-        let quoteText = quoteLabel.attributedText?.string ?? ""
         let qPara = NSMutableParagraphStyle()
         qPara.lineSpacing = 4
         let quoteAttr = NSAttributedString(
@@ -2081,7 +2702,7 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
         let quoteBoxH: CGFloat = quoteText.isEmpty ? 0 : (quoteTextH + 20)
 
         // 收集已加载的高清配图（按原图比例自适应高度）
-        let loadedImages: [UIImage] = resolvedImages.compactMap { DiscussionImageLoader.shared.cachedImage(for: $0) }
+        let loadedImages: [UIImage] = imageURLs.compactMap { DiscussionImageLoader.shared.cachedImage(for: $0) }
         var imageHeights: [CGFloat] = []
         for img in loadedImages {
             let ratio = img.size.width > 0 ? (img.size.height / img.size.width) : 0.65
@@ -2092,7 +2713,7 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
             ? 0
             : imageHeights.reduce(0, +) + CGFloat(max(0, imageHeights.count - 1)) * 10
 
-        let mainBodyText = bodyLabel.isHidden ? "" : (bodyLabel.attributedText?.string ?? "")
+        let mainBodyText = bodyText
         let bPara = NSMutableParagraphStyle()
         bPara.lineSpacing = 6.5
         bPara.paragraphSpacing = 8
@@ -2106,7 +2727,7 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
         )
         let bodyTextH = mainBodyText.isEmpty ? 0 : ceil(bodyAttr.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
 
-        let tagText = resolvedHashtag ?? ""
+        let tagText = hashtag ?? ""
         let tagH: CGFloat = tagText.isEmpty ? 0 : 26
 
         // 计算整体高度
@@ -2212,7 +2833,7 @@ final class MarketFundDiscussionDetailViewController: UIViewController {
                 (aTag as NSString).draw(at: CGPoint(x: pillRect.minX + 5, y: pillRect.minY + 2), withAttributes: tAttr)
             }
 
-            let metaStr = (authorMetaLbl.text ?? post.publishTimeText) as NSString
+            let metaStr = authorMetaText as NSString
             metaStr.draw(
                 at: CGPoint(x: nameX, y: authorRect.minY + 38),
                 withAttributes: [
@@ -2664,5 +3285,238 @@ final class FundDiscussionImageBrowserViewController: UIViewController, UIScroll
 
     @objc private func dismissSelf() {
         dismiss(animated: true)
+    }
+}
+
+// MARK: - ETF 讨论区顶部精简实时分时曲线视图
+
+private final class ETFDiscussionMiniChartView: UIView {
+    var onScrubChange: ((MarketCandle?) -> Void)?
+
+    private var candles: [MarketCandle] = []
+    private var prevClose: Double = 0
+    private var selectedIndex: Int?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = true
+
+        let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+        lp.minimumPressDuration = 0.10
+        lp.allowableMovement = 2000
+        addGestureRecognizer(lp)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(candles: [MarketCandle], prevClose: Double) {
+        self.candles = candles
+        self.prevClose = prevClose
+        if let idx = selectedIndex, idx >= candles.count {
+            selectedIndex = nil
+            onScrubChange?(nil)
+        }
+        setNeedsDisplay()
+    }
+
+    @objc private func handleScrub(_ gesture: UILongPressGestureRecognizer) {
+        guard !candles.isEmpty, bounds.width > 40 else { return }
+        switch gesture.state {
+        case .began, .changed:
+            let x = gesture.location(in: self).x
+            let leftPad: CGFloat = 4
+            let plotW = max(1, bounds.width - 8)
+            let totalSlots = max(240, candles.count)
+            let stepX = plotW / CGFloat(max(1, totalSlots - 1))
+            let rawIdx = Int(round((x - leftPad) / max(0.01, stepX)))
+            let clamped = max(0, min(candles.count - 1, rawIdx))
+            if selectedIndex != clamped {
+                selectedIndex = clamped
+                onScrubChange?(candles[clamped])
+                setNeedsDisplay()
+            }
+        case .ended, .cancelled, .failed:
+            selectedIndex = nil
+            onScrubChange?(nil)
+            setNeedsDisplay()
+        default:
+            break
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let cg = UIGraphicsGetCurrentContext(), rect.width > 40, rect.height > 40 else { return }
+
+        let topPad: CGFloat = 14
+        let bottomPad: CGFloat = 20
+        let leftPad: CGFloat = 4
+        let rightPad: CGFloat = 4
+        let plotRect = CGRect(
+            x: leftPad,
+            y: topPad,
+            width: rect.width - leftPad - rightPad,
+            height: rect.height - topPad - bottomPad
+        )
+
+        let prices = candles.map(\.close)
+        let base = prevClose > 0 ? prevClose : (prices.first ?? 1.0)
+        var maxDev: Double = base * 0.012
+        for p in prices {
+            maxDev = max(maxDev, abs(p - base) * 1.15)
+        }
+        let maxPrice = base + maxDev
+        let minPrice = max(0.0001, base - maxDev)
+        let span = max(0.0001, maxPrice - minPrice)
+        let pctDev = (maxDev / max(0.0001, base)) * 100.0
+
+        // 网格线与昨收虚线
+        let gridColor = UIColor.label.withAlphaComponent(0.08).resolvedColor(with: traitCollection)
+        let dashColor = UIColor.secondaryLabel.withAlphaComponent(0.35).resolvedColor(with: traitCollection)
+        cg.setLineWidth(0.5)
+        gridColor.setStroke()
+        for frac in [CGFloat(0.0), CGFloat(1.0)] {
+            let y = plotRect.minY + plotRect.height * frac
+            cg.move(to: CGPoint(x: plotRect.minX, y: y))
+            cg.addLine(to: CGPoint(x: plotRect.maxX, y: y))
+            cg.strokePath()
+        }
+
+        let midY = plotRect.midY
+        cg.saveGState()
+        cg.setLineDash(phase: 0, lengths: [3, 3])
+        dashColor.setStroke()
+        cg.move(to: CGPoint(x: plotRect.minX, y: midY))
+        cg.addLine(to: CGPoint(x: plotRect.maxX, y: midY))
+        cg.strokePath()
+        cg.restoreGState()
+
+        // 价格与涨跌幅刻度标签
+        let dec = base < 10 ? 3 : 2
+        let fmt = "%.\(dec)f"
+        let upCol = MarketTheme.upColor.resolvedColor(with: traitCollection)
+        let downCol = MarketTheme.downColor.resolvedColor(with: traitCollection)
+        let secCol = UIColor.secondaryLabel.resolvedColor(with: traitCollection)
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+
+        func drawTag(_ text: String, color: UIColor, x: CGFloat, y: CGFloat, rightAlign: Bool = false) {
+            let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let s = (text as NSString).size(withAttributes: attr)
+            let drawX = rightAlign ? (x - s.width) : x
+            (text as NSString).draw(at: CGPoint(x: drawX, y: y), withAttributes: attr)
+        }
+
+        drawTag(String(format: fmt, maxPrice), color: upCol, x: plotRect.minX, y: plotRect.minY - 13)
+        drawTag(String(format: fmt, base), color: secCol, x: plotRect.minX, y: midY - 13)
+        drawTag(String(format: fmt, minPrice), color: downCol, x: plotRect.minX, y: plotRect.maxY - 13)
+
+        drawTag(String(format: "+%.2f%%", pctDev), color: upCol, x: plotRect.maxX, y: plotRect.minY - 13, rightAlign: true)
+        drawTag("0.00%", color: secCol, x: plotRect.maxX, y: midY - 13, rightAlign: true)
+        drawTag(String(format: "-%.2f%%", pctDev), color: downCol, x: plotRect.maxX, y: plotRect.maxY - 13, rightAlign: true)
+
+        // 分时曲线与淡色渐变填充
+        if prices.count >= 2 {
+            let lastPrice = prices.last ?? base
+            let lineCol = MarketTheme.changeColor(for: lastPrice - base).resolvedColor(with: traitCollection)
+            let totalSlots = max(240, prices.count)
+            let stepX = plotRect.width / CGFloat(max(1, totalSlots - 1))
+
+            let linePath = UIBezierPath()
+            let fillPath = UIBezierPath()
+            for (idx, p) in prices.enumerated() {
+                let x = plotRect.minX + CGFloat(idx) * stepX
+                let y = plotRect.minY + CGFloat((maxPrice - p) / span) * plotRect.height
+                let pt = CGPoint(x: x, y: y)
+                if idx == 0 {
+                    linePath.move(to: pt)
+                    fillPath.move(to: CGPoint(x: x, y: plotRect.maxY))
+                    fillPath.addLine(to: pt)
+                } else {
+                    linePath.addLine(to: pt)
+                    fillPath.addLine(to: pt)
+                }
+            }
+            let lastX = plotRect.minX + CGFloat(prices.count - 1) * stepX
+            fillPath.addLine(to: CGPoint(x: lastX, y: plotRect.maxY))
+            fillPath.close()
+
+            cg.saveGState()
+            fillPath.addClip()
+            let fillColors = [
+                lineCol.withAlphaComponent(0.18).cgColor,
+                lineCol.withAlphaComponent(0.01).cgColor,
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: fillColors, locations: [0, 1]) {
+                cg.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: plotRect.minY),
+                    end: CGPoint(x: 0, y: plotRect.maxY),
+                    options: []
+                )
+            }
+            cg.restoreGState()
+
+            lineCol.setStroke()
+            linePath.lineWidth = 1.4
+            linePath.lineJoinStyle = .round
+            linePath.lineCapStyle = .round
+            linePath.stroke()
+
+            // 长按/滑动十字准星与实时数据浮标
+            if let sIdx = selectedIndex, sIdx < candles.count {
+                let c = candles[sIdx]
+                let cx = plotRect.minX + CGFloat(sIdx) * stepX
+                let cy = plotRect.minY + CGFloat((maxPrice - c.close) / span) * plotRect.height
+
+                cg.saveGState()
+                let crossCol = AppTheme.primaryColor.withAlphaComponent(0.72).resolvedColor(with: traitCollection)
+                crossCol.setStroke()
+                cg.setLineWidth(0.75)
+                cg.setLineDash(phase: 0, lengths: [3, 2.5])
+                cg.move(to: CGPoint(x: cx, y: plotRect.minY))
+                cg.addLine(to: CGPoint(x: cx, y: plotRect.maxY))
+                cg.move(to: CGPoint(x: plotRect.minX, y: cy))
+                cg.addLine(to: CGPoint(x: plotRect.maxX, y: cy))
+                cg.strokePath()
+                cg.restoreGState()
+
+                // 交叉发光圆点
+                AppTheme.primaryColor.withAlphaComponent(0.24).setFill()
+                UIBezierPath(ovalIn: CGRect(x: cx - 6, y: cy - 6, width: 12, height: 12)).fill()
+                AppTheme.primaryColor.setFill()
+                UIBezierPath(ovalIn: CGRect(x: cx - 3, y: cy - 3, width: 6, height: 6)).fill()
+
+                // 顶部跟随小浮标（显示时间 · 价格 · 涨跌幅）
+                let pct = (c.close - base) / max(0.0001, base) * 100.0
+                let rawTime = c.date.split(separator: " ").last.map(String.init) ?? c.date
+                let tipText = "\(rawTime.isEmpty ? "--:--" : rawTime)  \(String(format: fmt, c.close))  \(MarketTheme.formatPercent(pct))"
+                let tipAttr: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+                    .foregroundColor: UIColor.white,
+                ]
+                let tipSize = (tipText as NSString).size(withAttributes: tipAttr)
+                let pillW = tipSize.width + 14
+                let pillH: CGFloat = 18
+                let pillX = min(max(plotRect.minX, cx - pillW * 0.5), plotRect.maxX - pillW)
+                let pillRect = CGRect(x: pillX, y: max(0, plotRect.minY - 2), width: pillW, height: pillH)
+                AppTheme.primaryColor.withAlphaComponent(0.92).setFill()
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 9).fill()
+                (tipText as NSString).draw(at: CGPoint(x: pillRect.minX + 7, y: pillRect.minY + 2.5), withAttributes: tipAttr)
+            }
+        }
+
+        // 底部时间轴
+        let timeFont = UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        let timeAttr: [NSAttributedString.Key: Any] = [.font: timeFont, .foregroundColor: secCol]
+        let timeY = plotRect.maxY + 4
+        ("09:30" as NSString).draw(at: CGPoint(x: plotRect.minX, y: timeY), withAttributes: timeAttr)
+        let midStr = "11:30/13:00" as NSString
+        let midW = midStr.size(withAttributes: timeAttr).width
+        midStr.draw(at: CGPoint(x: plotRect.midX - midW * 0.5, y: timeY), withAttributes: timeAttr)
+        let endStr = "15:00" as NSString
+        let endW = endStr.size(withAttributes: timeAttr).width
+        endStr.draw(at: CGPoint(x: plotRect.maxX - endW, y: timeY), withAttributes: timeAttr)
     }
 }

@@ -7,6 +7,7 @@
 //  - 支持系统分享面板直发微信/朋友圈/隔空投送、保存高清海报到相册、复制摘要、复制代码/链接
 //
 
+import LinkPresentation
 import Photos
 import UIKit
 
@@ -43,6 +44,11 @@ enum MarketSharePayload {
         cumProfit: Double,
         holdingCount: Int
     )
+    case marketHome(
+        title: String,
+        subtitle: String,
+        summary: String
+    )
 
     var summaryText: String {
         switch self {
@@ -60,6 +66,28 @@ enum MarketSharePayload {
             let estStr = estPct.map { MarketTheme.formatPercent($0) } ?? String(format: "%+.2f", est)
             let holdStr = holdPct.map { MarketTheme.formatPercent($0) } ?? String(format: "%+.2f", hold)
             return "【知行基金持仓】共持有 \(count) 只基金，总金额 \(String(format: "%.2f", total))，今日预估 \(estStr)，持有收益 \(holdStr)，累计收益 \(String(format: "%+.2f", cum))"
+        case let .marketHome(_, _, summary):
+            return summary
+        }
+    }
+
+    var shareTitle: String {
+        switch self {
+        case let .fund(q, _, _, _, _, _): return "\(q.name)（\(q.code)）"
+        case let .stock(q, _): return "\(q.name)（\(q.code)）"
+        case let .discussionPost(fName, _, _, _, title, _, _, _, _): return title.isEmpty ? "\(fName) 讨论区" : title
+        case .holdings: return "我的基金持仓"
+        case let .marketHome(title, _, _): return title
+        }
+    }
+
+    var shareSubtitle: String {
+        switch self {
+        case .fund: return "知行 · 基金详情"
+        case .stock: return "知行 · 股票行情"
+        case let .discussionPost(fName, fCode, _, _, _, _, _, _, _): return "知行 · \(fName)(\(fCode)) 讨论区"
+        case .holdings: return "知行 · 基金持仓"
+        case let .marketHome(_, subtitle, _): return subtitle
         }
     }
 
@@ -72,7 +100,7 @@ enum MarketSharePayload {
         case let .discussionPost(_, fCode, _, _, _, _, _, _, url):
             if let url, !url.isEmpty { return ("复制原帖", url) }
             return ("复制代码", fCode)
-        case .holdings:
+        case .holdings, .marketHome:
             return ("复制摘要", summaryText)
         }
     }
@@ -101,6 +129,7 @@ enum MarketSharePosterRenderer {
         case .stock: height = 270
         case .discussionPost: height = 264
         case .holdings: height = 248
+        case .marketHome: height = 220
         }
 
         let size = CGSize(width: width, height: height)
@@ -359,6 +388,22 @@ enum MarketSharePosterRenderer {
                     ])
                 }
                 drawFooter(left: "知行 · 基金持仓")
+
+            case let .marketHome(title, subtitle, summary):
+                drawBadge("知行行情", at: width - pad, y: pad)
+                (title as NSString).draw(
+                    in: CGRect(x: pad, y: pad, width: contentW - 86, height: 26),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: textPrimary]
+                )
+                (subtitle as NSString).draw(
+                    in: CGRect(x: pad, y: pad + 32, width: contentW, height: 18),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: textSecondary]
+                )
+                (summary as NSString).draw(
+                    in: CGRect(x: pad, y: pad + 62, width: contentW, height: 90),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: textPrimary]
+                )
+                drawFooter(left: subtitle)
             }
 
             // 细微边框
@@ -369,11 +414,171 @@ enum MarketSharePosterRenderer {
     }
 }
 
-// MARK: - 统一底部分享预览弹窗
+// MARK: - 系统原生分享数据源（带 LPLinkMetadata 富预览头，对齐图3）
 
-final class MarketShareCardSheetViewController: UIViewController {
+private final class MarketShareActivityItemSource: NSObject, UIActivityItemSource {
+    private let image: UIImage
+    private let titleText: String
+    private let subtitleText: String
+
+    init(image: UIImage, title: String, subtitle: String) {
+        self.image = image
+        self.titleText = title
+        self.subtitleText = subtitle
+        super.init()
+    }
+
+    func activityViewControllerPlaceholderItem(_: UIActivityViewController) -> Any {
+        image
+    }
+
+    func activityViewController(_: UIActivityViewController, itemForActivityType _: UIActivity.ActivityType?) -> Any? {
+        image
+    }
+
+    func activityViewControllerLinkMetadata(_: UIActivityViewController) -> LPLinkMetadata? {
+        let meta = LPLinkMetadata()
+        meta.title = titleText
+        meta.originalURL = URL(string: "https://zhixing.app")
+        meta.iconProvider = NSItemProvider(object: image)
+        meta.imageProvider = NSItemProvider(object: image)
+        return meta
+    }
+}
+
+// MARK: - 页面截屏自动弹分享监听器（股票详情 / 基金详情 / 讨论详情 / 基金持仓通用）
+
+final class MarketScreenshotShareObserver {
+    private var token: NSObjectProtocol?
+    private weak var host: UIViewController?
+    private var provider: (() -> (payload: MarketSharePayload, customPoster: UIImage?)?)?
+
+    func start(
+        in host: UIViewController,
+        provider: @escaping () -> (payload: MarketSharePayload, customPoster: UIImage?)?
+    ) {
+        stop()
+        self.host = host
+        self.provider = provider
+        token = NotificationCenter.default.addObserver(
+            forName: UIApplication.userDidTakeScreenshotNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self,
+                  let host = self.host,
+                  host.viewIfLoaded?.window != nil,
+                  host.presentedViewController == nil,
+                  let built = self.provider?()
+            else { return }
+            MarketShareCardSheetViewController.present(
+                from: host,
+                payload: built.payload,
+                customPosterImage: built.customPoster,
+                titleOverride: "分享此图像"
+            )
+        }
+    }
+
+    func stop() {
+        if let token {
+            NotificationCenter.default.removeObserver(token)
+            self.token = nil
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+// MARK: - 多视图纵向拼接 3x 长图合成工具（用于基金详情 / 基金持仓整页分享）
+
+enum MarketLongPosterCompositor {
+    static func compose(
+        views: [UIView],
+        isDark: Bool,
+        useThemeTopGradient: Bool = false,
+        footerLeft: String
+    ) -> UIImage? {
+        let validViews = views.filter { !$0.isHidden && $0.bounds.width > 20 && $0.bounds.height > 4 }
+        guard !validViews.isEmpty else { return nil }
+
+        let maxW = validViews.map(\.bounds.width).max() ?? 375
+        let pad: CGFloat = 12
+        let gap: CGFloat = 10
+        let footerH: CGFloat = 44
+        let totalW = maxW + pad * 2
+        let contentH = validViews.reduce(CGFloat(0)) { $0 + $1.bounds.height } + CGFloat(max(0, validViews.count - 1)) * gap
+        let totalH = pad + contentH + footerH
+
+        let style = MarketBackdropStyleStore.shared.currentStyle
+        let gradCols = style.gradientColors(isDark: isDark, alphaScale: 1.0)
+        let primary = AppTheme.primaryColor
+
+        // 限制最大像素高度避免超长内存峰值（保持高清晰度 2.5x~3.0x）
+        let scale: CGFloat = totalH > 3200 ? 2.0 : 3.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+
+        return UIGraphicsImageRenderer(size: CGSize(width: totalW, height: totalH), format: format).image { ctx in
+            let cg = ctx.cgContext
+            let cs = CGColorSpaceCreateDeviceRGB()
+
+            // 1. 铺满渐变背景
+            if useThemeTopGradient {
+                let c0 = primary.withAlphaComponent(isDark ? 0.85 : 1.0)
+                let c1 = primary.withAlphaComponent(isDark ? 0.35 : 0.42)
+                let c2 = isDark ? UIColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 1) : UIColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1)
+                c2.setFill()
+                cg.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
+                if let g = CGGradient(colorsSpace: cs, colors: [c0.cgColor, c1.cgColor, c2.cgColor] as CFArray, locations: [0, 0.25, 0.55]) {
+                    cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: totalH), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+            } else {
+                gradCols.bottom.withAlphaComponent(1.0).setFill()
+                cg.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
+                let bgCols = [gradCols.top.withAlphaComponent(1.0).cgColor, gradCols.mid.withAlphaComponent(1.0).cgColor, gradCols.bottom.withAlphaComponent(1.0).cgColor] as CFArray
+                if let g = CGGradient(colorsSpace: cs, colors: bgCols, locations: [0, 0.45, 1.0]) {
+                    cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: totalW * 0.5, y: totalH), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+            }
+
+            // 2. 依次绘制各个模块
+            var curY = pad
+            for v in validViews {
+                let x = (totalW - v.bounds.width) * 0.5
+                cg.saveGState()
+                cg.translateBy(x: x, y: curY)
+                v.layer.render(in: cg)
+                cg.restoreGState()
+                curY += v.bounds.height + gap
+            }
+
+            // 3. 底部品牌水印
+            let footY = totalH - 30
+            let footCol: UIColor = isDark ? UIColor.white.withAlphaComponent(0.50) : UIColor.black.withAlphaComponent(0.42)
+            (footerLeft as NSString).draw(
+                in: CGRect(x: pad + 4, y: footY, width: totalW - pad * 2 - 115, height: 18),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: footCol]
+            )
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            let nowStr = df.string(from: Date())
+            let rAttr: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: footCol]
+            let rSize = (nowStr as NSString).size(withAttributes: rAttr)
+            (nowStr as NSString).draw(at: CGPoint(x: totalW - pad - 4 - rSize.width, y: footY), withAttributes: rAttr)
+        }
+    }
+}
+
+// MARK: - 统一底部分享预览弹窗（支持长按系统菜单 + 底部「复制 / 保存海报 / 复制摘要 / 更多(系统分享)」）
+
+final class MarketShareCardSheetViewController: UIViewController, UIContextMenuInteractionDelegate {
     private let payload: MarketSharePayload
     private let customPosterImage: UIImage?
+    private let titleOverride: String?
     private var hideAmount = false
     private var renderedImage: UIImage?
 
@@ -382,9 +587,10 @@ final class MarketShareCardSheetViewController: UIViewController {
     private var posterHeightConstraint: NSLayoutConstraint?
     private let privacyButton = UIButton(type: .system)
 
-    init(payload: MarketSharePayload, customPosterImage: UIImage? = nil) {
+    init(payload: MarketSharePayload, customPosterImage: UIImage? = nil, titleOverride: String? = nil) {
         self.payload = payload
         self.customPosterImage = customPosterImage
+        self.titleOverride = titleOverride
         super.init(nibName: nil, bundle: nil)
         if let sheet = sheetPresentationController {
             sheet.detents = customPosterImage != nil ? [.large(), .medium()] : [.medium(), .large()]
@@ -396,8 +602,17 @@ final class MarketShareCardSheetViewController: UIViewController {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    static func present(from host: UIViewController, payload: MarketSharePayload, customPosterImage: UIImage? = nil) {
-        let vc = MarketShareCardSheetViewController(payload: payload, customPosterImage: customPosterImage)
+    static func present(
+        from host: UIViewController,
+        payload: MarketSharePayload,
+        customPosterImage: UIImage? = nil,
+        titleOverride: String? = nil
+    ) {
+        let vc = MarketShareCardSheetViewController(
+            payload: payload,
+            customPosterImage: customPosterImage,
+            titleOverride: titleOverride
+        )
         host.present(vc, animated: true)
     }
 
@@ -425,13 +640,13 @@ final class MarketShareCardSheetViewController: UIViewController {
         headerRow.translatesAutoresizingMaskIntoConstraints = false
 
         let titleLbl = UILabel()
-        titleLbl.text = "分享卡片预览"
+        titleLbl.text = titleOverride ?? "分享卡片预览"
         titleLbl.font = .systemFont(ofSize: 16.5, weight: .bold)
         titleLbl.textColor = .label
         headerRow.addArrangedSubview(titleLbl)
         headerRow.addArrangedSubview(UIView())
 
-        if case .holdings = payload {
+        if case .holdings = payload, customPosterImage == nil {
             privacyButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
             privacyButton.setTitleColor(.secondaryLabel, for: .normal)
             privacyButton.backgroundColor = UIColor.label.withAlphaComponent(0.06)
@@ -458,14 +673,16 @@ final class MarketShareCardSheetViewController: UIViewController {
         posterImageView.contentMode = .scaleAspectFit
         posterImageView.layer.cornerRadius = 20
         posterImageView.clipsToBounds = true
+        posterImageView.isUserInteractionEnabled = true
+        posterImageView.addInteraction(UIContextMenuInteraction(delegate: self))
         posterImageView.translatesAutoresizingMaskIntoConstraints = false
         previewScrollView.addSubview(posterImageView)
 
-        let copyInfo = payload.copyableCodeOrLink
         let actions: [(icon: String, title: String, action: () -> Void)] = [
+            ("doc.on.doc", "复制图片", { [weak self] in self?.copyImageToClipboard() }),
             ("square.and.arrow.down", "保存海报", { [weak self] in self?.savePosterToPhotos() }),
-            ("doc.on.doc", "复制摘要", { [weak self] in self?.copySummary() }),
-            ("link", copyInfo.label, { [weak self] in self?.copyCodeOrLink() }),
+            ("text.quote", "复制摘要", { [weak self] in self?.copySummary() }),
+            ("ellipsis", "更多", { [weak self] in self?.openSystemShareSheet() }),
         ]
 
         let actionsRow = UIStackView()
@@ -616,6 +833,45 @@ final class MarketShareCardSheetViewController: UIViewController {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             showToast("高清分享海报已保存到相册")
         }
+    }
+
+    // MARK: - 图1 长按预览图拉出系统菜单（复制 / 保存到“照片” / 分享）
+
+    func contextMenuInteraction(_: UIContextMenuInteraction, configurationForMenuAtLocation _: CGPoint) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let copyAction = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in
+                self?.copyImageToClipboard()
+            }
+            let saveAction = UIAction(title: "保存到“照片”", image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                self?.savePosterToPhotos()
+            }
+            let shareAction = UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                self?.openSystemShareSheet()
+            }
+            return UIMenu(title: "", children: [copyAction, saveAction, shareAction])
+        }
+    }
+
+    private func copyImageToClipboard() {
+        guard let img = renderedImage else { return }
+        UIPasteboard.general.image = img
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        showToast("已复制图片，可直接粘贴发送")
+    }
+
+    private func openSystemShareSheet() {
+        guard let img = renderedImage else { return }
+        let source = MarketShareActivityItemSource(
+            image: img,
+            title: payload.shareTitle,
+            subtitle: payload.shareSubtitle
+        )
+        let ac = UIActivityViewController(activityItems: [source], applicationActivities: nil)
+        if let pop = ac.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1)
+        }
+        present(ac, animated: true)
     }
 
     private func copySummary() {

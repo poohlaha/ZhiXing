@@ -796,7 +796,7 @@ final class StockDetailService {
         }
 
         func fetchCloseMap(_ sym: String, isHK: Bool, store: @escaping ([String: Double]) -> Void) {
-            guard let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
+            guard let url = URL(string: "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param=\(sym),\(periodKey),,,\(limit),qfq") else { return }
             group.enter()
             session.zxDataTask(with: url) { data, _, _ in
                 var map: [String: Double] = [:]
@@ -3596,7 +3596,8 @@ final class StockDetailService {
         {
             let fq = adjust == .qfq ? "qfq" : ""
             let pKey = period == .week ? "week" : (period == .month ? "month" : "day")
-            if let url = URL(string: "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=\(quote.id),\(pKey),,,240,\(fq)") {
+            let barCount = (period == .month) ? 480 : 240
+            if let url = URL(string: "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param=\(quote.id),\(pKey),,,\(barCount),\(fq)") {
                 session.zxDataTask(with: url) { [weak self] data, _, _ in
                     if let data,
                        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

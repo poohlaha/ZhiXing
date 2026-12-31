@@ -100,7 +100,8 @@ final class CommodityLiveService {
             completion([:])
             return
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("https://finance.sina.com.cn", forHTTPHeaderField: "Referer")
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
 
@@ -366,7 +367,8 @@ final class CommodityLiveService {
             completion([])
             return
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("https://finance.sina.com.cn", forHTTPHeaderField: "Referer")
         session.dataTask(with: req) { data, _, _ in
             guard let data,
@@ -760,6 +762,8 @@ final class GoldHeroCardView: UIView {
     private var quotesMap: [String: CommodityLiveQuote] = [:]
     private var domesticPoints: [CommodityIntradayPoint] = []
     private var intlPoints: [CommodityIntradayPoint] = []
+    private var isManualRefreshing = false
+    private var lastManualRefreshDate: Date?
 
     private let rootStack = UIStackView()
     private let bgGrad = CAGradientLayer()
@@ -830,6 +834,10 @@ final class GoldHeroCardView: UIView {
         quotesMap = quotes
         if !domesticPoints.isEmpty { self.domesticPoints = domesticPoints }
         if !intlPoints.isEmpty { self.intlPoints = intlPoints }
+        if isManualRefreshing {
+            isManualRefreshing = false
+            lastManualRefreshDate = Date()
+        }
         render()
     }
 
@@ -1195,22 +1203,48 @@ final class GoldHeroCardView: UIView {
 
         let updBtn = UIButton(type: .system)
         var uCfg = UIButton.Configuration.plain()
-        let timeStr = item?.updateTimeText ?? "--"
+        let timeStr: String = {
+            if isManualRefreshing { return "正在刷新..." }
+            if let manualDate = lastManualRefreshDate {
+                let df = DateFormatter()
+                df.dateFormat = "MM-dd HH:mm:ss"
+                return "数据更新于 \(df.string(from: manualDate))"
+            }
+            return "数据更新于 \(item?.updateTimeText ?? "--")"
+        }()
         uCfg.attributedTitle = AttributedString(
-            "数据更新于 \(timeStr)",
+            timeStr,
             attributes: AttributeContainer([
                 .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
                 .foregroundColor: UIColor.secondaryLabel,
             ])
         )
-        uCfg.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .regular))
+        uCfg.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium))
         uCfg.imagePlacement = .trailing
-        uCfg.imagePadding = 4
+        uCfg.imagePadding = 5
         uCfg.baseForegroundColor = .secondaryLabel
-        uCfg.contentInsets = .zero
+        uCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
         updBtn.configuration = uCfg
-        updBtn.addAction(UIAction { [weak self] _ in
-            self?.onRefreshRequested?()
+        if isManualRefreshing {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = CGFloat.pi * 2
+            spin.duration = 0.75
+            spin.repeatCount = .infinity
+            updBtn.imageView?.layer.add(spin, forKey: "goldRefreshSpin")
+        }
+        updBtn.addAction(UIAction { [weak self, weak updBtn] _ in
+            guard let self, !self.isManualRefreshing else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            self.isManualRefreshing = true
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = CGFloat.pi * 2
+            spin.duration = 0.75
+            spin.repeatCount = .infinity
+            updBtn?.imageView?.layer.add(spin, forKey: "goldRefreshSpin")
+            self.render()
+            self.onRefreshRequested?()
         }, for: .touchUpInside)
         rootStack.addArrangedSubview(updBtn)
     }
