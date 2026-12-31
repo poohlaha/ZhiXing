@@ -12,7 +12,6 @@ import UIKit
 /// - 矩形树图热力图视图（图 3）：Squarified Treemap 算法按预估盈亏绝对值占比划分色块面积，支持点击直达基金详情
 /// - 完整兼容浅色模式、深色模式、实体 UI 与液态玻璃 UI，自动跟随全局主题色与红涨绿跌配色
 final class FundEstimateBreakdownViewController: UIViewController {
-
     struct Item {
         let quote: MarketQuote
         let amount: Double
@@ -30,10 +29,10 @@ final class FundEstimateBreakdownViewController: UIViewController {
     private var displayMode: DisplayMode = .list
     private var sortDescending = true
 
-    // MARK: - 顶部固定 Chrome
+    // MARK: - 全屏主题色从上到下渐变背景与顶部导航
 
-    private let themeChromeView = UIView()
-    private let themeChromeGradient = CAGradientLayer()
+    private let fullPageGradientView = UIView()
+    private let fullPageGradient = CAGradientLayer()
     private let navRow = UIView()
     private let backButton = UIButton(type: .system)
     private let navTitleLabel = UILabel()
@@ -71,7 +70,7 @@ final class FundEstimateBreakdownViewController: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     init(initialItems: [Item] = []) {
-        self.items = initialItems
+        items = initialItems
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -128,7 +127,7 @@ final class FundEstimateBreakdownViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        themeChromeGradient.frame = themeChromeView.bounds
+        fullPageGradient.frame = fullPageGradientView.bounds
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -142,13 +141,13 @@ final class FundEstimateBreakdownViewController: UIViewController {
     // MARK: - 布局搭建
 
     private func setupLayout() {
-        // 顶部主题渐变背板
-        themeChromeView.isUserInteractionEnabled = false
-        themeChromeView.translatesAutoresizingMaskIntoConstraints = false
-        themeChromeGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
-        themeChromeGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
-        themeChromeView.layer.addSublayer(themeChromeGradient)
-        view.addSubview(themeChromeView)
+        // 全屏主题色（与基金持仓页同色）从上到下平滑渐变背景
+        fullPageGradientView.isUserInteractionEnabled = false
+        fullPageGradientView.translatesAutoresizingMaskIntoConstraints = false
+        fullPageGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
+        fullPageGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
+        fullPageGradientView.layer.addSublayer(fullPageGradient)
+        view.addSubview(fullPageGradientView)
 
         // 顶部导航栏
         navRow.translatesAutoresizingMaskIntoConstraints = false
@@ -196,10 +195,10 @@ final class FundEstimateBreakdownViewController: UIViewController {
         contentStack.setCustomSpacing(16, after: detailCard)
 
         NSLayoutConstraint.activate([
-            themeChromeView.topAnchor.constraint(equalTo: view.topAnchor),
-            themeChromeView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            themeChromeView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            themeChromeView.heightAnchor.constraint(equalToConstant: 210),
+            fullPageGradientView.topAnchor.constraint(equalTo: view.topAnchor),
+            fullPageGradientView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            fullPageGradientView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            fullPageGradientView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             navRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             navRow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -269,13 +268,12 @@ final class FundEstimateBreakdownViewController: UIViewController {
     private func setupDetailCard() {
         detailCard.layer.cornerRadius = 18
         detailCard.layer.cornerCurve = .continuous
-        detailCard.clipsToBounds = true
-        detailCard.zx_configureGlassSurface(
-            cornerRadius: 18,
-            level: .regular,
-            solidBackground: FundSurfaceTheme.cardBackground,
-            showsShadow: true
-        )
+        detailCard.clipsToBounds = false
+        detailCard.layer.borderWidth = 0.5
+        detailCard.layer.shadowColor = UIColor.black.cgColor
+        detailCard.layer.shadowOpacity = 0.04
+        detailCard.layer.shadowRadius = 10
+        detailCard.layer.shadowOffset = CGSize(width: 0, height: 3)
 
         cardTitleLabel.text = "今日预估明细"
         cardTitleLabel.font = .systemFont(ofSize: 16, weight: .bold)
@@ -446,34 +444,58 @@ final class FundEstimateBreakdownViewController: UIViewController {
     private func applyThemeAndGlassChrome() {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let glass = AppGlassTheme.isEnabled
-        let primary = AppTheme.primaryColor
+        let primary = AppTheme.primaryColor.resolvedColor(with: traitCollection)
 
         view.backgroundColor = glass ? AppGlassTheme.pageBackgroundColor : FundSurfaceTheme.pageBackground
         let backdrop = AppGlassTheme.ensureBackdrop(in: view)
         backdrop.isHidden = !glass
         backdrop.refreshAppearance()
 
-        let topColor = glass
-            ? primary.withAlphaComponent(isDark ? 0.52 : 0.72)
-            : (isDark ? primary.withAlphaComponent(0.76) : primary)
-        let midColor = glass
-            ? primary.withAlphaComponent(isDark ? 0.24 : 0.36)
-            : (isDark ? primary.withAlphaComponent(0.46) : primary.withAlphaComponent(0.86))
-        let botColor = glass
-            ? UIColor.clear
-            : FundSurfaceTheme.pageBackground
-        themeChromeGradient.colors = [topColor.cgColor, midColor.cgColor, botColor.cgColor]
-        themeChromeGradient.locations = [0.0, 0.58, 1.0]
+        // 整页从上到下以基金持仓同款主题色平滑渐变（不再在 210pt 处硬截断）
+        let c0: UIColor
+        let c1: UIColor
+        let c2: UIColor
+        let c3: UIColor
+        if glass {
+            c0 = primary.withAlphaComponent(isDark ? 0.72 : 0.88)
+            c1 = primary.withAlphaComponent(isDark ? 0.36 : 0.44)
+            c2 = primary.withAlphaComponent(isDark ? 0.14 : 0.16)
+            c3 = primary.withAlphaComponent(isDark ? 0.04 : 0.04)
+        } else if isDark {
+            c0 = primary.withAlphaComponent(0.86)
+            c1 = primary.withAlphaComponent(0.42)
+            c2 = primary.withAlphaComponent(0.16)
+            c3 = FundSurfaceTheme.pageBackground
+        } else {
+            c0 = primary
+            c1 = primary.withAlphaComponent(0.54)
+            c2 = primary.withAlphaComponent(0.18)
+            c3 = primary.withAlphaComponent(0.05)
+        }
+        fullPageGradient.colors = [c0.cgColor, c1.cgColor, c2.cgColor, c3.cgColor]
+        fullPageGradient.locations = [0.0, 0.34, 0.72, 1.0]
 
-        detailCard.zx_refreshGlassSurfaceIfNeeded()
+        // 通透淡化卡片底色，与整页主题渐变背景自然融合
+        if glass {
+            detailCard.backgroundColor = isDark
+                ? UIColor.white.withAlphaComponent(0.08)
+                : UIColor.white.withAlphaComponent(0.48)
+        } else {
+            detailCard.backgroundColor = isDark
+                ? UIColor.white.withAlphaComponent(0.09)
+                : UIColor.white.withAlphaComponent(0.70)
+        }
+        detailCard.layer.borderColor = (isDark
+            ? UIColor.white.withAlphaComponent(0.14)
+            : UIColor.white.withAlphaComponent(0.82)).cgColor
 
         modeSwitchPill.backgroundColor = isDark
             ? UIColor.white.withAlphaComponent(0.10)
-            : UIColor.secondarySystemFill
+            : UIColor.black.withAlphaComponent(0.06)
 
         let activeBg: UIColor = isDark
             ? UIColor.white.withAlphaComponent(0.18)
-            : .white
+            : UIColor.white.withAlphaComponent(0.78)
         listModeBtn.backgroundColor = displayMode == .list ? activeBg : .clear
         listModeBtn.tintColor = displayMode == .list ? primary : .tertiaryLabel
         treemapModeBtn.backgroundColor = displayMode == .treemap ? activeBg : .clear
@@ -511,13 +533,17 @@ final class FundEstimateBreakdownViewController: UIViewController {
 
         if hasAnyEst {
             heroValueLabel.text = Self.formatMoney(totalEstPnl, signed: true)
+            heroValueLabel.textColor = .white
             let totalPct = totalAmount > 0 ? (totalEstPnl / totalAmount) * 100.0 : 0
             heroPctPill.text = "  \(MarketTheme.formatPercent(totalPct))  "
+            heroPctPill.textColor = .white
+            heroPctPill.backgroundColor = UIColor.white.withAlphaComponent(0.20)
             heroPctPill.isHidden = false
             let extra = flatOrNoneCount > 0 ? " · \(flatOrNoneCount)只持平/无估值" : ""
             heroStatsLabel.text = "\(upCount)只预估盈利 · \(downCount)只预估回调\(extra)"
         } else {
             heroValueLabel.text = "--"
+            heroValueLabel.textColor = .white
             heroPctPill.isHidden = true
             heroStatsLabel.text = "当前持仓暂无可实时估算品种"
         }
@@ -708,7 +734,6 @@ final class FundEstimateBreakdownViewController: UIViewController {
 // MARK: - 矩形树图热力图视图（Squarified Treemap，对齐图 3）
 
 final class FundEstimateTreemapView: UIView {
-
     struct Tile {
         let quote: MarketQuote
         let estProfit: Double

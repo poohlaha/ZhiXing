@@ -1696,8 +1696,8 @@ final class MarketStockWatchlistViewController: UIViewController {
         cardBottom.translatesAutoresizingMaskIntoConstraints = false
         actionsWrap.addSubview(cardBottom)
 
-        let b1 = makeSoftActionButton(title: "+ 热门找股", action: #selector(openSearch))
-        let b2 = makeSoftActionButton(title: "+ 添加股票", action: #selector(openSearch))
+        let b1 = makeSoftActionButton(title: "+ 兴趣找股", action: #selector(openInterestDiscovery))
+        let b2 = makeSoftActionButton(title: "+ 添加股票", action: #selector(openAddStockActionSheet))
         let row = UIStackView(arrangedSubviews: [b1, b2])
         row.axis = .horizontal
         row.distribution = .fillEqually
@@ -2276,7 +2276,7 @@ final class MarketStockWatchlistViewController: UIViewController {
         btn.backgroundColor = .label
         btn.layer.cornerRadius = 22
         btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.addTarget(self, action: #selector(openSearch), for: .touchUpInside)
+        btn.addTarget(self, action: #selector(openAddStockActionSheet), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [illus, t, btn])
         stack.axis = .vertical
@@ -2752,6 +2752,44 @@ final class MarketStockWatchlistViewController: UIViewController {
     @objc private func openSearch() {
         closeAllOverlays()
         navigationController?.pushViewController(MarketSearchViewController(), animated: true)
+    }
+
+    @objc private func openInterestDiscovery() {
+        closeAllOverlays()
+        let vc = StockInterestDiscoveryViewController(targetGroupId: activeGroupId)
+        vc.onOpenStockDetail = { [weak self] quote in
+            let detail = MarketStockDetailViewController(quote: quote)
+            detail.hidesBottomBarWhenPushed = true
+            self?.navigationController?.pushViewController(detail, animated: true)
+        }
+        present(vc, animated: false)
+    }
+
+    @objc private func openAddStockActionSheet() {
+        closeAllOverlays()
+        var opts: [StockAddActionSheetViewController.Option] = [
+            .init(title: "搜索添加股票") { [weak self] in
+                self?.navigationController?.pushViewController(MarketSearchViewController(), animated: true)
+            },
+            .init(title: "识图批量导入股票") { [weak self] in
+                guard let self else { return }
+                let vc = StockBatchImportViewController(targetGroupId: self.activeGroupId)
+                vc.hidesBottomBarWhenPushed = true
+                self.navigationController?.pushViewController(vc, animated: true)
+            },
+        ]
+        if activeGroupId != "all",
+           let grp = MarketStore.shared.stockGroups.first(where: { $0.id == activeGroupId })
+        {
+            opts.append(.init(title: "从全部自选股票中选择") { [weak self] in
+                guard let self else { return }
+                let vc = StockPickFromAllWatchlistViewController(groupId: grp.id, groupName: grp.name)
+                vc.hidesBottomBarWhenPushed = true
+                self.navigationController?.pushViewController(vc, animated: true)
+            })
+        }
+        let sheet = StockAddActionSheetViewController(options: opts)
+        present(sheet, animated: false)
     }
 
     @objc private func openFundWatchlist() {
